@@ -1,13 +1,16 @@
 """Which products take a discount and how much, and the discounts set in OFFICE and chosen at the till (owner 30.12).
 Kohv 2,50 and Saiake 1,99. Every cent is written out. SQLite and PostgreSQL (RLS)."""
 
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 from test_bill_discount import cash, counter, off, pcts, settings  # noqa: F401 - fixture
 from test_auth import open_drawer, shop, world  # noqa: F401 - fixtures
-from test_bill_same_item_twice import ok
+from test_bill_same_item_twice import ok, open_order, split
 from test_discount_approval import table_bill
-from test_discounts import discount
+from test_discounts import discount, m  # noqa: F401 - fixture
 from test_payments import bill, open_bill
+from test_table_transfer import merge
 
 
 def card(c, sku):
@@ -26,6 +29,10 @@ def make(c, name="Tudeng", pct=10, **kw):
 def named(c, o, d, pct=None, sku=None, **kw):
     path = f"/api/v1/orders/{o['id']}" + (f"/lines/{c.product_id(sku)}" if sku else "") + "/discount"
     return c.put(path, {"version": o["version"], "pct": pct or d["pct"], "discount_id": d["id"], **kw})
+
+
+def total(c, o):
+    return bill(c, o["id"])["total_cents"]
 
 
 def names(o):
@@ -185,6 +192,58 @@ def test_what_office_refuses(a, b):
     assert make(a, "Tühi", 10, everything=False).status_code == 422                   # for no product at all
     assert make(a, "Võõras", 10, everything=False, product_ids=[ok(b.get("/api/v1/products"))[0]["id"]]).status_code == 404
     assert ok(b.get("/api/v1/discounts")) == [] and b.put(f"/api/v1/catalog/discounts/{d['id']}", {"name": "X", "pct": 1}).status_code == 404
+
+
+def test_the_name_and_the_money_go_with_the_goods_when_a_bill_is_split_and_joined(a, app):
+    """3 × 2.50 at 10 % off is 6.75. One goes to another table and comes back: 2.25 + 4.50, and 6.75 again."""
+    a.open_drawer()
+    d = ok(make(a, "Tudeng", 10), 201)
+    o = ok(named(a, open_bill(a, [("KOHV", 3), ("SAI", 1)]), d, sku="KOHV"))
+    assert total(a, o) == 675 + 199
+    src = ok(split(a, o, "A2", [{"product_id": a.product_id("KOHV"), "quantity": 1}]))
+    there = open_order(a, "A2")
+    assert (names(there), total(a, there), total(a, src)) == (["Tudeng"], 225, 450 + 199)
+    back = ok(merge(a, there, src))
+    assert sorted(names(back), key=str) == [None, "Tudeng"] and total(a, back) == 675 + 199
+
+
+def test_another_discount_on_the_other_bill_is_never_blended(a):
+    """The same coffee with „Tudeng“ and with „Personal“: each keeps the name and the money it was given."""
+    a.open_drawer()
+    one, two = ok(make(a, "Tudeng", 10), 201), ok(make(a, "Personal", 20, reason_code="STAFF"), 201)
+    x = ok(named(a, open_bill(a, [("KOHV", 1)], table="A1"), one))
+    y = ok(named(a, open_bill(a, [("KOHV", 1)], table="A2"), two))
+    r = merge(a, x, y)
+    if r.status_code == 200:
+        got = r.json()
+        assert sorted(names(got)) == ["Personal", "Tudeng"] and total(a, got) == 225 + 200
+    else:                                                                            # refused, and nothing has moved
+        assert r.status_code in (409, 422) and "discount" in r.text
+        assert [total(a, o) for o in (x, y)] == [225, 200]
+
+
+def test_a_refund_returns_what_was_paid_under_the_name(a, m, app):  # noqa: F811
+    """2 × 1.99 at 15 % off is 3.38: the two halves are 1.69 and 1.69, and there is no third."""
+    a.open_drawer()
+    d = ok(make(a, "Hooaeg", 15), 201)
+    sale = ok(cash(a, ok(named(a, counter(a, [("SAI", 2)]), d)), 500), 201)
+    paid = sale["total_cents"]
+    first, rest = m.refund(sale["id"], [(1, 1)]), m.refund(sale["id"], [(1, 1)])
+    assert (first.status_code, rest.status_code) == (201, 201), first.text + rest.text
+    assert first.json()["total_cents"] + rest.json()["total_cents"] == paid == 338
+    assert m.refund(sale["id"], [(1, 1)]).status_code != 201
+
+
+def test_two_tills_give_a_different_discount_at_once(a):
+    """Both saw the same bill: one is written, the other is told that the bill has changed. Never both, never a mix."""
+    a.open_drawer()
+    ds = [ok(make(a, n, p), 201) for n, p in (("Tudeng", 10), ("Personal", 20))]
+    o = open_bill(a, [("KOHV", 1), ("SAI", 1)])
+    with ThreadPoolExecutor(2) as pool:
+        got = list(pool.map(lambda d: named(a, o, d), ds))
+    assert sorted(r.status_code for r in got) == [200, 409], [r.text for r in got]
+    now = ok(a.get(f"/api/v1/orders/{o['id']}"))
+    assert len(set(names(now))) == 1 and pcts(now) in ([10, 10], [20, 20])
 
 
 def test_a_discount_taken_out_of_use(a):

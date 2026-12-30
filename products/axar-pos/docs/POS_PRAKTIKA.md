@@ -131,6 +131,18 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
   kui hiljem midagi lisatakse. Üle piiri antud soodustuse kinnitab juhataja **selle arve kohta, nagu see parajasti on**: kui
   korv muutub, kaob soodustus ja nupp palub uut kinnitust. Pooleli jäänud korvi soodustus ei jõua kunagi järgmise kliendini.
 - **Veel tegemata:** soodustuste aruanne päeva lõpus.
+- **Millised tooted soodustust saavad (30.12, omaniku otsus):** igal tootel ja tooterühmal on „Soodustus kassas“: piiranguta,
+  kuni nii mitu protsenti või üldse mitte. Toode ilma oma valikuta järgib rühma, variant põhitoodet, tasuline lisand oma valikut.
+  Kogu arve soodustus läheb ainult neile ridadele, mis seda taluvad; ülejäänud jäävad täishinnaga ja kassa ütleb, millised.
+- **Nimega soodustused (30.12):** kontoris (Tooted ja retseptid → Soodustused) saab teha mitu, nt „Tudeng 10 %“, „Personal
+  30 %“: kindel protsent või „kuni“, kõigile või valitud toodetele ja rühmadele, soovi korral alati juhataja PIN-iga. Kassas
+  on need nupud. Nimi läheb müügireale ja tšekile; nime või protsendi hilisem muutus vana müüki ei muuda.
+- **Mida veel ei ole:** summas (eurodes) antavad, kellaajalised, automaatsed ja sooduskoodiga soodustused; ühel real on üks
+  soodustus; letis üks soodustus kogu ostule; soodustuste aruannet päeva lõpus ei ole.
+- **Võrdlus:** Toast ja Lightspeed lubavad samuti määrata, millistele toodetele soodustus kehtib ja kas on vaja juhatajat
+  (support.toasttab.com „Basic Discount Configuration“, k-series-support.lightspeedhq.com „Adding discounts“). CompuCash 5
+  kohta on teada ainult otsingu väljavõtted (ektaco.ee „Soodustused“: toode, müügikoht, aeg, „protsent kuni“, sooduskood,
+  aruanne); nende lehti ennast me ei avanud.
 
 ### 4.3 Laua tõstmine ja arvete ühendamine (07.12, PR pos-table-transfer)
 

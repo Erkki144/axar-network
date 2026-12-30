@@ -678,7 +678,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         li.append(el('p', 'q-older', `Kassas anti soodustus üle piiri (${off.limit_pct} %) ja juhataja kinnitust ei saa tõendada. Klient on juba maksnud; kinnitus läheb kirja sinu nimele.`));
         const ul = el('ul', 'q-older-lines q-discount-lines');
         for (const x of off.lines) {
-          ul.append(el('li', null, `${x.quantity} × ${x.name}: −${x.pct} % (${formatEuro(x.discount_cents)}), ${DISCOUNT_ET[x.reason_code] || x.reason_code}${x.reason_text ? ` „${x.reason_text}“` : ''}, andis ${x.given_by || 'teadmata'}`));
+          ul.append(el('li', null, `${x.quantity} × ${x.name}: −${x.pct} % (${formatEuro(x.discount_cents)}), ${x.discount_name || DISCOUNT_ET[x.reason_code] || x.reason_code}${x.takes_at_most_pct != null ? ` (sellele tootele kõige rohkem ${x.takes_at_most_pct} %)` : ''}${x.reason_text ? ` „${x.reason_text}“` : ''}, andis ${x.given_by || 'teadmata'}`));
         }
         li.append(ul);
       }
