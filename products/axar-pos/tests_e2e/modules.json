@@ -335,6 +335,7 @@
    "kontor",
    "kassa"
   ],
+  "test_role_journeys_ui.py": ["oigused", "kassa", "retseptuur"],
   "test_server_auth.py": [
    "tootajad",
    "oigused",
