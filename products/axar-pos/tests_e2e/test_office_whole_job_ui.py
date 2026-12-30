@@ -596,38 +596,39 @@ def price(w):
     return "#price-submit"
 
 
-def _hour(w):
-    """Minutes of their own for each run: two time prices of one product never stand at the same time."""
-    w.hour = getattr(w, "hour", 0) + 5
-    return w.hour
+def _dish(w):
+    """A dish of its own: another job may give the shared coffee variants, and then its price stands on their cards."""
+    w.dish = getattr(w, "dish", 0) + 1
+    name = f"Lõunasupp {w.dish:03d}"
+    made = w.api("POST", "/api/v1/catalog/products", {"name": name, "base_price_cents": 590})
+    w.api("POST", f"/api/v1/pricing/prices/{made['price_draft']['id']}/approve", {}, head=_approver(w))
+    return name, made["product"]["id"]
 
 
 def _time_price(w, approved=False):
-    """Of the own place, so the manager of a place has it too."""
-    kohv = next(p["id"] for p in w.api("GET", "/api/v1/catalog/products") if p["name"] == "Kohv")
-    at = _hour(w)
-    v = w.api("POST", f"/api/v1/pricing/products/{kohv}/time-prices", {"location_id": w.here["id"], "price_cents": 200, "days": 127,
-                                                                      "from_minute": at, "to_minute": at + 5})["id"]
+    """Of the own place, so the manager of a place has it too. The person scrolls the card to it."""
+    name, dish = _dish(w)
+    v = w.api("POST", f"/api/v1/pricing/products/{dish}/time-prices", {"location_id": w.here["id"], "price_cents": 490, "days": 127,
+                                                                      "from_minute": 660, "to_minute": 840})["id"]
     if approved:
         w.api("POST", f"/api/v1/pricing/time-prices/{v}/approve", {}, head=_approver(w))
-    _card(w, shows="#time-add")
-    return w.p.locator(f"#time-prices [data-time-price='{v}']")
+    _card(w, name, shows="#time-prices .disc-list")
+    row = w.p.locator(f"#time-prices [data-time-price='{v}']")
+    row.scroll_into_view_if_needed()
+    return row
 
 
 def time_price(w):
-    """Lunch: weekdays and hours are chosen already; here they are moved only to keep the runs apart."""
-    _card(w, shows="#time-add")
+    """Lunch: weekdays and hours are chosen already, only the price is written."""
+    _card(w, _dish(w)[0], shows="#time-add")
     w.tap("#time-add")
-    w.type("#time-price", "1,90")
-    at = _hour(w)
-    for box, m in (("#time-from", at), ("#time-to", at + 5)):
-        w.p.locator(box).fill(f"{m // 60:02d}:{m % 60:02d}")
+    w.type("#time-price", "4,90")
     return "#time-save"
 
 
 def time_price_change(w):
     w.tap(_time_price(w, True).get_by_role("button", name="Muuda"))
-    w.type("#time-price", "1,80")
+    w.type("#time-price", "4,50")
     return "#time-save"
 
 
