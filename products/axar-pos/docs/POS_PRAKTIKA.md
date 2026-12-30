@@ -231,6 +231,14 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
 
 ### 4.6 Arve jagamine
 
+**Letis (30.12).** Samad võimalused ilma lauata:
+
+- **Sularahast ei piisa:** kassapidaja kirjutab, palju klient annab. Üks nupp võtab selle ja küsib ülejäänu kaardiga.
+  Summa on sendi täpsusega; 5 sendini ümardatakse arve kogu sularaha, mitte iga osa eraldi.
+- **Toodete kaupa:** klient valib oma tooted ja maksab, siis järgmine, kuni kõik on tasutud. Igal maksjal on oma tšekk ja
+  köögi number. Kui kogu arvele on lubatud soodustus, saab seda jagada ainult summa järgi.
+- **Komplekt** (`KOMPLEKTID_K6.md`) on kassas üks nupp; valik küsitakse ainult siis, kui on mida valida.
+
 **Samas lauas, igaüks maksab oma (29.12).** Laua nupp „Jaga arve“ avab kolm viisi:
 
 - **Summa:** osa sularahas, osa kaardiga, nagu varem.
