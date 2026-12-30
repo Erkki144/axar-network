@@ -450,3 +450,10 @@ def test_every_refusal_is_said_in_estonian_in_the_office():
     assert len(server) > 10
     assert [x for x in server if not any(re.search(r, x[1]) for r in said)] == []
     assert [r for r in said if not any(re.search(r, w) for _, w in server)] == []
+
+
+def test_the_leftover_cent_does_not_depend_on_the_order_of_the_lines():
+    """A bill, a receipt and a late upload list the lines differently; the cent stays on the same product."""
+    assert combos.shares([(7, 250), (9, 250)], 499) == [1, 0]
+    assert combos.shares([(9, 250), (7, 250)], 499) == [0, 1]
+    assert combos.shares([(9, 199), (7, 250), (8, 250)], 598) == combos.shares([(8, 250), (9, 199), (7, 250)], 598)[1:] + combos.shares([(8, 250), (9, 199), (7, 250)], 598)[:1]
