@@ -626,3 +626,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .parked-open{display:grid;gap:2px;min-height:56px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--white);color:var(--ink);font-size:16px;text-align:left}
 .parked-open span{font-size:14px;color:var(--quiet);overflow-wrap:anywhere}
 .parked-row .text-btn{min-height:56px;max-width:96px;white-space:normal}.parked-row .text-btn.sure{border-color:var(--bad);color:var(--bad)}
+.ticket-list .has-tick{position:relative;min-height:48px;padding:6px 0 6px 60px;margin-bottom:6px}
+.line-tick{position:absolute;left:0;top:0;width:48px;height:48px;border:2px solid var(--quiet);border-radius:12px;background:var(--white);color:var(--ok);font-size:22px;font-weight:800}
+.line-tick[aria-pressed="true"]{border-color:var(--ok);background:var(--ok-soft)}
+.has-tick.line-done{opacity:1;color:var(--quiet)}

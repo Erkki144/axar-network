@@ -837,6 +837,44 @@ def start_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
     return s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id))
 
 
+def cross_off(s: Session, tenant_id: str, ticket_id: str, line_id: int, now: datetime, *, done: bool = True,
+              kitchen_id: int | None = None, station: str | None = None) -> KitchenTicket:
+    """One item of a ticket is made (``done``) or is not after all. The first one starts the ticket; the last one
+    of this screen's part is the same as "Märgi valmis", and only then is the waiter told."""
+    # two cooks may cross the last two items at the same moment: one after the other, so one of them sees it whole
+    t = s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id, KitchenTicket.tenant_id == tenant_id)
+                 .with_for_update(key_share=True).execution_options(populate_existing=True))
+    if t is None:
+        raise NotFound("ticket not found")
+    own = list(s.scalars(select(KitchenTicketLine).where(KitchenTicketLine.ticket_id == t.id)
+                         .execution_options(populate_existing=True)))
+    own = [ln for ln in own if _makes(ln, kitchen_id, station)]
+    line = next((ln for ln in own if ln.id == line_id), None)
+    if line is None:
+        raise NotFound("this ticket has nothing for this kitchen")
+    if t.kind == "void":
+        raise TicketDone("a void ticket is not cooked")
+    if line.ready_at is not None or t.status in TICKET_DONE:
+        if done:
+            return t                                             # a repeated tap
+        raise TicketDone("the ticket is already done")
+    if (line.crossed_at is not None) == done:
+        return t
+    s.execute(update(KitchenTicketLine).where(KitchenTicketLine.id == line.id)
+              .values(crossed_at=now if done else None).execution_options(synchronize_session=False))
+    if done and t.status == "new":
+        s.execute(update(KitchenTicket).where(KitchenTicket.id == t.id).values(status="in_progress")
+                  .execution_options(synchronize_session=False))
+        s.refresh(t)
+        _ticket_event(s, t, "kitchen.ticket.started", now, version=_ticket_version(s, t) + 1)
+    if done and all(ln.id == line.id or ln.crossed_at or ln.ready_at for ln in own):
+        return mark_ready(s, tenant_id, ticket_id, now, kitchen_id=kitchen_id, station=station)
+    _ticket_event(s, t, "kitchen.ticket.crossed", now, version=_ticket_version(s, t) + 1)
+    s.commit()
+    s.expire_all()
+    return s.scalar(select(KitchenTicket).where(KitchenTicket.id == ticket_id))
+
+
 def _ticket_version(s: Session, t: KitchenTicket) -> int:
     """Events so far for this ticket (created, ready, recalled, ready …): the next one is +1."""
     from .models import OutboxEvent
@@ -867,7 +905,7 @@ def recall_ticket(s: Session, tenant_id: str, ticket_id: str, now: datetime,
     if all(ln.id in taken for ln in t.lines if _makes(ln, kitchen_id, station)):
         raise TicketServed("this food was already taken to the table; it is not recalled")
     lines = _own_lines(lines.where(KitchenTicketLine.id.not_in(taken)), kitchen_id, station)
-    reopened = s.execute(lines.values(ready_at=None, started_at=None).execution_options(synchronize_session=False)).rowcount
+    reopened = s.execute(lines.values(ready_at=None, started_at=None, crossed_at=None).execution_options(synchronize_session=False)).rowcount
     if reopened or (kitchen_id is None and station is None):
         res = s.execute(update(KitchenTicket).where(KitchenTicket.id == t.id, KitchenTicket.status == "ready")
                         .values(status="new", ready_at=None).execution_options(synchronize_session=False))

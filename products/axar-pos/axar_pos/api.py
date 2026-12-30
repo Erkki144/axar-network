@@ -582,6 +582,10 @@ class KitchenReadyIn(Strict):
     station: Literal["kitchen", "bar"] | None = None   # the screen shows only this station's lines
 
 
+class KitchenLineIn(KitchenReadyIn):
+    done: Annotated[bool, Field(strict=True)] = True
+
+
 class OrderReleaseIn(Strict):
     """F63: free a table whose bill has nothing on it."""
     version: Version
@@ -1857,7 +1861,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         table_name = t.table_name if t.table_name in names or not names else names[0]
         lines = [ln for ln in t.lines if kitchen_id is None or ln.kitchen_id in (kitchen_id, None)]
         mine_done = bool(lines) and all(ln.ready_at is not None for ln in lines)
-        mine_started = any(ln.started_at is not None and ln.ready_at is None for ln in lines)
+        mine_started = any((ln.started_at or ln.crossed_at) is not None and ln.ready_at is None for ln in lines)
         status = t.status if kitchen_id is None or t.status == "served" else (
             "ready" if t.status == "ready" or mine_done else "in_progress" if mine_started else "new")
         return {"id": t.id, "ticket_no": t.ticket_no, "order_id": t.order_id, "table_name": table_name,
@@ -1865,13 +1869,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "status": status, "ticket_status": t.status, "created_at": t.created_at.isoformat(),
                 "ready_at": t.ready_at.isoformat() if t.ready_at else None,
                 "express": t.kind == "counter", "away": t.away, "void": t.kind == "void", "sale_id": t.sale_id,
-                "lines": [{"product_id": ln.product_id, "name": ln.name, "quantity": quantity,
+                "lines": [{"line_id": ln.id, "product_id": ln.product_id, "name": ln.name, "quantity": quantity,
                            "station": ln.station, "note": ln.note, "extras": ln.extras, "kitchen_id": ln.kitchen_id, "course": ln.course,
                            "kitchen": kitchens[ln.kitchen_id].name if ln.kitchen_id in kitchens else None,
                            "printer": kitchens[ln.kitchen_id].printer_name if ln.kitchen_id in kitchens else None,
                            "to_table": table if table != table_name else None,
                            "ready": ln.ready_at is not None,
-                           "started": ln.started_at is not None} for ln in lines for table, quantity in at[ln.id]]}
+                           "crossed": ln.crossed_at is not None,
+                           "started": (ln.started_at or ln.crossed_at) is not None} for ln in lines for table, quantity in at[ln.id]]}
 
     @app.get("/api/v1/tables")
     def tables(who: Waiter, s: Db):
@@ -2290,6 +2295,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
         k, st = (body.kitchen_id, body.station) if body else (None, None)
         return ticket_out(orders.start_ticket(s, who.tenant_id, ticket_id, settings.clock(), kitchen_id=k, station=st), k)
+
+    @app.post("/api/v1/kitchen/tickets/{ticket_id}/lines/{line_id}/done")
+    def kitchen_cross_off(ticket_id: str, line_id: int, body: KitchenLineIn, who: KitchenUser, s: Db):
+        """One item is made, the rest still cooks; the last one makes the ticket ready."""
+        same_location(who, orders.get_ticket(s, who.tenant_id, ticket_id).location_id)
+        return ticket_out(orders.cross_off(s, who.tenant_id, ticket_id, line_id, settings.clock(), done=body.done,
+                                           kitchen_id=body.kitchen_id, station=body.station), body.kitchen_id)
 
     @app.get("/api/v1/kitchen/timers")
     def kitchen_timers(who: KitchenReader, s: Db):

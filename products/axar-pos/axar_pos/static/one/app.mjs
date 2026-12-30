@@ -2272,13 +2272,14 @@ async function loadTickets() {
 
 // #60 UX-4b: a failed tap on a ticket says WHICH ticket and WHAT did not happen; the same
 // button is the retry, and the message goes away once an action succeeds.
-const KDS_FAILED = { ready: 'ei märgitud valmis', start: 'ei läinud töösse', recall: 'ei tulnud tagasi', served: 'ei märgitud välja antuks' };
-const KDS_DONE = { ready: 'valmis', start: 'töös', recall: 'on tagasi ekraanil', served: 'välja antud' };
+const KDS_FAILED = { ready: 'ei märgitud valmis', start: 'ei läinud töösse', recall: 'ei tulnud tagasi', served: 'ei märgitud välja antuks', cross: 'jäi märkimata' };
+const KDS_DONE = { ready: 'valmis', start: 'töös', recall: 'on tagasi ekraanil', served: 'välja antud', cross: 'märgitud' };
 
 const KDS_SEND = { // each endpoint is idempotent; paths stay literal (tests/test_quote_and_ui_assets.py)
   ready: (tk, part) => api(`/api/v1/kitchen/tickets/${tk.id}/ready`, { method: 'POST', ...part }),
   start: (tk, part) => api(`/api/v1/kitchen/tickets/${tk.id}/start`, { method: 'POST', ...part }),
   recall: (tk, part) => api(`/api/v1/kitchen/tickets/${tk.id}/recall`, { method: 'POST', ...part }),
+  cross: (tk, part, line) => api(`/api/v1/kitchen/tickets/${tk.id}/lines/${line.line_id}/done`, { method: 'POST', body: { ...part.body, done: !line.crossed } }),
   served: (tk) => api(`/api/v1/kitchen/tickets/${tk.id}/served`, { method: 'POST' }),
 };
 
@@ -2286,14 +2287,14 @@ const KDS_SEND = { // each endpoint is idempotent; paths stay literal (tests/tes
 // live refresh during the request re-draws the cards, and the new buttons stay locked until
 // the server answers. Other tickets stay usable; after an error the same button is the retry.
 /** part: the kitchen or the station on the screen when it was tapped. */
-async function ticketAction(tk, action, btn, part = {}) {
+async function ticketAction(tk, action, btn, part = {}, line = null) {
   if (KDS.pending.has(tk.id)) return;
   KDS.pending.add(tk.id);
   const card = btn.closest('.ticket');        // locked where it stands; a list drawn meanwhile locks it by KDS.pending
   card?.setAttribute('aria-busy', 'true');
   (card || btn.parentElement).querySelectorAll('button').forEach((x) => { x.disabled = true; });
   try {
-    const { data } = await KDS_SEND[action](tk, part);
+    const { data } = await KDS_SEND[action](tk, part, line);
     S.tickets = S.tickets.map((x) => (x.id === data.id ? data : x));
     S.kdsActionError = '';
     announce(`${tk.express && action === 'served' ? 'Tellimus' : 'Pilet'} #${tk.ticket_no} ${KDS_DONE[action]}`);
@@ -2350,6 +2351,8 @@ function renderTicketGrid() {
     if (tk.moved_from) name.append(el('span', 'ticket-moved', `enne ${tk.moved_from}`));   // F66: the bill moved
     head.append(name, age);
     const list = el('ul', 'ticket-list');
+    // Several items: each is ticked off as it is made; the last tick is "Märgi valmis". One item has that button already.
+    const ticks = !done && !tk.void && can('kitchen.update') && tk.lines.filter(shows).length > 1;
     for (const it of tk.lines) {
       if (!shows(it)) continue;
       const li = el('li', tk.void ? 'voided' : null);
@@ -2361,7 +2364,14 @@ function renderTicketGrid() {
       else if (it.station && !S.kdsKitchen) li.append(el('span', `station-tag ${it.station}`, it.station === 'bar' ? 'BAAR' : 'KÖÖK'));
       if (it.course) li.append(el('span', 'station-tag course-tag', `K${it.course}`));
       if (it.to_table) li.append(el('span', 'station-tag to-table', `→ ${it.to_table}`));   // F66: these units moved
-      if (it.ready && !done) li.classList.add('line-done');
+      if ((it.ready || it.crossed) && !done) li.classList.add('line-done');
+      if (ticks) {
+        const c = el('button', 'line-tick', it.crossed || it.ready ? '✓' : ''); c.type = 'button';
+        c.setAttribute('aria-pressed', String(it.crossed || it.ready)); c.setAttribute('aria-label', `Tehtud: ${it.quantity} × ${it.name}`);
+        c.disabled = it.ready;                                          // another kitchen's part is already out
+        c.addEventListener('click', () => ticketAction(tk, 'cross', c, ownPart, it));
+        li.classList.add('has-tick'); li.prepend(c);
+      }
       if (it.extras) li.append(el('div', 'ticket-extra', it.extras));
       if (it.note) li.append(el('div', 'ticket-note', `↳ ${it.note}`));
       list.append(li);

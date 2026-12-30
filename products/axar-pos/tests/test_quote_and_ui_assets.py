@@ -96,7 +96,7 @@ def test_ui_has_no_client_side_money_authority():
         # S1 express card: get the register's hidden express bill, put the basket on it (no money)
         "`/api/v1/registers/${S.registerId}/express-order`",
         # sold-out mark ("otsas") at this till's place: no money
-        "`/api/v1/registers/${S.registerId}/sold-out`", "`/api/v1/orders/${order.id}/lines`", "`/api/v1/kitchen/tickets/${tk.id}/ready`", "`/api/v1/kitchen/tickets/${tk.id}/recall`", "`/api/v1/kitchen/tickets/${tk.id}/served`", "`/api/v1/kitchen/tickets/${tk.id}/start`",
+        "`/api/v1/registers/${S.registerId}/sold-out`", "`/api/v1/orders/${order.id}/lines`", "`/api/v1/kitchen/tickets/${tk.id}/lines/${line.line_id}/done`", "`/api/v1/kitchen/tickets/${tk.id}/ready`", "`/api/v1/kitchen/tickets/${tk.id}/recall`", "`/api/v1/kitchen/tickets/${tk.id}/served`", "`/api/v1/kitchen/tickets/${tk.id}/start`",
         # CATERING (#408): figures to look at, an event's estimate, named menus; no money, stock or booking
         # a dish's steps and pictures (30.12): no stock, no money
         "`${P}/dish-card`", "`${P}/dish-pictures`", "`${P}/dish-pictures/${p}/${what}`",

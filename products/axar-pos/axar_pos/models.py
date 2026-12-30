@@ -943,6 +943,8 @@ class KitchenTicketLine(Base):
     kitchen_id: Mapped[int | None] = mapped_column(ForeignKey("kitchens.id"), nullable=True)
     ready_at: Mapped[datetime | None] = mapped_column(nullable=True)   # this kitchen's part is done
     started_at: Mapped[datetime | None] = mapped_column(nullable=True)  # "töös": the kitchen started it
+    # One item made while the rest still cooks. Not ``ready_at``: the waiter is called when the kitchen's part is whole.
+    crossed_at: Mapped[datetime | None] = mapped_column(nullable=True)
     course: Mapped[int | None] = mapped_column(Integer, nullable=True)      # "K2" on the kitchen screen
 
 

@@ -263,6 +263,10 @@ vanimast osast laua arve (`orders.hand_over`). Testid: `tests/test_bills_of_a_ta
   ekraanil sama tellimus olekusse „uus“. Tellimuse koondolek (`ticket_status`) on „töös“, kui
   mõni köök on alustanud. Sündmus `kitchen.ticket.started` (leping v1) tuleb pileti kohta
   ainult üks kord.
+- **Toode tehtuks (30.12, 0110):** mitme tootega piletil on iga toote ees 48 px kast. Esimene linnuke viib pileti
+  töösse, viimane on sama mis „Märgi valmis“. Seni kuni midagi on teha, teenindajat ei kutsuta (`crossed_at`, mitte
+  `ready_at`). Eksituse võtab sama vajutus tagasi. Teine köögiekraan näeb linnukest kohe (`kitchen.ticket.crossed`).
+  Eeskuju: Odoo köögiekraan (odoo.com/documentation/20.0/applications/sales/point_of_sale/extra/preparation.html).
 - Valmis, välja antud ja tühistuspiletit alustada ei saa (`409 ticket_done`). Korduv vajutus
   ei muuda midagi. Väljastusekraanil on alustatud letitellimus endiselt „Valmistamisel“.
 - „Kutsu tagasi“ viib pileti tagasi olekusse **„uus“** (nagu varem, leping

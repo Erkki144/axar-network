@@ -72,6 +72,7 @@
   "test_correct_draft_ui.py": ["ladu"],
   "test_delivery_note_ui.py": ["ladu"],
   "test_station_screen_ui.py": ["kook"],
+  "test_kitchen_cross_off_ui.py": ["kook"],
   "test_recovery_note_disposition_ui.py": ["kassa", "ladu", "offline"],
   "test_easy_count_ui.py": ["ladu"],
   "test_stock_time_ui.py": ["ladu"],
