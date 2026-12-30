@@ -1592,8 +1592,12 @@
           "minimum_cases": 1
         },
         {
-          "node": "tests_e2e/test_office_today_ui.py::test_the_menu_stands_in_groups_at_the_side_and_slides_on_a_phone",
-          "minimum_cases": 1
+          "node": "tests_e2e/test_office_menu_ui.py::test_at_the_side_of_a_computer",
+          "minimum_cases": 3
+        },
+        {
+          "node": "tests_e2e/test_office_menu_ui.py::test_over_the_page_on_a_phone_and_a_tablet",
+          "minimum_cases": 2
         },
         {
           "node": "tests_e2e/test_catering_drafts_ui.py::test_catering_save_lost_response_reopen_and_revise",

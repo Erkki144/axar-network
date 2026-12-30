@@ -331,6 +331,15 @@ def recipe(w):
     return "#recipe-save"
 
 
+def dish_words(w):
+    """How a dish is made is one page that later saves write over, so every round has a dish of its own."""
+    w.api("POST", "/api/v1/catalog/products", {"name": f"Roog {w.n}", "base_price_cents": 500})
+    stock(w, "recipes")
+    w.tap(f".inv-offer[data-offer='Roog {w.n}']")
+    w.type("#dish-steps", f"Keeda pehmeks {w.n}")
+    return "#dish-save"
+
+
 def swap_goods(w):
     """The old goods run out: the new ones take their place in every recipe, with the same quantities."""
     old, _ = [w.api("POST", "/api/v1/inventory/items", {"name": f"{x} {w.n}", "kind": "ingredient", "uom": "kg"}) for x in ("Vana", "Uus")]
@@ -455,6 +464,13 @@ def variant(w):
     w.type("#variant-label", f"suur {w.n}")
     w.type("#variant-price", "4,00")
     return "#variant-add"
+
+
+def extra(w):
+    _card(w)
+    w.type("#extra-name", f"Siirup {w.n}")
+    w.type("#extra-price", "0,50")
+    return "#extra-add"
 
 
 def price(w):
@@ -618,17 +634,17 @@ def bank_closed(w):
 
 
 JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, supplier_credit, goods, goods_edit, allergens, goods_group, pack, transfer,
-        write_off, count_start, recipe, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, variant, price, cost_limit, margin_price,
+        write_off, count_start, recipe, dish_words, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, variant, extra, price, cost_limit, margin_price,
         product_group, price_list, staff, staff_change, staff_return, device, table, kitchen, timer, place, till, settings, bank_to_invoice, bank_closed]
 
 
 # These hold in every place, so the manager of one place does not see the form at all (F117).
-WHOLE_COMPANY = {goods_edit, allergens, recipe, swap_goods, ready_goods, product, product_new_group, product_card, variant, price, cost_limit, margin_price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
+WHOLE_COMPANY = {goods_edit, allergens, recipe, dish_words, swap_goods, ready_goods, product, product_new_group, product_card, variant, extra, price, cost_limit, margin_price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
 MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, supplier_credit: 4, goods: 2, goods_edit: 3, allergens: 2, goods_group: 2,
-        pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
-        product_new_group: 5, product_card: 3, variant: 4, price: 3, cost_limit: 2, margin_price: 2, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
+        pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, dish_words: 3, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
+        product_new_group: 5, product_card: 3, variant: 4, extra: 4, price: 3, cost_limit: 2, margin_price: 2, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
         kitchen: 3, timer: 2, place: 3, till: 2, settings: 2, bank_to_invoice: 2, bank_closed: 3}
 
 
@@ -665,7 +681,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 121
+SAVES = 131
 PARTS = 4
 
 
@@ -946,6 +962,8 @@ def test_a_new_save_is_looked_at_here():
     shift or a day; receipt series; kitchen routes; many goods moved to a group and headings made into groups
     (test_groups_ui.py; a second press sets the same group again); a place leaves a
     shared price list (test_place_prices_ui.py; a second press finds it done).
+    An offer to a client has its whole job, with a lost answer and a double press, in test_catering_offer_ui.py. Pictures of
+    a dish (test_dish_cards_ui.py) and taking an extra away (test_extras_ui.py; a second press finds it done) are there.
     PEOPLE (shifts, copy and publish of a week, clock time) has its whole jobs, with a lost answer and a double press,
     in test_people_week_ui.py and test_people_clock_ui.py.
     """

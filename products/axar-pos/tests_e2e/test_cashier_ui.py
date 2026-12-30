@@ -259,7 +259,7 @@ def test_two_registers_are_isolated(phone, server):
     phone.goto(f"{server.base}/one/?kassa={regs[1]['code']}")     # demo/test start parameter; no picker in the UI
     phone.wait_for_selector("#product-grid .product")
     expect(phone.locator("#register-select")).to_have_count(0)
-    expect(phone.locator("#drawer-status")).to_contain_text("Kassa on suletud")
+    expect(phone.locator("#drawer-status")).to_contain_text("Kassavahetus on suletud")
     open_drawer(phone, "20,00")
     add(phone, "Latte")
     pay(phone, "3,80")
