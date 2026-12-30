@@ -47,5 +47,5 @@ def test_an_open_bill_keeps_its_price(phone, server):
     table(phone, "02")
     add(phone, "Päevasupp", 1)
     wait_quote(phone)
-    expect(row.locator(".cart-detail")).to_contain_text("7,00 € / tk")
+    expect(row.locator(".cart-detail")).to_be_hidden()               # one at the menu's price: the sum says it all
     expect(row.locator(".cart-price")).to_have_text("7,00 €")

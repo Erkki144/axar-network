@@ -44,8 +44,10 @@ def test_payment_block_and_status_stay_on_screen(browser, srv, w, h):
             assert p.evaluate("[scrollY, document.documentElement.scrollHeight - innerHeight]") == [0, 0], n
             for el in ("pay-button", "card-button", "total", "drawer-status"):
                 assert p.evaluate(IN_VIEW, el), (w, h, n, el)
-    # the basket scrolls inside its panel, the menu inside its own; the status bar stays
-    assert p.evaluate("(() => { const b = document.getElementById('basket-items'); return b.scrollHeight > b.clientHeight; })()")
+    # the basket scrolls inside its panel, the menu inside its own; the status bar stays. On the tall tablet all ten lines are seen at once.
+    scrolls, seen = p.evaluate("""() => { const b = document.getElementById('basket-items'), box = b.getBoundingClientRect(), rows = [...b.children];
+      return [b.scrollHeight > b.clientHeight, rows.filter((x) => { const r = x.getBoundingClientRect(); return r.height > 0 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1; }).length]; }""")
+    assert (scrolls, seen) == (False, 10) if (w, h) == (800, 1280) else scrolls, (w, h, seen)
     p.evaluate("document.getElementById('main-area').scrollTo(0, 99999)")
     assert p.evaluate(IN_VIEW, "drawer-status") and p.evaluate(IN_VIEW, "pay-button")
     p.locator("#pay-button").click()                                    # still a working payment, not a picture
