@@ -824,21 +824,41 @@ td > .cnt-at { margin-left: 8px; }
 .catering-card { background: var(--white); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: grid; gap: 10px; min-width: 0; }
 .catering-card h2 { margin: 0; }
 .catering-course h3 { margin: 4px 0 0; font-size: 14px; color: var(--quiet); }
-.catering-line { display: grid; grid-template-columns: minmax(110px, 1.5fr) 68px 144px 100px 120px 48px; gap: 2px 8px; align-items: end; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.catering-sum { grid-column: 1 / -2; grid-row: 2; color: var(--quiet); font-size: 13px; }
-.office-app .catering-off { min-width: 48px; width: 48px; padding: 0; }
+.catering-line { display: grid; grid-template-columns: minmax(110px, 1fr) 64px 136px 88px 96px 44px; gap: 2px 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.catering-sum { display: grid; text-align: right; line-height: 1.25; }
+.catering-sum small { font-size: 12px; }
+.catering-rest { grid-column: 1 / -1; display: flex; align-items: end; gap: 8px; padding: 4px 0 6px; }
+.catering-rest[hidden] { display: none; }
+.catering-rest .inv-field { flex: 0 1 220px; }
+.office-app .catering-rest .secondary-btn { width: auto; margin: 0; }
+.office-app .office-main .catering-name .row-link { font-weight: 700; color: var(--ink); text-decoration-color: var(--edge); }
+.catering-picker { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.catering-find { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 10px; align-items: end; }
+.catering-find .inv-field { margin: 0; max-width: none; }
+.catering-find .inv-field :is(input, select) { width: 100%; max-width: none; }
+.catering-lacks { background: var(--page); border-radius: 12px; padding: 10px 12px; display: grid; gap: 4px; font-size: 14px; }
+.catering-lacks p { margin: 0; }
+.office-app .catering-lacks .secondary-btn { width: auto; justify-self: start; margin: 4px 0 0; }
+.catering-card.catering-costs { display: block; padding: 4px 14px; }
+.catering-costs[open] { padding-bottom: 14px; }
+.office-app .catering-costs .secondary-btn { width: auto; margin: 10px 0 0; }
+.office-app .office-main .catering-off { min-width: 44px; width: 44px; padding: 0; margin: 0; }
+.catering-heads > :nth-child(5) { text-align: right; }
+.office-app .catering-about .inv-field :is(input, select), .office-app .catering-find .inv-field :is(input, select) { max-width: none; }
+.catering-bar:not(:has(.inv-field)) { align-items: center; }
+.office-app .office-main .catering-bar:not(:has(.inv-field)) > * { margin-top: 0; margin-bottom: 0; }
 .catering-heads { padding: 0; border: 0; font-size: 13px; font-weight: 700; color: var(--quiet); }
 .catering-heads[hidden] { display: none; }
-@media (min-width: 1181px) { .catering-line .inv-field > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
+@media all { .catering-line > .inv-field > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
 .catering-workspace p:empty, .catering-workspace div:empty { display: none; }
 .catering-bar .secondary-btn, .catering-bar .primary-btn { width: auto; }
-.catering-into { margin: 4px 0 0; font-size: 13px; font-weight: 700; color: var(--quiet); }
-.catering-matches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr)); gap: 7px; max-height: 280px; overflow: auto; padding: 3px; }
-.office-app .catering-dish { display: grid; justify-items: start; gap: 2px; text-align: left; padding: 8px 12px; overflow-wrap: anywhere; }
+.catering-matches { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; max-height: 232px; overflow: auto; padding: 3px; }
+.office-app .catering-dish { display: grid; justify-items: start; gap: 2px; text-align: left; padding: 6px 10px; margin: 0; overflow-wrap: anywhere; }
 .catering-side { position: sticky; top: 66px; max-height: calc(100vh - 78px); overflow: auto; background: var(--white); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: grid; gap: 10px; }
 .catering-side > p { margin: 0; }
-.catering-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; position: sticky; bottom: -14px; padding: 8px 0; background: var(--white); }
-.catering-actions .primary-btn { grid-column: 1 / -1; }
+.catering-actions { display: flex; flex-wrap: wrap; gap: 8px; position: sticky; bottom: -14px; padding: 8px 0; background: var(--white); }
+.office-app .catering-actions .primary-btn { flex: 1 1 100%; margin: 0; }
+.office-app .catering-actions .secondary-btn { flex: 1 1 40%; width: auto; margin: 0; }
 .catering-result { display: grid; gap: 10px; }
 .catering-result[aria-busy="true"] { opacity: .55; }
 .catering-metric { display: grid; gap: 2px; }
@@ -882,13 +902,19 @@ td > .cnt-at { margin-left: 8px; }
 .no-line-prices .line-price { display: none; }
 .check-row { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
 .check-row input { width: 22px; height: 22px; }
-@media (max-width: 1180px) { .catering-heads { display: none; } .catering-page { grid-template-columns: minmax(0, 1fr) 290px; } .catering-line { grid-template-columns: 68px minmax(0, 1fr) 96px minmax(0, 1fr) 48px; } .catering-line > .catering-name { grid-column: 1 / -1; } .catering-sum { grid-row: 3; } .catering-about { grid-template-columns: 2fr 1fr; } }
+@media (max-width: 1180px) { .catering-heads { display: none; } .catering-page { grid-template-columns: minmax(0, 1fr) 290px; } .catering-line { grid-template-columns: 64px minmax(0, 1fr) 92px 44px; gap: 4px 8px; padding: 8px 0; } .catering-line > .catering-name { grid-column: 1 / 3; } .catering-line > .catering-sum { grid-row: 1; grid-column: 3; } .catering-line > .catering-off { grid-row: 1; grid-column: 4; } .catering-line > .inv-field:nth-child(4) { grid-column: 3 / 5; } .catering-about { grid-template-columns: 2fr 1fr; } }
+@media (min-width: 640px) and (max-width: 860px) {
+  .catering-line { grid-template-columns: minmax(110px, 1fr) 64px 136px 88px 96px 44px; padding: 5px 0; } .catering-line > .inv-field:nth-child(4), .catering-line > .catering-name, .catering-line > .catering-sum, .catering-line > .catering-off { grid-column: auto; grid-row: auto; }
+}
+@media (max-width: 639px) {
+  .catering-line { grid-template-columns: 56px minmax(0, 1fr) 36px 60px 44px; } .catering-line > .catering-sum { grid-column: 3 / 5; } .catering-line > .catering-off { grid-column: 5; }
+  .catering-line > .inv-field:nth-child(3) { grid-column: 2 / 4; } .catering-line > .inv-field:nth-child(4) { grid-column: 4 / 6; }
+}
 @media (max-width: 860px) {
   .catering-page { grid-template-columns: minmax(0, 1fr); }
   .catering-about { grid-template-columns: 1fr 1fr; } .catering-about > :first-child, .catering-about > :last-child { grid-column: 1 / -1; }
   .catering-side { position: static; max-height: none; scroll-margin-top: 70px; }
-  .catering-line { grid-template-columns: 1fr 1fr; } .office-app .catering-off { grid-column: 2; justify-self: end; width: 48px; }
-  .catering-sum { grid-column: 1; grid-row: 4; align-self: center; }
+  .catering-find { grid-template-columns: minmax(0, 1fr); }
   .catering-event, #catering-menus .catering-event { grid-template-columns: 1fr auto; padding: 10px 0; }
   .catering-event .row-link, .catering-lack { grid-column: 1 / -1; }
   .catering-mini:not([hidden]) { display: flex; justify-content: space-between; align-items: center; gap: 10px; position: sticky; bottom: 0; background: var(--white); border-top: 1px solid var(--edge); padding: 8px 0; }
@@ -943,10 +969,99 @@ td > .cnt-at { margin-left: 8px; }
 .paper-signs p { border-top: 1px solid currentColor; padding-top: 1.5mm; margin: 0; }
 
 /* The offer: its form, the client's sheet with the options side by side, the sheet of the kitchen. */
-.offer-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px; align-items: start; }
-.offer-form textarea { min-height: 92px; width: 100%; box-sizing: border-box; font: inherit; }
-.offer-form .offer-wide { grid-column: 1 / -1; background: var(--white); border: 1px solid var(--line); border-radius: 12px; padding: 6px 14px; }
-.offer-fee { display: grid; grid-template-columns: minmax(0, 1fr) 110px minmax(120px, auto) 48px; gap: 8px; align-items: end; }
+/* The offer being written: a narrow form and the client's page beside it, both from the same top edge. */
+.offer-page { display: grid; grid-template-columns: minmax(340px, 400px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.offer-page.offer-done { grid-template-columns: minmax(0, 820px) minmax(230px, 270px); }
+.offer-left, .offer-side { background: var(--white); border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
+.offer-form { padding: 0 16px; }
+.offer-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.offer-part:last-child { border-bottom: 0; }
+.offer-form h2, .offer-form p { margin: 0; }
+.offer-form .inv-field { margin: 0; min-width: 0; max-width: none; }
+.office-app .offer-form .inv-field :is(input, select, textarea) { width: 100%; min-width: 0; max-width: none; }
+.offer-form textarea { min-height: 92px; box-sizing: border-box; font: inherit; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 12px; }
+.offer-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; align-items: end; }
+.offer-fee { display: grid; grid-template-columns: minmax(0, 1fr) 112px; gap: 8px; align-items: end; }
+.offer-fee + .offer-fee { margin-top: 8px; }
+.offer-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.office-app .offer-quick .secondary-btn { width: auto; margin: 0; padding: 0 12px; font-size: 13px; }
+.office-app .offer-fold > summary { width: 100%; box-sizing: border-box; border: 0; border-radius: 0; padding: 6px 0; min-height: 44px; background: none; color: var(--ink); font-size: 14px; font-weight: 600; cursor: pointer; }
+.office-app .offer-fold > summary:hover { color: var(--brand); }
+.offer-fold[open] { padding-bottom: 10px; }
+.offer-fold > .inv-field + .inv-field { margin-top: 8px; }
+.offer-fold p { margin: 6px 0; font-size: 14px; }
+.offer-form .offer-fold > summary { flex-wrap: wrap; gap: 0 8px; padding: 8px 0; }
+.offer-form .offer-fold .offer-holds { flex: 1 1 100%; margin: 0; padding-left: 20px; text-align: left; white-space: normal; }
+.office-app .offer-fold, .office-app .offer-fold > summary { margin: 0; }
+.offer-holds { flex: 1 1 0; min-width: 0; margin-left: 8px; text-align: right; font-weight: 400; font-size: 13px; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.offer-holds.lack { color: var(--warn); }
+.offer-fold[open] .offer-holds { display: none; }
+.offer-foot { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; padding: 12px 16px; background: var(--white); border-top: 1px solid var(--line); border-radius: 0 0 12px 12px; }
+.offer-foot > .inv-field, .offer-foot > .dialog-error { flex: 1 1 100%; margin: 0; }
+.offer-foot > .dialog-error:empty { display: none; }
+.offer-now { flex: 1 1 0; font-size: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.office-app .offer-foot :is(.primary-btn, .secondary-btn) { width: auto; margin: 0; }
+.office-app .offer-foot .offer-see { display: none; }
+.offer-look { min-width: 0; position: sticky; top: 66px; max-height: calc(100vh - 78px); overflow: auto; }
+.offer-look[aria-busy="true"] .offer-sums { opacity: .5; }
+.offer-look .offer-sheet { max-width: none; }
+/* The page the client gets. It has to be wanted before it is read: a dark cover, the dishes, a menu set like a menu, one clear price. */
+.offer-sheet.offer-client { padding: 0; border-radius: 12px; overflow: hidden; }
+.offer-client :is(h2, h3), .offer-client :is(.offer-dish, .offer-big, .offer-intro, .offer-section th) { font-family: Georgia, "Noto Serif", "Times New Roman", serif; }
+.offer-client p { margin: 0; }
+.offer-cover { background: var(--deep); color: var(--white); padding: 26px 38px 24px; }
+.offer-cover .offer-company { color: var(--white); font-size: 16px; font-weight: 700; }
+.offer-cover .offer-top { font-size: 13px; color: var(--brand-soft); align-items: baseline; }
+.offer-client .offer-cover h2 { font-size: 38px; line-height: 1.12; font-weight: 400; margin: 34px 0 8px; overflow-wrap: anywhere; text-wrap: balance; }
+.offer-cover .offer-for { font-size: 16px; color: var(--mint); }
+.offer-facts { display: flex; flex-wrap: wrap; gap: 12px 30px; margin: 26px 0 0; padding-top: 16px; border-top: 1px solid var(--brand-mid); }
+.offer-facts dt { font-size: 12px; color: var(--brand-soft); }
+.offer-facts dd { margin: 2px 0 0; font-size: 16px; font-weight: 600; }
+.offer-body { padding: 26px 38px 34px; }
+.offer-client .offer-intro { font-size: 18px; line-height: 1.55; margin: 0 0 22px; }
+.offer-photos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0 0 26px; }
+.offer-photos figure { margin: 0; min-width: 0; }
+.offer-photos .dish-picture { height: 150px; border-radius: 8px; overflow: hidden; }
+.offer-photos .dish-picture canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
+.offer-photos figcaption { font-size: 12px; color: var(--quiet); padding-top: 4px; }
+.offer-photos[data-count="1"] { grid-template-columns: minmax(0, 1fr); } .offer-photos[data-count="1"] .dish-picture { height: 280px; }
+.offer-photos[data-count="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); } .offer-photos[data-count="2"] .dish-picture { height: 210px; }
+.offer-photos[data-count="3"] { grid-template-columns: 2fr 1fr 1fr; } .offer-photos[data-count="3"] .dish-picture { height: 190px; }
+.offer-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 30px; }
+.offer-choice { background: var(--soft); border-top: 3px solid var(--brand); padding: 14px 16px 16px; display: grid; gap: 2px; align-content: start; }
+.offer-letter { font-size: 13px; font-weight: 700; color: var(--brand); }
+.offer-client .offer-choice h3 { font-size: 18px; font-weight: 400; margin: 0 0 10px; }
+.offer-big { font-size: 30px; line-height: 1.15; font-weight: 400; font-variant-numeric: lining-nums tabular-nums; white-space: nowrap; }
+.offer-choice > p { font-size: 13px; color: var(--quiet); } .offer-choice > .offer-letter { color: var(--brand); } .offer-choice > .offer-choice-sum { margin-top: 8px; color: var(--ink); font-weight: 600; }
+.offer-client .offer-option { margin: 0 0 30px; }
+.offer-client .offer-option > h3 { font-size: 26px; font-weight: 400; border: 0; padding: 0; margin: 0; }
+.offer-under { color: var(--quiet); }
+.offer-client .offer-menu { margin: 0 0 10px; }
+.offer-client .offer-menu thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.offer-client .offer-menu th, .offer-client .offer-menu td { border: 0; padding: 7px 0; vertical-align: baseline; }
+.offer-client .offer-section th { color: var(--brand); font-size: 16px; font-weight: 400; font-style: italic; padding: 18px 0 4px; border-bottom: 1px solid var(--brand-soft); }
+.offer-dish { display: block; font-size: 18px; font-weight: 400; line-height: 1.3; }
+.offer-much, .offer-menu .offer-marks { display: block; font-size: 13px; color: var(--quiet); }
+.offer-client .offer-menu td.num { font-size: 16px; padding-left: 16px; white-space: nowrap; }
+.offer-price { display: grid; grid-template-columns: minmax(190px, 1fr) minmax(0, 1.35fr); gap: 12px 28px; align-items: center; background: var(--soft); border-radius: 12px; padding: 20px 24px; margin-top: 18px; }
+.offer-price .offer-big { display: block; font-size: 38px; color: var(--brand); margin: 2px 0; }
+.offer-price-first p { font-size: 14px; color: var(--quiet); }
+.offer-price .offer-sums { margin: 0; max-width: none; width: 100%; font-size: 14px; }
+.offer-client .offer-terms { margin: 0 0 18px; } .offer-client .offer-terms h3 { font-size: 18px; font-weight: 400; } .offer-terms .offer-words { font-size: 14px; line-height: 1.55; margin: 0; }
+.offer-yes { margin: 24px 0; padding: 18px 24px; background: var(--deep); color: var(--white); border-radius: 12px; }
+.offer-client .offer-yes h3 { font-size: 22px; font-weight: 400; margin: 0 0 4px; }
+.offer-client .offer-parties { font-size: 13px; color: var(--quiet); margin: 0; } .offer-client .offer-parties h3 { font-size: 14px; color: var(--ink); }
+.offer-client .paper-signs { margin-top: 56px; font-size: 13px; }
+.offer-side { padding: 14px; display: grid; gap: 10px; position: sticky; top: 66px; }
+.offer-acts, .offer-more { display: grid; gap: 8px; }
+.office-app .offer-side :is(.primary-btn, .secondary-btn) { width: 100%; margin: 0; }
+@media (max-width: 980px) {
+  .offer-page, .offer-page.offer-done { grid-template-columns: minmax(0, 1fr); }
+  .offer-look, .offer-side { position: static; max-height: none; scroll-margin-top: 70px; }
+  .offer-done .offer-side { order: -1; }
+  .office-app .offer-foot .offer-see { display: inline-flex; align-items: center; justify-content: center; }
+  .office-app .offer-foot :is(.primary-btn, .secondary-btn) { flex: 1 1 0; min-width: 0; padding: 0 10px; } .offer-now { flex: 1 1 100%; }
+}
 .offer-state { align-self: center; border-radius: 999px; padding: 5px 12px; font-weight: 700; font-size: 14px; background: var(--page); color: var(--muted); }
 .offer-state[data-state="accepted"] { background: var(--ok-soft); color: var(--ok); }
 .offer-state[data-state="sent"], .offer-state[data-state="expired"] { background: var(--warn-soft); color: var(--warn); }
@@ -963,8 +1078,24 @@ td > .cnt-at { margin-left: 8px; }
 .offer-marks { font-size: 12px; color: var(--quiet); }
 .offer-mark-form { display: grid; gap: 10px; }
 .kitchen-tick::before { content: "☐"; font-size: 18px; }
-@media (max-width: 640px) { .offer-parties, .offer-top { grid-template-columns: 1fr; } .offer-top > div:last-child { text-align: left; } .offer-fee { grid-template-columns: 1fr 100px; } }
+@media (max-width: 640px) { .offer-price { grid-template-columns: minmax(0, 1fr); padding: 16px; } .offer-cover { padding: 20px 18px; } .offer-client .offer-cover h2 { font-size: 30px; margin-top: 22px; } .offer-body { padding: 20px 18px 24px; } .offer-photos:not([data-count="1"]) { grid-template-columns: repeat(2, minmax(0, 1fr)); } .offer-photos:not([data-count="1"]) .dish-picture { height: 120px; } .offer-photos[data-count="3"] figure:first-child { grid-column: 1 / -1; } .offer-photos[data-count] figure:first-child:nth-last-child(odd) .dish-picture { height: 190px; } .offer-facts { gap: 10px 22px; } .offer-yes { padding: 16px; } .offer-parties, .offer-top { grid-template-columns: 1fr; } .offer-top > div:last-child { text-align: left; } .offer-fee { grid-template-columns: minmax(0, 1fr) 100px; } }
 @media print { .offer-parties { grid-template-columns: 1fr 1fr; } .offer-top { grid-template-columns: 1fr auto; } .offer-top > div:last-child { text-align: right; } .offer-option, .offer-sums, .offer-pay { break-inside: avoid-page; } .offer-option + .offer-option { break-before: page; } }
+/* On paper the page is the same page: its colours are part of it, and nothing of it is torn in two. */
+@media print {
+  .office-app .office-main .offer-client, .offer-client * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .office-app .office-main .offer-client :is(.offer-cover, .offer-yes) :is(h2, h3) { color: var(--white); }
+  .office-app .office-main .offer-client table { font-size: 11pt; }
+  .office-app .office-main .offer-client thead { display: none; }
+  .office-app .office-main .offer-client :is(th, td) { border: 0; padding: 1.3mm 0; }
+  .office-app .office-main .offer-client .offer-section th { color: var(--brand); border-bottom: 1px solid var(--brand-soft); padding-top: 4mm; }
+  .office-app .office-main .offer-client .offer-photos .dish-picture { overflow: hidden !important; }
+  .office-app .office-main .offer-client td { vertical-align: baseline; }
+  .offer-client .offer-option { break-inside: auto; } .offer-many .offer-option { break-before: page; }
+  .offer-photos[data-count="1"] .dish-picture { height: 62mm; }
+  .offer-cover { border-radius: 12px; } .offer-body { padding: 6mm 2mm 0; }
+  .offer-price { grid-template-columns: minmax(190px, 1fr) minmax(0, 1.35fr); }
+  .offer-cover, .offer-photos, .offer-choices, .offer-price, .offer-terms, .offer-yes, .offer-end { break-inside: avoid; }
+}
 /* Pictures and steps of a dish (dish-card.mjs), beside its recipe and over a catering menu. */
 .dish-card { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
 .dish-pictures { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0 12px; }

@@ -194,3 +194,42 @@ def test_offer_storage_grants_isolation_and_protected_downgrade(goods, database_
                 conn.execute(text(change))
     with pytest.raises(RuntimeError):
         _migrate(database_urls[1], "0102", down=True)
+
+
+def test_the_sums_while_writing_are_the_sums_that_are_saved(goods, b):
+    before, d, big = counts(goods), event(goods), event(goods, 2, price=5000)
+    whole = ask(d, big)
+    sums = {k: whole[k] for k in ("options", "fees", "advance_bp")}
+    r = goods["m"].post(P + "/offers/look", sums)
+    assert r.status_code == 200, r.text
+    kept = goods["m"].post(P + "/offers", whole).json()["sheet"]
+    assert r.json() == {k: kept[k] for k in ("options", "fees", "event_date")}
+    assert counts(goods) == before and "result" not in r.text and "missing" not in r.text
+    assert b.post(P + "/offers/look", sums).status_code == 404
+    assert goods["m"].post(P + "/offers/look", {**sums, "client": {"name": "x"}}).status_code == 422
+
+
+def test_an_earlier_client_and_the_course_of_a_dish_are_known_the_next_time(goods, b, clock):
+    d = event(goods)
+    saved(goods, d, client={"name": "Näidis OÜ", "phone": "555 0101"})
+    clock.at += timedelta(minutes=1)
+    saved(goods, event(goods, 2), key="offer-request-2", client={"name": "näidis oü", "phone": "555 0202"})
+    begun = goods["m"].get(P + f"/drafts/{d['draft_id']}/offer-start").json()
+    assert [(c["name"], c["phone"]) for c in begun["clients"]] == [("näidis oü", "555 0202")]             # one name, as it was last
+    assert goods["m"].get(P + "/meta").json()["sections"] == {str(goods["supp"]): "main"}
+    assert b.get(P + "/meta").json()["sections"] == {}
+
+
+def test_the_picture_the_client_saw_stays_in_the_saved_offer(goods, b):
+    from test_dish_cards import add, photo
+    d, soup = event(goods), goods["supp"]
+    line = lambda sheet: sheet["options"][0]["sections"][0]["lines"][0]  # noqa: E731
+    sums = {k: ask(d)[k] for k in ("options", "fees")}
+    look = lambda: line(goods["m"].post(P + "/offers/look", sums).json())["picture"]  # noqa: E731
+    assert look() is None
+    first = add(goods["m"], photo(1), product_id=soup).json()["pictures"][0]
+    out = saved(goods, d)
+    second = next(p for p in add(goods["m"], photo(2), product_id=soup).json()["pictures"] if p != first)
+    assert goods["m"].post(f"/api/v1/inventory/dish-pictures/{second}/first", json={}).status_code == 200
+    assert look() == second                                                                # a new offer shows today's first picture
+    assert line(goods["m"].get(f"{P}/offers/{out['offer_id']}").json()["sheet"])["picture"] == first

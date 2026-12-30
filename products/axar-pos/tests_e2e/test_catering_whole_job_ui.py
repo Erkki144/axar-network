@@ -10,8 +10,7 @@ P = "/api/v1/inventory"
 
 
 def dish(page, name, course=None):
-    if course:
-        page.locator(f'#catering-picker [data-key="{course}"]').click()
+    page.select_option("#catering-into", course or "")
     page.fill("#catering-search", name)
     page.locator("#catering-matches button").first.click()
 
@@ -45,13 +44,11 @@ def test_from_the_call_to_the_clients_page(page):
     expect(page.locator("#catering-menu-said")).to_contain_text("salvestatud")
     expect(page.locator("#catering-menu-save")).to_have_text("Uuenda malli")
 
-    # The offer is of the saved version: with changes on the screen it is not opened.
+    # The offer is of the saved version: with changes on the screen the same press saves them first.
     page.fill("#catering-guests", "96")
+    expect(page.locator("#catering-offer-open")).to_have_text("Salvesta ja tee pakkumine")
     page.click("#catering-offer-open")
-    expect(page.locator("#catering-msg")).to_contain_text("Salvesta enne")
-    page.click("#catering-draft-save")
-    expect(page.locator("#catering-result")).to_contain_text("v2 salvestatud")
-    page.click("#catering-offer-open")
+    expect(page.locator("#offer-draft")).to_contain_text("96 külalist")
     page.click("#offer-save")                                  # nobody is it for yet
     expect(page.locator("#offer-msg")).to_contain_text("Kirjuta kliendi nimi")
     page.fill("#offer-client-name", "Näidis OÜ")
@@ -99,6 +96,7 @@ def test_a_menu_starts_the_next_event_and_a_changed_menu_leaves_the_event_alone(
     page.get_by_role("button", name="Uus sündmus selle menüüga").click()
     expect(page.locator(".catering-line[data-product]")).to_have_count(2)
     page.fill("#catering-title", "Koolitus")
+    page.fill("#catering-day", (date.today() + timedelta(days=5)).isoformat())
     page.fill("#catering-guests", "10")
     page.click("#catering-draft-save")
     expect(page.locator("#catering-result")).to_contain_text("v1 salvestatud")

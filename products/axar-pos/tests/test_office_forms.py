@@ -108,7 +108,7 @@ SETUP = {
     "payments.py": ["decide_bank_line", "bank_line"],
     "catering_menus.py": ["save"],
     "catering_offer.py": ["offer"],
-    "catering_offers.py": ["_seen", "_payload", "_sheet", "_replay", "save", "mark"],
+    "catering_offers.py": ["_seen", "_payload", "_sums", "_sheet", "_replay", "save", "mark"],
 }
 
 
