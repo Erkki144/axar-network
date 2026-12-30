@@ -12,9 +12,18 @@ const P = '/api/v1/inventory/catering';
 export function createCateringOffice(ui) {
   const { call, el, stateBox, button, field, errText } = ui;
   let when = 'upcoming', asked = '';
+  let now = null;                                          // what is being written: { page, work } where work knows if it is unsaved
 
   /** ``open``: an event to go straight to. */
   async function render(body, open = null) {
+    // Looking at another view does not lose what was typed: the same page comes back, with what it had.
+    if (!open && now?.work.unsaved()) {
+      const { page, work } = now; const bar = el('div', 'inv-kept'); bar.id = 'catering-kept'; bar.setAttribute('role', 'status');
+      bar.append(el('span', null, 'Sinu pooleli töö on alles. See ei ole veel salvestatud.'),
+        button('Loobu ja ava sündmused', 'secondary-btn', 'catering-start-over', () => { now = null; return render(body); }));
+      body.replaceChildren(bar, page); work.resumed(); return;
+    }
+    now = null;
     body.replaceChildren(el('div', 'section-label', 'Catering · sündmused'), el('p', 'muted', 'Laadin sündmusi…'));
     let base;
     try {
@@ -28,9 +37,15 @@ export function createCateringOffice(ui) {
     if (body.isConnected) { if (open) edit(body, base, { id: open }); else await list(body, base); }
   }
 
-  const edit = (body, base, start) => createEditor(ui, base, {
-    back: () => render(body), offer: (id) => renderOffer(ui, body, { draftId: id, today: base.meta.today, back: () => render(body, id) }),
-  }).show(body, start);
+  function edit(body, base, start) {
+    const page = el('div'); body.replaceChildren(page);
+    const leave = (id = null) => { const at = page.parentElement; now = null; if (at) render(at, id); };          // the page may stand in a newer body by now
+    const editor = createEditor(ui, base, { back: () => leave(), offer: (id) => {
+      page.parentElement?.querySelector(':scope > .inv-kept')?.remove();
+      now = { page, work: renderOffer(ui, page, { draftId: id, today: base.meta.today, back: () => leave(id) }) };
+    } });
+    now = { page, work: editor }; return editor.show(page, start);
+  }
 
   async function list(body, base) {
     const box = el('div', 'catering-workspace'); box.id = 'catering';
@@ -101,5 +116,5 @@ export function createCateringOffice(ui) {
     }
     return box;
   }
-  return { render };
+  return { render, unfinished: () => Boolean(now?.work.unsaved()) };
 }

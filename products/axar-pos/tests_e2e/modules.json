@@ -14,6 +14,7 @@
  },
  "files": {
   "test_browser_parts.py": ["kassa"],
+  "test_catering_kept_ui.py": ["kontor","ladu"],
   "test_catering_offer_ui.py": ["kontor","ladu","retseptuur","finantsid"],
   "test_print_ui.py": ["kontor","ladu"],
   "test_print_views_ui.py": ["kontor","ladu"],

@@ -220,11 +220,11 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     const answer = (async () => {
       try {
         const { data } = await call(`${P}/preview`, { method: 'POST', body: request });
-        if (version !== mine || !box.isConnected) return null;
+        if (version !== mine) return null;
         estimate = data; show(data); calc.textContent = ''; state();
         return data;
       } catch (e) {
-        if (version === mine && box.isConnected) stale(e.code === 'variant_required' ? 'Seda toodet müüakse variantidena. Vali otsingust kindel variant.' : errText(e), true);
+        if (version === mine) stale(e.code === 'variant_required' ? 'Seda toodet müüakse variantidena. Vali otsingust kindel variant.' : errText(e), true);
         return null;
       } finally { if (asking?.version === mine) asking = null; }
     })();
@@ -261,12 +261,11 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     saving = true; lock(true); msg.textContent = '';
     try {
       const { data: d } = await call(`${P}/drafts`, { method: 'POST', body: pendingSave });
-      if (!box.isConnected) return false;
+      box.parentElement?.parentElement?.querySelector(':scope > .inv-kept')?.remove();      // said true only until it is saved
       pendingSave = null; dirty = false; identity(d.draft_id, d.revision); estimate = d.estimate; show(d.estimate); workDone.show(d);
       tell('ok', `Sündmus v${d.revision} salvestatud.`);
       save.textContent = 'Salvesta'; lock(false); return true;
     } catch (e) {
-      if (!box.isConnected) return false;
       if (!e.status || e.status >= 500) {                  // nobody knows whether it was saved: the same request answers that
         msg.textContent = 'Salvestuse vastus jäi saamata. Proovi sama salvestust uuesti.'; save.textContent = 'Proovi salvestamist uuesti';
       } else {
@@ -344,5 +343,5 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
       estimate = null; lock(false); actions.inert = false;
     } catch (e) { if (box.isConnected) box.replaceChildren(stateBox('error', errText(e)), button('← Sündmused', 'secondary-btn', null, back)); }
   }
-  return { show: show_ };
+  return { show: show_, unsaved: () => dirty || Boolean(pendingSave), resumed: () => state() };
 }

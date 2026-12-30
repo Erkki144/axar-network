@@ -745,5 +745,5 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const reading = { today: todayUi, sales: salesUi, 'open-bills': openBillsUi };
   const live = { tab: () => st.tab, reads: () => Boolean(reading[st.tab]) && !needsLogin(), redraw: () => render(root),
     reread: () => { const body = root?.querySelector('#office-body'); return body ? reading[st.tab]?.reread(body) : null; } };
-  return { render, views, can, choose, forget, ...live, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
+  return { render, views, can, unfinished: (tab) => tab === 'catering' && cateringUi.unfinished(), choose, forget, ...live, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
 }
