@@ -124,8 +124,13 @@ def test_insufficient_tender_cannot_be_confirmed(phone, server):
     phone.click("#pay-button")
     phone.fill("#tender-input", "1,00")
     expect(phone.locator("#payment-error")).to_have_text("Sularahast ei piisa.")
-    expect(phone.locator("#confirm-payment")).to_be_disabled()
+    # The button that sells is gone; what is offered is the cash there is and the rest by card (owner 30.12).
+    expect(phone.locator("#confirm-payment")).to_have_count(0)
+    expect(phone.locator("#cash-then-card")).to_contain_text("ülejäänud 4,90 € kaardiga")
     assert sales(server) == []
+    phone.click("#cash-then-card")
+    expect(phone.locator("#bill-remaining")).to_have_text("4,90 €")
+    assert sales(server) == []                # 1,00 € taken is not a sale of 5,90 €
 
 
 def test_cash_rounding_shown_from_server(phone, server):

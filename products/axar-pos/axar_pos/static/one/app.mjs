@@ -3486,8 +3486,6 @@ function renderPayment(c) {
   update();
 }
 
-/** The client has less cash than the bill (owner 30.12): in place of a dead "Kinnita makse" one press takes this cash and
- * the terminal is asked for the rest. Any amount, to the cent. */
 /** The suggested sum gives way to what is typed: nobody has to erase it first. A second touch sets the cursor as usual. */
 function typeOver(input) {
   let fresh = false;
@@ -3496,6 +3494,8 @@ function typeOver(input) {
   input.addEventListener('blur', () => { fresh = false; });
 }
 
+/** The client has less cash than the bill (owner 30.12): in place of a dead "Kinnita makse" one press takes this cash and
+ * the terminal is asked for the rest. Any amount, to the cent. */
 function restButton(confirm, take) {
   const b = el('button', 'primary-btn rest-by-card'); b.type = 'button'; b.id = 'cash-then-card';
   let cash = 0;
