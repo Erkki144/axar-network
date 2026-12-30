@@ -725,3 +725,54 @@ def test_a_missing_short_or_wrong_code_is_explained(browser, auth_server):
     page.click("#enroll-submit")
     expect(said).to_contain_text("See kood ei kehti")
     expect(page.locator("#enroll-submit")).to_be_enabled()
+
+
+def _asked(till, held, n):
+    for _ in range(200):
+        if len(held) >= n:
+            return
+        till.wait_for_timeout(50)
+    raise AssertionError(f"the till asked {len(held)} times, not {n}")
+
+
+def test_the_last_persons_refresh_does_not_stop_the_next_persons_till(till):
+    """F195: the till stood on "Laadin tooteid…" for good when one person locked it and the next signed in at once."""
+    login(till, "Kati", "4829")
+    expect(till.locator("#product-grid .product").first).to_be_visible()
+    drawers, old, products = [], [], []
+
+    def drawer(route):                                  # 1: the page loads; 2: the live stream has just said hello
+        drawers.append(1)
+        old.append(route) if len(drawers) == 2 else route.continue_()
+    till.route("**/api/v1/registers/*/drawer", drawer)
+    till.reload()
+    _asked(till, old, 1)
+    till.click("#lock-button")
+    till.route("**/api/v1/products?*", lambda route: products.append(route))
+    login(till, "Mart", "7351")
+    _asked(till, products, 1)
+    old[0].continue_()                                  # Kati's refresh goes on, now under Mart
+    till.wait_for_timeout(500)
+    till.unroute("**/api/v1/products?*")
+    for route in products:
+        route.continue_()
+    expect(till.locator("#cashier-name")).to_have_text("Mart")
+    expect(till.locator("#product-grid .product").first).to_be_visible()
+
+
+def test_a_load_left_behind_does_not_take_the_next_persons_screen(till):
+    """F195: the till was locked while it still loaded; the late refusal of that load stood on the next person's screen."""
+    login(till, "Kati", "4829")
+    expect(till.locator("#product-grid .product").first).to_be_visible()
+    old = []
+    till.route("**/api/v1/registers", lambda route: route.continue_() if old else old.append(route))
+    till.reload()
+    _asked(till, old, 1)
+    till.click("#lock-button")
+    login(till, "Mart", "7351")
+    expect(till.locator("#product-grid .product").first).to_be_visible()
+    old[0].fulfill(status=401, json={"error": "unauthorized", "message": "session ended"})
+    till.wait_for_timeout(300)
+    expect(till.locator("#boot-retry")).to_have_count(0)
+    expect(till.locator("#product-grid .product").first).to_be_visible()
+    expect(till.locator("#auth-screen")).to_be_hidden()
