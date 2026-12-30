@@ -154,6 +154,7 @@
    "oigused",
    "kontor"
   ],
+  "test_discount_report_ui.py": ["kontor", "finantsid"],
   "test_discount_ui.py": [
    "kassa",
    "oigused"

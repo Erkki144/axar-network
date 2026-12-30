@@ -26,7 +26,8 @@ from .models import Location, Product, Refund, RefundLine, Register, Sale, SaleG
 
 MAX_DAYS = 92
 SPLITS = {"product": "Toode", "group": "Müügirühm müügihetkel", "hour": "Tund", "person": "Inimene", "place": "Müügikoht",
-          "dining": "Kohapeal või kaasa"}
+          "dining": "Kohapeal või kaasa", "discount": "Soodustus"}
+REASONS = {"STAFF": "Töötaja", "REGULAR": "Püsiklient", "COMPLAINT": "Heastamine", "PROMO": "Kampaania"}
 _ZERO = {"sale_count": 0, "refund_count": 0, "sales_cents": 0, "sales_vat_cents": 0, "refunds_cents": 0,
          "refunds_vat_cents": 0}
 
@@ -149,6 +150,41 @@ def _by_group(s: Session, tenant_id: str, first: date, last: date, places: set[i
 
 
 
+def _discounts(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None, names: dict[str, str]) -> dict:
+    """What was given away: by the discount and by the person who sold. Not a part of the sales, so it has its own sum.
+
+    A discount paid back with its goods is taken off on the day of the refund and from the person who gave it, not from
+    the one at the till that paid it back. A price that holds between two times is a price, not a discount."""
+    label = (SaleLine.combo_name, SaleLine.discount_name, SaleLine.discount_reason)
+    given = select(Sale.id, Sale.cashier_id, *label, func.sum(SaleLine.discount_cents)).join(Sale, Sale.id == SaleLine.sale_id) \
+        .join(Register, Register.id == Sale.register_id).where(SaleLine.discount_cents > 0, *_in(Sale, tenant_id, first, last, places))
+    back = select(Sale.id, Sale.cashier_id, *label, func.sum(RefundLine.unit_price_cents * RefundLine.quantity - RefundLine.gross_cents)) \
+        .select_from(RefundLine).join(Refund, Refund.id == RefundLine.refund_id).join(SaleLine, SaleLine.id == RefundLine.sale_line_id) \
+        .join(Sale, Sale.id == SaleLine.sale_id).join(Register, Register.id == Refund.register_id) \
+        .where(SaleLine.discount_cents > 0, *_in(Refund, tenant_id, first, last, places))
+    kinds, people, total = {}, {}, {"sales": set(), "given_cents": 0, "returned_cents": 0}
+    for what, q in (("given_cents", given), ("returned_cents", back)):
+        for sale_id, who, combo, named, reason, cents in s.execute(q.group_by(Sale.id, Sale.cashier_id, *label)):
+            key = ("combo", combo) if combo else ("named", named) if named else ("reason", reason)
+            for row in (total, kinds.setdefault(key, {"sales": set(), "given_cents": 0, "returned_cents": 0}),
+                        people.setdefault(who, {"sales": set(), "given_cents": 0, "returned_cents": 0})):
+                row[what] += int(cents)
+                if what == "given_cents":
+                    row["sales"].add(sale_id)
+
+    def done(row: dict) -> dict:
+        return {"sale_count": len(row["sales"]), "given_cents": row["given_cents"], "returned_cents": row["returned_cents"],
+                "net_cents": row["given_cents"] - row["returned_cents"]}
+
+    def said(kind: str, name: str | None) -> str:
+        return f"Komplekt: {name}" if kind == "combo" else name if kind == "named" else f"{REASONS.get(name, 'Muu põhjus')} · käsitsi"
+
+    by = lambda r: (-r["net_cents"], r["name"])      # noqa: E731
+    return {"totals": done(total),
+            "by_discount": sorted(({"name": said(*k), "kind": k[0], **done(v)} for k, v in kinds.items()), key=by),
+            "by_person": sorted(({"staff_id": k, "name": names.get(k, k), **done(v)} for k, v in people.items()), key=by)}
+
+
 def _totals(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None) -> dict:
     row = dict(_ZERO)
     for sale, _at, _who, _place, total, vat, _away in _documents(s, tenant_id, first, last, places):
@@ -174,6 +210,9 @@ def sales_report(s: Session, tenant_id: str, first: date, last: date, settings: 
     days = (last - first).days + 1
     back = timedelta(days=(days + 6) // 7 * 7)
     before = _totals(s, tenant_id, first - back, last - back, places)
+    discounts = _discounts(s, tenant_id, first, last, places, names)
+    full = totals["net_cents"] + discounts["totals"]["net_cents"]            # what the same goods cost without any discount
+    discounts["totals"]["share_bp"] = (20_000 * discounts["totals"]["net_cents"] + full) // (2 * full) if full > 0 else None
     return {
         "from": first.isoformat(), "to": last.isoformat(),
         "totals": {**totals, "average_sale_cents":
@@ -187,6 +226,7 @@ def sales_report(s: Session, tenant_id: str, first: date, last: date, settings: 
         "by_place": sorted(({"location_id": k, "name": known.get(k, ""), **_finish(v)} for k, v in outlets.items()),
                            key=by_net),
         "by_dining": [{"away": k, "name": "Kaasa" if k else "Kohapeal", **_finish(dining[k])} for k in sorted(dining)],
+        "discounts": discounts,
         "previous": {"from": (first - back).isoformat(), "to": (last - back).isoformat(), "totals": before,
                      "change_cents": totals["net_cents"] - before["net_cents"],
                      "change_pct": change_pct(totals["net_cents"], before["net_cents"])},
@@ -198,6 +238,11 @@ def sales_report_csv(data: dict, split: str) -> str:
     buf = io.StringIO()
     buf.write("\ufeff")
     w = csv.writer(buf, delimiter=";", lineterminator="\r\n")
+    if split == "discount":
+        w.writerow([SPLITS[split], "Müüke", "Antud €", "Tagastustega tagasi €", "Kokku €"])
+        for name, r in (*((_csv_text(x["name"]), x) for x in data["discounts"]["by_discount"]), ("KOKKU", data["discounts"]["totals"])):
+            w.writerow([name, r["sale_count"], _euro(r["given_cents"]), _euro(-r["returned_cents"]), _euro(r["net_cents"])])
+        return buf.getvalue()
     product = split == "product"
     quantity = split in ("product", "group")
     w.writerow([SPLITS[split], *(["Kood" if product else "Rühma ID-ahel", "Müüdud tk", "Tagastatud tk"] if quantity else ["Müüke", "Tagastusi"]),

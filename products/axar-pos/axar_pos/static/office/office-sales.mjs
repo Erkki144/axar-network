@@ -7,7 +7,7 @@ import { officeLabel } from './office-navigation.mjs';
 import { clock, day, today as localDay, when } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 
-const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht'], ['dining', 'Kohapeal või kaasa']];
+const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht'], ['dining', 'Kohapeal või kaasa'], ['discount', 'Soodustused']];
 
 export function createSalesOffice({ call, el, stateBox, announce, button, field, errText, openProduct, openPerson, canOpenPerson = () => false }) {
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
@@ -81,6 +81,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     fig('count', 'Müüke', String(t.sale_count));
     if (t.average_sale_cents != null) fig('average', 'Keskmine müük', formatEuro(t.average_sale_cents));
     if (t.refund_count) fig('refunds', 'Tagastusi', `${t.refund_count} (${formatEuro(-t.refunds_cents)})`);
+    if (rep.discounts.totals.net_cents) fig('discounts', 'Soodustusi antud', formatEuro(rep.discounts.totals.net_cents));
     const splits = el('div', 'day-nav'); splits.setAttribute('role', 'group'); splits.setAttribute('aria-label', 'Jaotus');
     const holder = el('div', 'report-scroll');
     const show = (key) => {
@@ -90,7 +91,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
         b.setAttribute('aria-pressed', String(on)); b.classList.toggle('active', on);
       }
       holder.replaceChildren(...(key === "group" ? [el("p","muted","Müügihetke rühmatee; tagastus järgib algset müüki. Kassaseadme kirje põhineb selle salvestatud rühmateel. Hilisem tõend võib täiendada rühmajaotust, mitte muuta tšekki ega rahasummat. Puuduvat rühma ei oletata.")] : []),
-        ...(key === 'dining' ? [el('p', 'muted', 'Kaasa on ainult see letimüük, millele kassas nii märgiti. Lauaarved ja kõik muu müük on „Kohapeal“ all.')] : []), table(rep, key));
+        ...(key === 'dining' ? [el('p', 'muted', 'Kaasa on ainult see letimüük, millele kassas nii märgiti. Lauaarved ja kõik muu müük on „Kohapeal“ all.')] : []), ...(key === 'discount' ? discounts(rep.discounts) : [table(rep, key)]));
     };
     for (const [key, label] of SPLITS) {
       const b = button(label, 'category-btn', `sales-by-${key}`, () => show(key));
@@ -110,6 +111,31 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
         `${rep.complete ? '' : ' Tänane päev on veel pooleli.'}`;
     const e = el('p', 'muted', text); e.id = 'sales-compare';
     return e;
+  }
+
+  /** What was given away: by the discount, then by who gave it. It is not a part of the sales, so the sales are not split by it. */
+  function discounts({ totals: t, by_discount: kinds, by_person: people }) {
+    if (!kinds.length) return [stateBox('none', 'Soodustusi ei antud.')];
+    const said = el('p', null, `Antud ${formatEuro(t.net_cents)}, müüke ${t.sale_count}${t.share_bp == null ? '' : `. See on ${(t.share_bp / 100).toLocaleString('et-EE', { maximumFractionDigits: 1 })} % täishinnast`}.`);
+    said.id = 'sales-given';
+    const one = (id, title, rows, open) => {
+      const tb = el('table', 'report-table'); tb.id = id;
+      const head = el('tr');
+      for (const [label, cls] of [[title], ['Müüke', 'num'], ['Antud', 'num']]) { const th = el('th', cls, label); th.scope = 'col'; head.append(th); }
+      const thead = el('thead'), body = el('tbody'); thead.append(head);
+      for (const r of rows) {
+        const tr = el('tr'); tr.dataset.row = r.name; const go = open?.(r);
+        const th = el('th', null, go ? null : r.name); th.scope = 'row';
+        if (go) th.append(button(r.name, 'link-btn row-link', `sales-gave-${r.staff_id}`, go));
+        if (r.returned_cents) th.append(el('small', null, `tagastustega tagasi ${formatEuro(r.returned_cents)}`));
+        tr.append(th, el('td', 'num', String(r.sale_count)), el('td', 'num', formatEuro(r.net_cents))); body.append(tr);
+      }
+      tb.append(thead, body);
+      return tb;
+    };
+    return [said, el('p', 'muted', 'Hind kellaaja järgi on hind, mitte soodustus, ja siin seda ei ole. „Käsitsi“ tähendab, et protsent valiti kassas.'),
+      one('sales-table', 'Soodustus', kinds),
+      one('sales-givers', 'Kes müüs', people, (r) => (r.staff_id && canOpenPerson() ? () => openPerson(r.staff_id) : null))];
   }
 
   function table(rep, key) {
