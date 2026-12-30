@@ -52,7 +52,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .cart-body{display:grid;grid-template-columns:1fr auto;grid-template-areas:"name ctr" "detail ctr";column-gap:8px;align-items:center}
 .cart-name{grid-area:name}.cart-detail{grid-area:detail;margin:2px 0 0}.cart-controls{grid-area:ctr}
 .qty-btn{width:40px;height:40px;font-size:22px}
-@media(max-width:1350px){.cart-icon{display:none}}
+@media(max-width:1440px){.cart-icon{display:none}}
 .ticket-age.late{color:var(--bad);font-weight:800}
 .pin-pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
 .pin-key{min-height:56px;border-radius:12px;border:1px solid var(--line);background:var(--paper);font-size:22px;font-weight:700}
@@ -676,3 +676,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .combo-part{margin:12px 0}.combo-part .variant-list{margin:6px 0 0}
 .combo-part .variant-option{gap:12px;text-align:left}.combo-part .variant-option.chosen{border-color:var(--info);background:var(--info-soft)}
 .station-tag.combo-tag{background:var(--page);color:var(--ink);letter-spacing:0}
+/* Less cash than the bill: this cash and the rest by card (owner 30.12) */
+.rest-by-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;line-height:1.2}.rest-by-card small{font-size:14px;font-weight:600}
+/* An amount and its € stay together; a long name breaks before it pushes the buttons under the price */
+.pay-hero strong{white-space:nowrap}.pay-hero{flex-wrap:wrap}
+.cart-row{gap:8px}.cart-controls{gap:4px}.cart-body{grid-template-columns:minmax(0,1fr) auto}.cart-name{overflow-wrap:anywhere}

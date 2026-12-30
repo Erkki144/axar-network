@@ -595,8 +595,7 @@ def _bill_tenders(s: Session, tenant_id: str, device_id: str, payload: dict, reg
             raise _Quarantine("invalid payload: payment time")
         drawer_id = None
         if method == "cash":
-            due = round_cash(amount, settings.cash_rounding_step_cents)
-            if rounding != due - amount or tendered - change != due:
+            if tendered - change != amount + rounding:
                 raise _Quarantine("cash_mismatch: rounding or change of a cash payment does not add up")
             drawer_id = own_drawer
             if r.get("shift") is not None:
@@ -613,6 +612,13 @@ def _bill_tenders(s: Session, tenant_id: str, device_id: str, payload: dict, reg
         raise _Quarantine(f"payment_mismatch: the payments are {sum(t.amount for t in out)}, the bill is {total}")
     if sum(1 for t in out if t.rounding) > 1:
         raise _Quarantine("cash_mismatch: only the payment that finishes a bill is rounded")
+    # The bill's cash is rounded once and as a whole. Without a card the last payment was in cash, so it has to be there.
+    cash = sum(t.amount for t in out if t.method == "cash")
+    off = round_cash(cash, settings.cash_rounding_step_cents) - cash
+    rounded = next((t for t in out if t.rounding), None)
+    if (rounded is not None and rounded.rounding != max(off, -rounded.amount)) \
+            or (rounded is None and off and all(t.method == "cash" for t in out)):
+        raise _Quarantine("cash_mismatch: rounding or change of a cash payment does not add up")
     return out
 
 

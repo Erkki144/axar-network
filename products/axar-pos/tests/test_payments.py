@@ -5,6 +5,7 @@ import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from sqlalchemy import select
 
 from axar_pos import payments
@@ -125,16 +126,41 @@ def test_bill_invariant_holds_after_every_step(a):
 def test_cash_rounding_only_on_final_cash_part(a):
     a.open_drawer(0)
     o = open_bill(a, [("KOHV", 1), ("SAI", 1)])           # 449
-    r = pay(a, o["id"], "cash", 101, 449, tendered_cents=200)
-    assert r.status_code == 422 and r.json()["error"] == "invalid_payment"   # partial cash: 5 c steps
     assert pay(a, o["id"], "card", 100, 449).status_code == 201
-    r = pay(a, o["id"], "cash", 349, 449, tendered_cents=500)
+    r = pay(a, o["id"], "cash", 101, 449, tendered_cents=200)               # a part is taken to the cent (owner 30.12)
+    p = r.json()["payment"]
+    assert (r.status_code, p["rounding_cents"], p["change_cents"]) == (201, 0, 99)
+    r = pay(a, o["id"], "cash", 248, 449, tendered_cents=500)
     assert r.status_code == 201, r.text
     p = r.json()["payment"]
-    assert (p["rounding_cents"], p["change_cents"]) == (1, 150)            # 3.49 -> 3.50
+    assert (p["rounding_cents"], p["change_cents"]) == (1, 251)            # cash 1.01 + 2.48 = 3.49 -> 3.50
     sale = a.get(f"/api/v1/sales/{r.json()['bill']['sale_id']}").json()
     assert (sale["total_cents"], sale["cash_rounding_cents"], sale["cash_due_cents"]) == (449, 1, 350)
     assert a.drawer()["expected_cents"] == 350
+
+
+@pytest.mark.parametrize("buns, parts, handed", [(2, (101, 297), 400), (2, (99, 99, 200), 400), (2, (397, 1), 400), (3, (299, 298), 595),
+                                                 (3, (596, 1), 596)])
+def test_parts_in_cash_are_never_rounded_twice(a, buns, parts, handed):
+    """However the cash comes, the client hands over what one payment would be: the bill rounded to 5 c, or what is in already."""
+    a.open_drawer(0)
+    total = sum(parts)
+    o = open_bill(a, [("SAI", buns)])                                       # 1,99 each
+    for n, part in enumerate(parts, 1):
+        r = pay(a, o["id"], "cash", part, total, tendered_cents=1000)
+        assert r.status_code == 201, r.text
+        assert r.json()["bill"]["status"] == ("paid" if n == len(parts) else "partially_paid")
+    sale = a.get(f"/api/v1/sales/{r.json()['bill']['sale_id']}").json()
+    assert (sale["total_cents"], sale["cash_due_cents"], a.drawer()["expected_cents"]) == (total, handed, handed)
+
+
+def test_exact_cents_and_the_rest_by_card_come_back_as_they_were_paid(a):
+    a.open_drawer(1000)
+    o = open_bill(a, [("KOHV", 1), ("SAI", 1)])
+    assert pay(a, o["id"], "cash", 237, 449, tendered_cents=237).status_code == 201
+    r = pay(a, o["id"], "card", 212, 449)
+    sale = a.get(f"/api/v1/sales/{r.json()['bill']['sale_id']}").json()
+    assert (sale["cash_due_cents"], sale["cash_rounding_cents"], a.drawer()["expected_cents"]) == (237, 0, 1237)
 
 
 def test_insufficient_tender_and_change_only_from_cash(a):

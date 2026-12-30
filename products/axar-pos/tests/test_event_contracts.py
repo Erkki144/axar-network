@@ -125,8 +125,8 @@ def test_sale_financial_identities_consumers_rely_on(events):
         assert p["total_cents"] == sum(ln["gross_cents"] for ln in p["lines"])
         assert p["vat_cents"] == sum(ln["vat_cents"] for ln in p["lines"])
         assert p["net_cents"] == p["total_cents"] - p["vat_cents"]
-        assert p["cash_due_cents"] % 5 == 0
-        if e.version == 1:
+        if e.version == 1:                       # one payment; a part in cash is taken to the cent (owner 30.12)
+            assert p["cash_due_cents"] % 5 == 0
             assert p["cash_due_cents"] == p["total_cents"] + p["cash_rounding_cents"]
         else:  # split tenders: amounts cover the total; rounding/cash only on cash legs
             assert sum(x["amount_cents"] for x in p["tenders"]) == p["total_cents"]

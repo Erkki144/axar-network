@@ -81,6 +81,20 @@ def test_B_cash_part_is_rounded_cumulatively_and_ends_at_the_cash_due(a, app):
     recon_ok(a)
 
 
+def test_cash_taken_to_the_cent_goes_back_to_the_cent(a, app):
+    """4,49 = 2,37 in cash + 2,12 by card (owner 30.12): back in two parts, in all exactly 2,37 and 2,12."""
+    a.open_drawer(5000)
+    o = open_bill(a, [("KOHV", 1), ("SAI", 1)])
+    assert pay(a, o["id"], "cash", 237, 449, tendered_cents=237).status_code == 201
+    sale_id = pay(a, o["id"], "card", 212, 449).json()["bill"]["sale_id"]
+    assert a.drawer()["expected_cents"] == 5237
+    lines = {ln["sku"]: ln["line_no"] for ln in a.get(f"/api/v1/sales/{sale_id}").json()["lines"]}
+    assert split(refund(a, sale_id, [(lines["KOHV"], 1)])) == ("mixed", 250, 212, 40, 2)      # 0,38 in coins is 0,40
+    assert split(refund(a, sale_id, [(lines["SAI"], 1)])) == ("mixed", 199, 0, 197, -2)
+    assert a.drawer()["expected_cents"] == 5000
+    recon_ok(a)
+
+
 def test_lost_card_answer_books_nothing_and_the_retry_books_card_and_cash_once(a, app):
     a.open_drawer(5000)
     sale_id, pid = mixed_sale(a, [("KOHV", 2)], 200, 300)

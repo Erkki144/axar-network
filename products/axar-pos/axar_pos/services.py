@@ -1251,7 +1251,13 @@ def refund_cash_due(s: Session, tenant_id: str, sale: Sale, cash_part: int, sett
     cash_gross_before = state.refunded_gross_cents - card_refunded_cents(s, tenant_id, sale.id)
     if cash_part == 0:
         return 0
-    return round_cash(cash_gross_before + cash_part, settings.cash_rounding_step_cents) - state.refunded_cash_cents
+    # A part in cash is taken to the cent: the last refund gives back exactly what was handed over, an earlier one no more.
+    gross, handed = cash_gross_before + cash_part, sale.cash_due_cents
+    taken = handed - sale.cash_rounding_cents
+    target = round_cash(gross, settings.cash_rounding_step_cents)
+    if gross <= taken:
+        target = handed if gross == taken else min(target, handed)
+    return target - state.refunded_cash_cents
 
 
 def refund_till(s: Session, tenant_id: str, sale: Sale) -> str | None:

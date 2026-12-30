@@ -12,8 +12,10 @@ Separate lifecycles — never "sale == payment":
 - Customer invoice: issued -> partially_paid -> paid (bank matching).
 
 Money rules:
-- Integer cents. Cash rounding (5 c) applies ONLY to the cash part that
-  settles the final remainder; change comes only from cash tendered.
+- Integer cents. A part in cash is any amount, to the cent (owner 30.12).
+  Cash rounding (5 c) applies ONLY to the cash that settles the final
+  remainder, and to the bill's cash as a whole: parts never add up to more
+  than one rounding. Change comes only from cash tendered.
 - Every operation locks the bill row first (then the drawer), so parallel
   devices serialize; ``expected_total_cents`` from the client protects
   against paying a bill that changed (409 ``bill_changed``).
@@ -120,6 +122,12 @@ def bill_state(s: Session, tenant_id: str, order: Order, now: datetime, settings
     return BillState(total, captured, pend_tr, reserved, total - captured - pend_tr - reserved, rounding, pays)
 
 
+def last_cash(st: BillState, step: int) -> int:
+    """What the client hands over when the remainder is settled in cash: all the bill's cash rounded, less what is in."""
+    before = sum(p.amount_cents for p in st.payments if p.method == "cash" and p.status == "captured")
+    return max(0, round_cash(before + st.remaining, step) - before)
+
+
 def each_owes(order: Order, st: BillState) -> int | None:
     """What each guest pays when the whole bill is shared evenly, up to a whole cent; None when nobody counted, something
     is paid or somebody already has a bill of their own. For the eye: nothing is charged by it."""
@@ -166,7 +174,7 @@ def render_bill_text(s: Session, settings: Settings, order: Order, tenant_name: 
         out.append(row("Kaardimakse ootab vastust", st.reserved))
     if st.remaining != st.total:
         out.append(row("Jääk", st.remaining))
-    due = round_cash(st.remaining, settings.cash_rounding_step_cents)
+    due = last_cash(st, settings.cash_rounding_step_cents)
     if due != st.remaining and not st.reserved:
         out.append(row("Sularahas", due))
     each = each_owes(order, st)
@@ -295,12 +303,7 @@ def pay_cash(s: Session, *, tenant_id: str, order_id: str, register_id: int, exp
     if again is not None:
         return again, True
     final = amount_cents == st.remaining and st.reserved == 0
-    if final:
-        due = round_cash(amount_cents, settings.cash_rounding_step_cents)
-    else:
-        if amount_cents % settings.cash_rounding_step_cents:
-            raise InvalidPayment("a partial cash amount must be a multiple of 5 cents")
-        due = amount_cents
+    due = last_cash(st, settings.cash_rounding_step_cents) if final else amount_cents
     if tendered_cents < due:
         raise services.InsufficientTender(f"tendered {tendered_cents} < due {due}")
     drawer = _open_drawer(s, tenant_id, register_id)
