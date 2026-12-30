@@ -207,7 +207,9 @@
         "F49",
         "F51",
         "F64",
-        "F111"
+        "F111",
+        "F193",
+        "F194"
       ],
       "backend": [
         {
@@ -316,6 +318,18 @@
         },
         {
           "node": "tests/test_correct_draft_permissions.py::test_last_price_source_respects_document_scope",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_pin_guess_budget.py::test_ones_own_pin_does_not_buy_more_guesses",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_pin_guess_budget.py::test_a_yes_from_the_centre_does_not_reopen_guessing_on_the_till",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_pin_guess_budget.py::test_the_hundredth_wrong_pin_still_locks_and_is_still_written_down",
           "minimum_cases": 1
         }
       ],
@@ -631,8 +645,8 @@
         {
           "node": "tests_e2e/test_office_receivables_ui.py::test_old_unpaid_invoice_stays_visible_after_200_paid",
           "minimum_cases": 1
-          },
-          {
+        },
+        {
           "node": "tests_e2e/test_purchase_total_ui.py::test_a_late_answer_never_puts_another_goods_pack_on_the_line",
           "minimum_cases": 2
         },
