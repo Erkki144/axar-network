@@ -159,6 +159,7 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/orders/${o.id}/void`",  # 07.12: void a sent item on an OPEN bill (no money moves)
         "`/api/v1/orders/${o.id}/discount`",  # 29.12: % off every line of an OPEN bill, also the counter's
         "`/api/v1/orders/${order.id}/discount`",  # the same discount again after the counter basket was written anew
+        "`/api/v1/orders/${order.id}/lines/${ln.product_id}/discount`",  # a counter line's own discount onto the hidden bill
         "`/api/v1/orders/${o.id}/lines/${d.product.id}/discount`",  # 07.12: % off a line of an OPEN bill
         "`/api/v1/orders/${o.id}/move`", "`/api/v1/orders/${o.id}/merge`",  # 07.12: tables; no money moves
         "`/api/v1/orders/${o.id}/guests`",  # how many sit at the table: no money depends on it

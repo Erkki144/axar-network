@@ -291,3 +291,40 @@ def test_who_gives_which(shop):
     assert seller.put(path, {"version": o["version"], "pct": 50, "reason_code": "PROMO"}, word).status_code == 403
     o = ok(seller.put(path, want, word))
     assert names(o) == ["Sõber"] * len(o["lines"])
+
+
+# ------------------------------------------------------------ a counter line with its own (owner 30.12)
+
+
+def quoted(c, rows, whole=None):
+    """rows: (sku, quantity, own); the sums the till shows, line by line."""
+    r = c.post("/api/v1/sales/quote", {"register_id": c.register_id(), "lines": [
+        {"product_id": c.product_id(sku), "quantity": q, **({"own": own} if own else {})} for sku, q, own in rows],
+        **({"discount": whole} if whole else {})})
+    return [x["gross_cents"] for x in ok(r)["lines"]] if r.status_code == 200 else (r.status_code, r.json()["error"])
+
+
+def test_the_counter_sees_what_the_bill_will_say(a):
+    a.open_drawer()
+    ten, half = {"pct": 10, "reason_code": "STAFF"}, {"pct": 50, "reason_code": "COMPLAINT"}
+    assert quoted(a, [("KOHV", 2, half), ("SAI", 1, None)]) == [250, 199]
+    assert quoted(a, [("KOHV", 2, half), ("SAI", 1, None)], ten) == [250, 179]           # its own in place of the sale's
+    assert quoted(a, [("KOHV", 2, {"pct": None}), ("SAI", 1, None)], ten) == [500, 179]  # this one goes without
+    o = ok(off(a, counter(a, [("KOHV", 2), ("SAI", 1)]), 10))
+    o = ok(a.put(f"/api/v1/orders/{o['id']}/lines/{a.product_id('KOHV')}/discount", {"version": o["version"], **half}))
+    assert (pcts(o), total(a, o)) == ([50, 10], 429)
+    o = ok(a.put(f"/api/v1/orders/{o['id']}/lines/{a.product_id('KOHV')}/discount", {"version": o["version"], "pct": None}))
+    assert (pcts(o), total(a, o)) == ([None, 10], 679)
+
+
+def test_a_line_asking_too_much_is_refused_before_paying(a):
+    limit(a, "SAI", 20)
+    d = ok(make(a, "Kohvipäev", 30, everything=False, product_ids=[a.product_id("KOHV")]), 201)
+    ask = {"pct": 30, "discount_id": d["id"]}
+    assert quoted(a, [("KOHV", 1, ask), ("SAI", 1, None)]) == [175, 199]
+    assert quoted(a, [("KOHV", 1, None), ("SAI", 1, ask)]) == (422, "discount_refused")
+    assert quoted(a, [("SAI", 1, {"pct": 21, "reason_code": "STAFF"})]) == (422, "discount_refused")
+    assert quoted(a, [("SAI", 1, {"pct": 20, "reason_code": "STAFF"})]) == [159]
+    ok(a.put(f"/api/v1/catalog/discounts/{d['id']}", {"name": d["name"], "pct": 30, "active": False}))
+    assert quoted(a, [("KOHV", 1, ask)]) == (422, "discount_refused")
+

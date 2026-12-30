@@ -653,3 +653,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .table-jump:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 10px}
 .table-jump input{width:110px;min-height:48px;padding:0 12px;border:1px solid var(--edge);border-radius:12px;background:var(--white);color:var(--ink);font-size:16px}
 .jump-found{display:flex;flex-wrap:wrap;gap:8px}.jump-found .secondary-btn{width:auto;min-height:48px;margin:0;padding:0 16px}
+/* What a counter discount is for: the whole sale or one line */
+.discount-for{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.discount-for button{display:flex;align-items:center;gap:8px;min-height:48px;max-width:100%;padding:6px 14px;border:1px solid var(--edge);border-radius:12px;background:var(--white);color:var(--ink);font-size:14px;text-align:left}
+.discount-for button.selected{background:var(--deep);color:var(--white)}.discount-for button:disabled{opacity:.6}

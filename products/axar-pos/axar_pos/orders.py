@@ -1211,10 +1211,8 @@ def set_discount(s: Session, tenant_id: str, order_id: str, expected_version: in
     if line is None:
         raise NotFound("this item is not on the bill")
     giver = discounts.Giver(s, tenant_id, ask) if ask else None
-    if giver and not giver.holds(product_id):
-        raise discounts.DiscountRefused("this discount is not for this product")
-    if giver and (share := giver.share(product_id)) < ask.pct:
-        raise discounts.DiscountRefused(f"this product takes at most {share} % off" if share else "this product takes no discount")
+    if giver:
+        giver.exactly(product_id)
     _bump(s, tenant_id, order_id, expected_version, now)       # open bill + version check
     _put_discount(line, ask, ask.pct if ask else 0, giver, actor, approved_by)
     _order_event(s, order, "order.changed", now, version=expected_version + 1)

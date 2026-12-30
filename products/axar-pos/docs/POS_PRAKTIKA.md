@@ -144,6 +144,14 @@ Järjestus mõju ja riski järgi. Iga lõik on väike PR, millel on negatiivsed 
   kohta on teada ainult otsingu väljavõtted (ektaco.ee „Soodustused“: toode, müügikoht, aeg, „protsent kuni“, sooduskood,
   aruanne); nende lehti ennast me ei avanud.
 
+**Letimüügi üks rida (30.12).** „Arve soodustus“ → vali „Kogu müük“ või rida → nimega soodustus (üks vajutus) või protsent ja põhjus.
+
+- Rea oma soodustus kehtib kogu müügi soodustuse asemel. „Eemalda soodustus“ real jätab selle rea ilma, teised read jäävad nii nagu olid.
+- Kogu müügile antud soodustus asendab ridade omad; kassa ütleb seda enne.
+- Kassa näitab iga rea all, mis soodustus tal on. Summa arvutab server ja sama summa on arvel, mida makstakse.
+- Juhataja kinnitus kehtib müügile sellisena, nagu ta seda nägi. Kui korv muutub, küsitakse uus kinnitus; kassapidaja enda antud soodustused jäävad.
+- Lehe uuesti avamine ja „Pane ootele“ hoiavad soodustused alles. Pärast ootele panekut vajab juhataja kinnitatud soodustus uut kinnitust.
+
 ### 4.2b Kassa nupud (30.12)
 
 - Kontoris „Kassamenüü“ on kassa pilt: vasakul lehed (rühmad), paremal selle lehe nupud. Tooteid saab lisada mitu

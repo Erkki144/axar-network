@@ -173,17 +173,22 @@ class ExtraIn(Strict):
         return self
 
 
-class QuoteLineIn(SaleLineIn):
-    # Preview of a table bill's discounted line (the discount itself lives on the bill line)
-    discount_pct: Annotated[int, Field(strict=True, ge=1, le=100)] | None = None
-    discount_reason: Literal["STAFF", "REGULAR", "COMPLAINT", "PROMO", "OTHER"] | None = None
-
-
 class QuoteDiscountIn(Strict):
     pct: Annotated[int, Field(strict=True, ge=1, le=100)]
     reason_code: Literal["STAFF", "REGULAR", "COMPLAINT", "PROMO", "OTHER"] | None = None
     reason_text: Annotated[str, Field(max_length=140)] | None = None
     discount_id: Id | None = None
+
+
+class QuoteOwnDiscountIn(QuoteDiscountIn):
+    pct: Annotated[int, Field(strict=True, ge=1, le=100)] | None      # null = this line goes without the sale's discount
+
+
+class QuoteLineIn(SaleLineIn):
+    # Preview of a table bill's discounted line (the discount itself lives on the bill line)
+    discount_pct: Annotated[int, Field(strict=True, ge=1, le=100)] | None = None
+    discount_reason: Literal["STAFF", "REGULAR", "COMPLAINT", "PROMO", "OTHER"] | None = None
+    own: QuoteOwnDiscountIn | None = None        # a counter sale's line with a discount of its own, in place of the sale's
 
 
 class QuoteIn(Strict):
@@ -1687,8 +1692,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                       ln.discount_pct, ln.discount_reason, held_price_cents=held.get(ln.product_id),
                                       extras=tuple(extras.Extra(x, "", held.get(x), pct=own.get((ln.product_id, x))) for x in ln.extras))
                  for ln in body.lines]
-        if body.discount is not None:
-            lines = discounts.previewed(s, who.tenant_id, lines, discounts.asked(s, who.tenant_id, place, **body.discount.model_dump()))
+        def ask(d: QuoteDiscountIn) -> discounts.Asked:
+            return discounts.asked(s, who.tenant_id, place, **d.model_dump())
+        if body.order_id is None and (body.discount is not None or any(ln.own for ln in body.lines)):
+            lines = discounts.previewed(s, who.tenant_id, lines, ask(body.discount) if body.discount else None,
+                                        {i: ask(ln.own) if ln.own.pct else None for i, ln in enumerate(body.lines) if ln.own})
         return services.quote_cash_sale(s, tenant_id=who.tenant_id, lines=lines, settings=settings, now=settings.clock(), location_id=place)
 
     @app.post("/api/v1/sales/cash")

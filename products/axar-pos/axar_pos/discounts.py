@@ -149,13 +149,27 @@ class Giver:
         """Per cent for this product; 0 = none."""
         return min(self.ask.pct, self.limits.of_id(product_id)) if self.holds(product_id) else 0
 
+    def exactly(self, product_id: int) -> int:
+        """The per cent asked for one line. More than the product takes is refused, never quietly made smaller."""
+        if not self.holds(product_id):
+            raise DiscountRefused("this discount is not for this product")
+        if (share := self.share(product_id)) < self.ask.pct:
+            raise DiscountRefused(f"this product takes at most {share} % off" if share else "this product takes no discount")
+        return share
 
-def previewed(s: Session, tenant_id: str, lines: list, ask: Asked) -> list:
-    """A counter sale's lines as this discount would leave them. Nothing is written."""
-    giver = Giver(s, tenant_id, ask)
+
+def previewed(s: Session, tenant_id: str, lines: list, whole: Asked | None, own: dict[int, Asked | None]) -> list:
+    """A counter sale's lines as its discounts would leave them. Nothing is written. ``own``: by the line's place, a
+    discount in place of the whole sale's (None = without any), refused like ``orders.set_discount`` refuses it."""
+    everyone = Giver(s, tenant_id, whole) if whole else None
     out = []
-    for ln in lines:
-        pct = giver.share(ln.product_id) or None
+    for i, ln in enumerate(lines):
+        ask = own.get(i, whole)
+        if ask is None:
+            out.append(ln)
+            continue
+        giver = everyone if i not in own else Giver(s, tenant_id, ask)
+        pct = (giver.exactly(ln.product_id) if i in own else giver.share(ln.product_id)) or None
         out.append(dataclasses.replace(ln, discount_pct=pct, discount_reason=pct and ask.reason_code, discount_name=pct and ask.name,
                                        extras=tuple(with_shares(giver.limits, list(ln.extras), pct))))
     return out
