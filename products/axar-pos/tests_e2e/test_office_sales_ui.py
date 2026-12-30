@@ -90,25 +90,30 @@ def test_the_same_money_by_product_hour_person_and_place_and_in_the_invoice_tab(
     expect(page.locator('#sales-totals [data-fig="net"] dd')).to_have_text(net)
 
 
-@pytest.mark.parametrize("news", [False, True])
+@pytest.mark.parametrize("news", [False, True, "between"])
 def test_a_late_answer_does_not_replace_the_period_asked_last(page, news):
     """``news``: a sale is heard of just before the clicks, and the page rightly asks for today once more on its own.
-    That happened by itself now and then (the sales above are seconds old), so requests are told apart by their day."""
+    That happened by itself now and then (the sales above are seconds old), so requests are told apart by their day.
+    ``between``: the same comes between the two answers, so the two requests are named before either is answered."""
     made = sold(page.srv)
     open_sales(page)
     today = page.input_value("#sales-from")
     held = []
     page.route(re.compile(r"/admin/sales-report"), lambda r: held.append(r))
-    if news:
+
+    def one_more():
+        had = len(held)
         reg = page.srv.api("/api/v1/registers")[0]
         post(page.srv, "/api/v1/sales/cash", {"register_id": reg["id"], "tendered_cents": 50000, "lines": [
             {"product_id": made["first"]["id"], "quantity": 1}]}, "anna")
         made["rep"] = httpx.get(f"{page.srv.base}/api/v1/admin/sales-report", headers=MGR, timeout=10).json()
         for _ in range(50):
-            if held:
+            if len(held) > had:
                 break
             page.wait_for_timeout(200)
-        assert held
+        assert len(held) > had
+    if news is True:
+        one_more()
     before = len(held)
     page.click("#sales-yesterday")
     expect(page.locator("#sales-out")).to_contain_text("Laadin")
@@ -116,13 +121,17 @@ def test_a_late_answer_does_not_replace_the_period_asked_last(page, news):
     page.wait_for_timeout(200)
     clicked = [f"date_from={today}&" in r.request.url for r in held[before:]]
     assert clicked[-2:] == [False, True] and clicked.count(False) == 1  # yesterday, then today
-    held[-1].continue_()                                                # today answers first
+    yesterday, now = held[-2:]
+    now.continue_()                                                     # today answers first
     net = page.locator('#sales-totals [data-fig="net"] dd')
     expect(net).to_have_text(euro(made["rep"]["totals"]["net_cents"]))
+    shown = euro(made["rep"]["totals"]["net_cents"])
+    if news == "between":
+        one_more()
     with page.expect_response(re.compile(r"/admin/sales-report")):
-        held[-2].continue_()                                            # yesterday comes late
+        yesterday.continue_()                                           # yesterday comes late
     page.wait_for_timeout(200)
-    expect(net).to_have_text(euro(made["rep"]["totals"]["net_cents"]))
+    expect(net).to_have_text(shown)
 
 
 def test_a_failure_is_said_and_the_screen_fits_a_phone(page):
