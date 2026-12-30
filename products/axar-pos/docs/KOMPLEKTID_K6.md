@@ -1,6 +1,6 @@
 # K6: komplekt ja päevapakkumine ühe hinnaga
 
-Seis: kavand, kood puudub. Näide: supp + kohv 7,90 €, eraldi 6,50 + 2,60 = 9,10 €.
+Seis: programmeeritud ja kohapeal testitud (`combos.py`, `one/combos.mjs`, `office/office-combos.mjs`, migratsioon 0113); sõltumatu kontroll tegemata. Reeglid kinnitas omanik 30.12. Näide: supp + kohv 7,90 €, eraldi 6,50 + 2,60 = 9,10 €.
 
 ## Kes ja milleks
 
@@ -35,6 +35,8 @@ lisandit köögipilet eraldi ei suuna (`orders.counter_ticket_in_tx`), nii et ko
 6. Tagastus: kogu komplekt või üks osa; osa eest antakse tagasi selle rea alandatud summa, mitte tavahind.
 7. Kassa ilma ühenduseta müüb viimati saadud komplekte; keskus arvutab jaotuse uuesti ja lahknevus läheb ülevaatusele.
 8. Koht: juhataja muudab oma koha komplekte, kõigi kohtade omi ainult kogu ettevõtte juhataja või omanik (otsus 27.12).
+9. Kassas kaks vajutust komplekti nupul on kaks komplekti, nagu tootel; valikuakna ja kontori nupu topeltvajutus on üks.
+10. Põhitoode, mida müüakse variantidena („Latte“), osaks ei sobi: valitakse kindel variant. Kontor pakub ainult sobivaid tooteid.
 
 ## Testid enne koodi
 
