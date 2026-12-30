@@ -4708,17 +4708,18 @@ function hideAuth() { $('auth-screen').hidden = true; }
 function showEnroll(note = '') {
   showAuth((c) => {
     const h = el('h2', null, 'Seadme registreerimine'); h.id = 'auth-title';
-    c.append(h, el('p', 'muted', 'Sisesta juhataja loodud ühekordne registreerimiskood. Seade seotakse ettevõtte, koha ja kassaga.'));
+    c.append(h, el('p', 'muted', 'Sisesta ühekordne registreerimiskood. Selle loob juhataja kontoris vaates „Seadmed“. Kood seob seadme koha ja kassaga.'));
     const input = el('input'); input.id = 'enroll-code'; input.autocomplete = 'off'; input.setAttribute('aria-label', 'Registreerimiskood');
     const msg = el('div', 'dialog-error', note); msg.setAttribute('role', 'alert');
     const ok = el('button', 'primary-btn', 'Registreeri seade'); ok.type = 'button'; ok.id = 'enroll-submit';
     ok.addEventListener('click', async () => {
+      if (input.value.trim().length < 8) { msg.textContent = input.value.trim() ? 'Kood on liiga lühike. Sisesta see täpselt nii, nagu kontor näitab.' : 'Sisesta registreerimiskood.'; input.focus(); return; }
       ok.disabled = true;
       try {
         const { data } = await api('/api/v1/auth/devices/enroll', { method: 'POST', body: { code: input.value.trim() } });
         AUTH.device = data.device_token; writeStore(localStorage, LS_DEVICE, AUTH.device);
         await showPinLogin();
-      } catch (e) { msg.textContent = e.message; ok.disabled = false; }
+      } catch (e) { msg.textContent = e.status === 401 ? 'See kood ei kehti: see on vale, juba kasutatud või aegunud. Loo kontoris uus kood.' : e.message; ok.disabled = false; }
     });
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok.click(); });   // a disabled button ignores it
     c.append(input, msg, ok);

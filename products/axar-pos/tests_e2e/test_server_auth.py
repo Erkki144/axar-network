@@ -709,3 +709,19 @@ def test_a_person_who_left_is_brought_back_with_one_press(till, auth_server, wid
     office.click("#office-tab-log")
     expect(office.locator('#log-list [data-event="staff.return"]')).to_contain_text("Töötaja tagasi tööl")
     office.close()
+
+
+def test_a_missing_short_or_wrong_code_is_explained(browser, auth_server):
+    """The owner saw „Viga 422" under an empty field (30.12)."""
+    page = browser.new_page()
+    page.goto(auth_server.base + "/one/")
+    page.click("#enroll-submit")
+    said = page.locator("#auth-content [role=alert]")
+    expect(said).to_have_text("Sisesta registreerimiskood.")
+    page.fill("#enroll-code", "123")
+    page.press("#enroll-code", "Enter")
+    expect(said).to_contain_text("Kood on liiga lühike")
+    page.fill("#enroll-code", "VALE-KOOD-123")
+    page.click("#enroll-submit")
+    expect(said).to_contain_text("See kood ei kehti")
+    expect(page.locator("#enroll-submit")).to_be_enabled()
