@@ -20,6 +20,16 @@ def test_owner_only_payroll_permissions(world):
     assert mgr.post(P+"/work-batch",{"items":[row]}).status_code==403
     proof={"request_key":"rights-row-2","source_id":"x","source_hash":"0"*64,"action":"attendance_draft"}
     assert mgr.post(P+"/clock-approve",{"items":[proof]}).status_code==403
+    # what the working time was for shows what the work costs
+    whole=w.staff(owner,"Whole company manager",[("manager",None)],"8129")
+    got=owner.put(f"/api/v1/admin/staff/{whole}/credentials",{"login":"whole-manager","password":MGR_PW}).json()
+    everywhere=w.admin(login="whole-manager",password=MGR_PW,secret=got["totp_secret"])
+    said={"request_key":"rights-row-3","series_id":"x","work_revision":1,"shares":[]}
+    assert owner.get(P+"/work-costs?date_from=2026-03-10").status_code==200
+    assert owner.post(P+"/work-shares",said).status_code==404
+    for who in (mgr,everywhere):
+        assert who.get(P+"/work-costs?date_from=2026-03-10").status_code==403
+        assert who.post(P+"/work-shares",said).status_code==403
 
 
 def test_a_session_that_runs_out_meanwhile_stops_the_rest(world, monkeypatch):
