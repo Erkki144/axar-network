@@ -852,7 +852,7 @@ async function openBillDiscount() {
     S.orderBusy = true;
     try { d.order = await writeCounterOrder(); }
     catch (e) { if (!left()) openModal((c) => c.replaceChildren(stateBox('error', `Soodustust ei saa anda: ${e.message}`))); return; }
-    finally { S.orderBusy = false; if (left()) renderBasket(); }
+    finally { S.orderBusy = false; if (left()) drawBasket(); }
     if (left()) return;
     if (d.order.status !== 'open') { openModal((c) => c.replaceChildren(stateBox('error', 'Osa arvest on juba makstud: soodustust enam ei muudeta.'))); return; }
   }
@@ -3543,7 +3543,7 @@ async function payPartCash(p, cents) {
     if (ready) { b.amount = cents; b.tendered = cents; }
   } catch (e) {
     if (!left()) openModal((c) => c.replaceChildren(stateBox('error', `Arvet ei saanud luua: ${e.message}`)));
-  } finally { S.orderBusy = false; if (left()) renderBasket(); }
+  } finally { S.orderBusy = false; if (left()) drawBasket(); }
   if (ready) await submitBillPayment();
 }
 
@@ -3910,7 +3910,7 @@ async function openDiscountedCash() {
     openModal(renderPayment);
   } catch (e) {
     if (!left()) openModal((c) => c.replaceChildren(stateBox('error', `Arvet ei saanud luua: ${e.message}`)));
-  } finally { S.orderBusy = false; if (left()) renderBasket(); }
+  } finally { S.orderBusy = false; if (left()) drawBasket(); }
 }
 
 /**
@@ -3934,7 +3934,7 @@ async function openExpressBill(method = 'card', split = false, how = 'sum') {
     await loadBill();
   } catch (e) {
     if (!left()) openModal((c) => c.replaceChildren(stateBox('error', `Arvet ei saanud luua: ${e.message}`)));
-  } finally { S.orderBusy = false; if ($('modal').hidden) renderBasket(); }
+  } finally { S.orderBusy = false; if ($('modal').hidden) drawBasket(); }
 }
 
 async function loadBill({ background = false, refusal = false } = {}) {
