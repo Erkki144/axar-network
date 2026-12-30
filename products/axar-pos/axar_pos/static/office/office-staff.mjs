@@ -12,6 +12,7 @@
 // four-eyes price approval could never be done in the browser.
 
 import { createAccessEditor } from './office-people-access.mjs';
+import { saveBar } from './save-bar.mjs';
 import { createDrafts, enterSteps, wrongField } from './fill.mjs';
 
 const ROLE_ET = { cashier: 'kassapidaja', waiter: 'teenindaja', kitchen: 'köök', manager: 'juhataja', owner: 'omanik' };
@@ -41,7 +42,11 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     st.staff = staff; st.registers = registers; st.places = locs.locations;
   }
 
+  /** Drawn anew after every change; the page stays where the person was (an open form may be far down the list). */
   async function render(body) {
+    const at = window.scrollY; await draw(body); if (at) window.scrollTo(0, at);
+  }
+  async function draw(body) {
     body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
     try { await load(); } catch (e) { body.replaceChildren(stateBox('error', errText(e))); return; }
     body.replaceChildren();
@@ -212,7 +217,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       box.append(line);
     }
     const more = button('Lisa roll', 'secondary-btn', 'staff-role-add', () => {
-      st.change.rows.push({ key: st.change.next++, role: 'cashier', loc: st.places[0]?.id ?? null }); render(body);
+      st.change.rows.push({ key: st.change.next++, role: 'cashier', loc: st.places[0]?.id ?? null }); return render(body);
     });
     const save = button('Salvesta muudatused', 'primary-btn', 'staff-change-save', async () => {
       if (!name.value.trim()) { refuse(msg, 'Sisesta nimi.', name); return; }
@@ -226,7 +231,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     });
     enterSteps([name], save);
     const back = button('Loobu', 'secondary-btn', 'staff-change-cancel', () => { closeChange(s); render(body); });
-    const acts = el('div', 'q-actions'); acts.append(save, more, back, drafts.mark(formOf(s)));
+    const acts = saveBar(save, more, back, drafts.mark(formOf(s)));
     box.append(el('p', 'muted', 'PIN jääb samaks. Uues kohas saab ta kõik sealsed kassad; täpsemalt saab valida nupu „Kassad“ alt. '
       + 'Kui juhataja roll kaob, lõpeb ka kontori ligipääs.'), acts);
     return box;
@@ -284,9 +289,10 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       })
       : button('Deaktiveeri', 'secondary-btn staff-deactivate', null, () => { st.confirmOff = s.id; render(body); });
     const changing = st.change?.id === s.id;
-    const alter = button('Muuda', 'secondary-btn staff-change-open', null, () => {
+    const alter = button('Muuda', 'secondary-btn staff-change-open', null, async () => {
       if (changing) closeChange(s); else openChange(s);
-      render(body);
+      await render(body);
+      body.querySelector('.staff-change')?.scrollIntoView({ block: 'center' });       // it opens under its row, perhaps below the window
     });
     const actions = el('div', 'q-actions'); actions.append(alter, gen, edit);
     if(canPolicy?.())actions.append(button('Õigused','secondary-btn staff-people-rights',null,()=>{st.openPolicy=st.openPolicy===s.id?null:s.id;render(body);}));

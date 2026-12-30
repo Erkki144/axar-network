@@ -964,5 +964,7 @@ td > .cnt-at { margin-left: 8px; }
   .menu-views { padding: 2px 0 6px 32px; } .menu-view { min-height: 34px; padding: 5px 10px; font-size: 14px; } .menu-part { margin: 1px 0; }
   :is(.menu-row, .menu-view):not(.active):hover { background: var(--white); } .menu-group.holds { color: var(--brand); }
 }
+/* A low laptop window: the whole menu stays in sight with the longest group open. */
+@media (min-width: 1100px) and (max-height: 799px) and (pointer: fine) { .menu-row { min-height: 32px; padding: 4px 10px; } .menu-view { min-height: 32px; padding: 3px 10px; } .office-menu { padding: 8px 0 8px 16px; } }
 @media (min-width: 1100px) and (pointer: coarse) { .menu-row, .menu-view { min-height: 48px; } }
 @media (max-width: 640px) { .office-bar .brand { display: none; } .office-bar .menu-opener { flex: 1 1 0; } .office-app .office-bar .secondary-btn { padding: 8px 12px; margin: 0; } .menu-group[aria-expanded="true"] small:not(.menu-left) { display: none; } }
