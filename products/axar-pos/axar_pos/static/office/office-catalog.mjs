@@ -401,6 +401,9 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     return box;
   }
 
+  // A block that loads later may grow above the chosen part: it stays in sight until the person moves on by themselves.
+  let aim = null;
+  for (const kind of ['wheel', 'touchmove', 'pointerdown', 'keydown']) window.addEventListener(kind, () => { aim = null; }, { passive: true, capture: true });
   /** ``keep``: the card is only redrawn (a price was proposed, a group added): what the person has typed on it
    *  and not saved yet stays. Opening a product from the list shows it as the server has it. */
   async function openProduct(body, id, { keep = false } = {}) {
@@ -489,10 +492,12 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     head.append(button('← Tooted', 'secondary-btn', 'card-back', () => closeCard(body, p.id)), title, right);
 
     const parts = el('div', 'card-parts'), nav = el('nav', 'card-nav'); nav.setAttribute('aria-label', 'Tootekaardi osad');
+    aim = null;
+    new ResizeObserver(() => aim?.scrollIntoView({ block: 'start' })).observe(parts);
     const part = (key, name, wide, ...nodes) => {
       const kids = nodes.filter((x) => x && x.childNodes.length); if (!kids.length) return;
       const box = el('section', wide ? 'card-part wide' : 'card-part'); box.id = `card-part-${key}`; box.append(...kids); parts.append(box);
-      nav.append(button(name, 'list-mode', null, () => { box.scrollIntoView({ block: 'start' }); box.querySelector('input:not([type=checkbox]), select, button, summary')?.focus({ preventScroll: true }); }));
+      nav.append(button(name, 'list-mode', null, () => { aim = box; box.scrollIntoView({ block: 'start' }); box.querySelector('input:not([type=checkbox]), select, button, summary')?.focus({ preventScroll: true }); }));
     };
     const shown = { facts: el('div'), discounts: el('div'), stock: el('div') };
     const limit = field('Kõige rohkem kassas', off);

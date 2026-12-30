@@ -163,3 +163,26 @@ def test_the_menu_leads_from_a_card_to_the_list_unless_something_is_typed(shop):
     expect(p.locator("#card-name")).to_have_count(0)
     expect(p.locator("#new-sku")).to_be_visible()                        # the form of a new product is back as well
     expect(p.locator("#cat-product-list")).to_contain_text("Kohv")
+
+
+def test_the_chosen_part_stays_in_sight_when_a_block_above_it_comes_later(shop):  # noqa: F811
+    """The places of the product load after the card. A part chosen before that was pushed off the screen (F203)."""
+    p, held = shop, []
+    p.set_viewport_size({"width": 1920, "height": 1000})
+    seen = p.srv.api(f"/api/v1/catalog/products/{product(p.srv, 'Kohv')['id']}/menu-placements")
+    seen["locations"] = [{**row, "location_code": f"{row['location_code']}{n}"} for n in range(12) for row in seen["locations"]]
+    p.route("**/menu-placements", lambda r: held.append(r))
+    open_card(p, "Kohv")
+    p.locator(".card-nav button", has_text="Lisandid").click()
+    label = p.locator("#card-part-extras .section-label")
+    expect(label).to_be_in_viewport()
+    held.pop().fulfill(json=seen)
+    expect(p.locator("#cat-menu-usage-result tr[data-location]")).to_have_count(len(seen["locations"]))
+    p.wait_for_timeout(200)
+    expect(label).to_be_in_viewport()
+    # Whoever has moved on by themselves is not pulled back.
+    p.mouse.move(900, 600); p.mouse.wheel(0, -5000)
+    expect(p.locator("#card-facts")).to_be_in_viewport()
+    p.evaluate("document.querySelector('#card-part-places').append(Object.assign(document.createElement('div'), { style: 'height:400px' }))")
+    p.wait_for_timeout(200)
+    expect(p.locator("#card-facts")).to_be_in_viewport()

@@ -20,6 +20,7 @@ import { createPlacesOffice } from './office-places.mjs';
 import { createTablesOffice } from './office-tables.mjs';
 import { createReceivablesOffice } from './office-receivables.mjs';
 import { createLossesOffice } from './office-losses.mjs';
+import { createOpenBillsOffice } from './office-open-bills.mjs';
 import { createMarginsOffice } from './office-margins.mjs';
 import { createDiscountsOffice } from './office-discounts.mjs';
 import { createCombosOffice } from './office-combos.mjs';
@@ -86,6 +87,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e) });
   const receivablesUi = createReceivablesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e), openInvoice: (number) => go('invoices', { receipt: number }) });
+  const openBillsUi = createOpenBillsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e) });
   const lossesUi = createLossesOffice({ call: (...a) => call(...a), el, stateBox, button, field,
     errText: (e) => errText(e), openInvoice: (number) => go('invoices', { receipt: number }) });
   const marginsUi = createMarginsOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
@@ -149,6 +151,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'sales') await salesUi.render(body);
     else if (st.tab === 'invoices') await (receipt ? invoicesUi.find(body, receipt) : invoicesUi.render(body));
     else if (st.tab === 'receivables') await receivablesUi.render(body);
+    else if (st.tab === 'open-bills') await openBillsUi.render(body);
     else if (st.tab === 'losses') await lossesUi.render(body);
     else if (st.tab === 'log') await renderLog(body);
     else if (st.tab === 'settings') await renderSettings(body);
@@ -737,7 +740,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   }
 
   // What others change (office-live.mjs): a view that is only read can read itself again.
-  const reading = { today: todayUi, sales: salesUi };
+  const reading = { today: todayUi, sales: salesUi, 'open-bills': openBillsUi };
   const live = { tab: () => st.tab, reads: () => Boolean(reading[st.tab]) && !needsLogin(), redraw: () => render(root),
     reread: () => { const body = root?.querySelector('#office-body'); return body ? reading[st.tab]?.reread(body) : null; } };
   return { render, views, can, choose, forget, ...live, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
