@@ -179,6 +179,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 @media (max-width:640px){
   .drawer-chip .chip-label,.drawer-chip .chip-caret{display:none}
   .drawer-chip{padding:0 12px}
+  .drawer-chip.closed{white-space:normal;max-width:118px;line-height:1.2}
   .workspace-body{padding-top:18px}
 }
 

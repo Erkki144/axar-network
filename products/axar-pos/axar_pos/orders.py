@@ -1124,7 +1124,7 @@ def bill_discount_hash(order_id: str, version: int, pct: int, reason_code: str, 
 def set_bill_discount(s: Session, tenant_id: str, order_id: str, expected_version: int, *, pct: int | None,
                       reason_code: str | None, reason_text: str | None, actor: str, approved_by: str | None,
                       now: datetime, before_commit=None) -> Order:
-    """The same percentage off every line now on the bill (owner 29.12), in place of what the lines had; NULL takes
+    """The same percentage off every line now on the bill, in place of what the lines had; NULL takes
     all of them away. Each line keeps its own cents, so a refund, a split and the report work as with a line's own."""
     text = _discount_text(pct, reason_code, reason_text)
     order = get_order(s, tenant_id, order_id)
