@@ -268,7 +268,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .people{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:0 0 14px}
 .people button{flex:none;width:48px;height:48px;border:0;border-radius:8px;background:var(--page);color:var(--brand);font-size:22px;font-weight:800}
 .people strong{min-width:96px;text-align:center;font-size:18px}
-.bill-steps{margin:0 0 10px;padding-left:18px;font-size:12px;color:var(--quiet);line-height:1.7}
+.bill-steps{margin:0 0 10px}
 .kitchen-sent{background:var(--sand);border:1px solid var(--warn-line);border-radius:12px;padding:10px 14px;margin:10px 0;color:var(--warn);font-weight:800}
 .kitchen-sent strong{font-size:22px}
 /* Kitchen display: station filter + tags */
@@ -692,3 +692,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 @media (min-width:641px) and (max-width:1200px){.app-shell:not(.no-checkout) .net-live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}
 @media (min-width:768px) and (max-width:980px) and (min-height:600px){.checkout-heading h2{font-size:18px}.checkout-heading .eyebrow{display:none}.one-action .note-btn{padding:0 6px}}
 #bill-simulate{min-height:48px}
+/* The button that takes the money is in sight without scrolling, however long the window is. */
+#modal-content>:is(#bill-confirm,#confirm-payment,#cash-then-card,#split-pay){position:sticky;bottom:-21px;z-index:1;box-shadow:0 14px 0 6px var(--white)}
+.dialog:has(#bill-confirm,#confirm-payment,#cash-then-card,#split-pay){scroll-padding-bottom:96px}       /* the field being filled is not under it */
+@media(max-width:640px){#modal-content>:is(#bill-confirm,#confirm-payment,#cash-then-card,#split-pay){bottom:-14px}}

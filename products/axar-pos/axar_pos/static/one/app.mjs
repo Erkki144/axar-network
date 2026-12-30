@@ -1996,7 +1996,7 @@ async function openXReport() {
     const back = el('button', 'secondary-btn', 'Tagasi'); back.type = 'button'; back.id = 'x-back'; back.addEventListener('click', openDrawerMenu);
     acts.append(pr, back);
     c.replaceChildren(title, reportView(data, xMeta(data)), acts);
-    pr.focus();
+    pr.focus({ preventScroll: true });                     // a report is read from its beginning
   } catch (e) {
     c.append(stateBox('error', e.message));
   }
@@ -3251,7 +3251,7 @@ async function closeDrawerDialog() {
     const label = el('label', 'section-label', 'Loetud sularaha (€)'); label.htmlFor = 'counted-input';
     const input = el('input'); input.id = 'counted-input'; input.inputMode = 'decimal';
     row.append(label, input);
-    const info = el('p', 'muted', `Kassas peaks olema ${formatEuro(d.expected_cents)} (vahetusraha ${formatEuro(d.opening_float_cents)} + müük ${formatEuro(d.cash_sales_cents)} − tagastused ${formatEuro(d.cash_refunds_cents)}).`);
+    const info = el('p', 'muted', `Kassas peaks olema ${formatEuro(d.expected_cents)} (vahetusraha ${formatEuro(d.opening_float_cents)} + müük ${formatEuro(d.cash_sales_cents)} − tagastused ${formatEuro(d.cash_refunds_cents)}${d.cash_in_cents ? ` + sissemaksed ${formatEuro(d.cash_in_cents)}` : ''}${d.cash_out_cents ? ` − väljamaksed ${formatEuro(d.cash_out_cents)}` : ''}).`);
     const waiting = parkedHere().length;
     if (waiting) info.append(` Ootel on veel ${waiting} ${waiting === 1 ? 'maksmata tellimus' : 'maksmata tellimust'}.`);
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
@@ -4079,11 +4079,7 @@ function renderBill(c) {
   }
   if (b.how === 'items') { renderPick(c, b); return; }
   if (b.how === 'sum' && b.split && !d.payments.length) {
-    const steps = el('ol', 'bill-steps');
-    steps.append(el('li', null, 'Vali makseviis ja summa, mida klient sellega maksab (nt 20 € sularahas).'),
-      el('li', null, 'Kinnita – jääk arvutatakse kohe ümber.'),
-      el('li', null, 'Maksa jääk teise makseviisiga. Tšekk tuleb, kui arve on tasutud.'));
-    c.append(steps);
+    c.append(el('p', 'muted bill-steps', 'Vali makseviis ja summa. Ülejäänu maksab klient järgmise maksega.'));
   }
   if (partly) c.append(el('p', 'muted', 'Osaliselt tasutud arve ridu enam ei muudeta.'));
 

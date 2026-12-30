@@ -2,6 +2,7 @@
 measured on every screen, a long order with the payment in sight, and the owner's table with two bills (7,70 and 8,40)."""
 
 import os
+import uuid
 
 import httpx
 import pytest
@@ -50,6 +51,17 @@ def look(p, name, bad):
         p.screenshot(path=f"{SHOTS}/dialog_{p.viewport_size['width']}_{name}.png")
 
 
+def takes_money(p, name, bad):
+    """The button that takes the money is seen and hit without scrolling."""
+    hit = p.evaluate("""() => { const b = document.querySelector('#bill-confirm, #confirm-payment, #split-pay'), r = b.getBoundingClientRect();
+      return document.elementFromPoint(r.x + r.width / 2, r.bottom - 4) === b && document.elementFromPoint(r.x + r.width / 2, r.top + 4) === b; }""")
+    bad += [] if hit else [f"{name}: the button that takes the money is out of sight"]
+    for f in p.locator("#modal input:enabled").all():                                 # and it covers no field that is being filled
+        f.focus()
+        if not f.evaluate("(e) => { const r = e.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.bottom - 6) === e; }"):
+            bad.append(f"{name}: {f.get_attribute('id')} is filled under the button")
+
+
 def shut(p):
     p.keyboard.press("Escape")
     expect(p.locator("#modal")).to_be_hidden()
@@ -69,17 +81,26 @@ def test_every_dialog_of_a_sale_fits_and_is_easy_to_hit(browser, server, size):
     wait_quote(p)
     p.locator("#basket-items .cart-actions button", has_text="Märkus").first.evaluate("e => e.click()"); look(p, "note", bad); shut(p)
     for name, sel in (("discount", "#bill-discount"), ("cash", "#pay-button"), ("card", "#card-button"), ("parts", "#split-button")):
-        press(p, sel); look(p, name, bad); shut(p)
+        press(p, sel); look(p, name, bad)
+        if name != "discount":
+            takes_money(p, name, bad)
+        shut(p)
     p.click("#drawer-menu"); look(p, "shift", bad); shut(p)
     for a in ("cash-in", "cash-out", "x-report", "menu-close-drawer"):
-        p.click("#drawer-menu"); p.click(f"#{a}"); look(p, a, bad); shut(p)
+        p.click("#drawer-menu"); p.click(f"#{a}"); look(p, a, bad)
+        if a == "x-report":
+            expect(p.locator("#x-print")).to_be_focused()
+            assert p.evaluate("document.querySelector('#modal .dialog').scrollTop") == 0       # read from the beginning
+        shut(p)
     p.click('[data-mode="tables"]')
     open_table(p, "Laud 01", ["Päevasupp", "Kohv", "Mineraalvesi 0,5 l"])
     for name, sel in (("table_cash", "#pay-button"), ("table_split", "#split-button"), ("bill", "#show-bill"), ("move", "#table-move-button")):
         press(p, sel); look(p, name, bad)
+        if name.startswith("table"):
+            takes_money(p, name, bad)
         if name == "table_split":
-            p.click('[data-how="items"]'); look(p, "table_items", bad)
-            p.click('[data-how="even"]'); look(p, "table_even", bad)
+            for how in ("items", "even"):
+                p.click(f'[data-how="{how}"]'); look(p, f"table_{how}", bad); takes_money(p, f"table_{how}", bad)
         shut(p)
     assert bad == []
     assert p.errors == []
@@ -253,3 +274,16 @@ def test_a_basket_changed_while_the_bill_is_prepared_is_paid_as_it_stands(browse
     p.click("#bill-confirm")
     expect(p.locator("#next-customer")).to_be_visible()
     assert [s["total_cents"] for s in server.api("/api/v1/sales")] == [840]
+
+
+def test_the_sum_that_should_be_in_the_drawer_can_be_followed(phone, server):
+    """The closing named the float, the sales and the refunds; with money put in or taken out they did not add up."""
+    open_drawer(phone)
+    for way, cents in (("in", 1000), ("out", 400)):
+        r = httpx.post(f"{server.base}/api/v1/drawer/1/movements", headers={**HEADERS, "Idempotency-Key": str(uuid.uuid4())}, timeout=20,
+                       json={"direction": way, "amount_cents": cents, "reason_code": "OTHER", "reason_text": "Proovi kanne"})
+        assert r.status_code in (200, 201), r.text
+    phone.reload()
+    phone.click("#drawer-menu"); phone.click("#menu-close-drawer")
+    expect(phone.locator("#modal-content .muted").first).to_have_text(
+        "Kassas peaks olema 56,00 € (vahetusraha 50,00 € + müük 0,00 € − tagastused 0,00 € + sissemaksed 10,00 € − väljamaksed 4,00 €).")
