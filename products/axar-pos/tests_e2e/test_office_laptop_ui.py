@@ -14,6 +14,9 @@ WINDOW = {"width": 1366, "height": 650}
 PARTS = 4
 INSIDE = """(e) => { const r = e.getBoundingClientRect(); const x = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
   return { top: Math.round(r.top), bottom: Math.round(r.bottom), free: !!x && (e === x || e.contains(x)) }; }"""
+# A form opened at the lower edge is brought up by the page itself, on the event after the press (static/office/app.mjs).
+# The place of its button is asked after that event, not in the moment before it.
+DRAWN = "() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0))))"
 SEEN = """() => { const out = []; const w = document.createTreeWalker(document.querySelector('.office-main'), NodeFilter.SHOW_TEXT);
   while (w.nextNode()) { const t = w.currentNode.textContent.trim(); if (!t) continue; const g = document.createRange(); g.selectNode(w.currentNode);
     const r = g.getBoundingClientRect(); if (r.height && r.top >= 0 && r.bottom <= innerHeight && r.width > 1) out.push(t); }
@@ -52,6 +55,7 @@ def test_every_change_is_saved_and_answered_inside_a_laptop_window(browser, auth
             button = w._at(job(w))
             w.settle()
             expect(button).to_be_enabled()
+            w.p.evaluate(DRAWN)
             at = button.evaluate(INSIDE)
             if w.hand and (at["top"] < 0 or at["bottom"] > WINDOW["height"] or not at["free"]):
                 wrong.append(f"{job.__name__}: the button stands at {at['top']}–{at['bottom']}, covered: {not at['free']}")
