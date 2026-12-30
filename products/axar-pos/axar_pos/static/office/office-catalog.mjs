@@ -12,6 +12,7 @@ import { codesOf, enterPresses, scanCodes, wrongField } from './fill.mjs';
 import { typedMoment, when } from '../one/dates.mjs';
 import { saveBar } from './save-bar.mjs';
 import { createProductLook } from './product-look.mjs';
+import { createTimePrices } from './office-time-prices.mjs';
 import { makeList } from './lists.mjs';
 import { countBelow, groupMover, groupTree } from './group-tools.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
@@ -58,6 +59,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     for (const [re, say] of SAID) { const m = re.exec(e.message || ''); if (m) return say(m); }
     return plainErr(e);
   };
+  const hoursUi = createTimePrices({ wholeCompany, call, el, stateBox, announce, button, field, errText: (e) => errText(e) });
   const look = createProductLook({ call, el, stateBox, announce, button, field, errText: (e) => errText(e), wholeCompany, openStock });
   const file = createFileBox({ el, stateBox, announce, button, field, errText }, {
     id: 'cat-file', title: 'Tooted ja hinnad failist', what: 'toodet', column: 'Toode', noNumber: 'tootenumber puudub', said: 'Tooted loetud sisse',
@@ -129,16 +131,17 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
         call('/api/v1/pricing/prices/pending'), call('/api/v1/pricing/outlets'),
         call('/api/v1/catalog/tax-rates'), call('/api/v1/catalog/old-headings')]);
       st.rates = rates.data;
+      const timed = await hoursUi.pending();
       if (turn !== drawn) return;
       st.groups = groups.data; st.old = old.data; st.lists = lists.data;
       const at = document.activeElement;
       if (!wholeCompany()) {                                               // F117: no form that is refused in the end
         body.replaceChildren(el('p', 'muted', 'Tooted, hinnad ja tooterühmad kehtivad kõigis kohtades. Neid muudab omanik või kõigi kohtade juhataja. Siin saad neid vaadata, pakkuda oma koha hinda ja sättida, mida müük laost võtab.'),
-          ...(pending.data.some((v) => v.own) ? [pendingBox(body, pending.data.filter((v) => v.own))] : []), productsBox(body));
+          timed, ...(pending.data.some((v) => v.own) ? [pendingBox(body, pending.data.filter((v) => v.own))] : []), productsBox(body));
         if (st.product) await openProduct(body, st.product, { keep: true });
         return;
       }
-      body.replaceChildren(...(pending.data.length || st.approved ? [pendingBox(body, pending.data), productsBox(body)] : [productsBox(body), pendingBox(body, [])]), newProduct(),
+      body.replaceChildren(timed, ...(pending.data.length || st.approved ? [pendingBox(body, pending.data), productsBox(body)] : [productsBox(body), pendingBox(body, [])]), newProduct(),
         file.box(() => render(body)), listsBox(body, outlets.data),
         ...(st.lists.length ? [listFile.box(() => render(body))] : []));
       if (newForm.box.contains(at)) at.focus({ preventScroll: true });     // the same fields, put back: the cursor too
@@ -517,7 +520,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     }
     part('general', 'Üldine', false, general);
     part('discounts', 'Soodustused', false, shown.discounts);
-    part('prices', 'Hinnad', true, wholeCompany() || p.places.some((x) => x.yours) ? pricesBox(body, p) : pricesSeen(p));
+    part('prices', 'Hinnad', true, wholeCompany() || p.places.some((x) => x.yours) ? pricesBox(body, p) : pricesSeen(p), hoursUi.card(p));
     part('stock', 'Laoseis', true, shown.stock);
     part('takes', p.stock_mode === 'recipe' ? 'Retsept' : 'Mida müük võtab', true, stockBox(p, () => again()));
     part('places', 'Müügikohad ja nupud', true, where.box);

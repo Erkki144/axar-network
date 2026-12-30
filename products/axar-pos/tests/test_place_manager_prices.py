@@ -138,3 +138,33 @@ def test_every_product_card_leaves_through_one_door():
     """A new route that answers with a bare card would miss what depends on the person."""
     src = (Path(__file__).resolve().parents[1] / "axar_pos/api.py").read_text(encoding="utf-8")
     assert src.count("catalog.product_card(") == 1 and src.count("card_for(who, s, ") == 5
+
+
+def test_time_prices_follow_the_same_rights(team):
+    """Owner 30.12 (docs/AJAHINNAD_K7.md, rule 6): the own place's; every place's and every approval need the whole company."""
+    t = team
+    url = f"/api/v1/pricing/products/{t['pid']}/time-prices"
+
+    def new(who, where, **kw):
+        return t[who].post(url, {"location_id": where, "price_cents": 550, "days": 31, "from_minute": 660, "to_minute": 840, **kw})
+    for where in (None, t["two"]):
+        assert new("mari", where).status_code == 403
+    assert t["boss"].get(url).json()["rows"] == []                              # nothing is left of a refused one
+    made = new("mari", t["one"])
+    assert made.status_code == 201, made.text
+    v = f"/api/v1/pricing/time-prices/{made.json()['id']}"
+    everywhere = new("adm", None, from_minute=900, to_minute=960)
+    assert everywhere.status_code == 201, everywhere.text
+    all_places = f"/api/v1/pricing/time-prices/{everywhere.json()['id']}"
+    for who in ("mari", "jaan"):
+        for x in (v, all_places):
+            assert t[who].post(f"{x}/approve", {}).status_code == 403
+        assert t[who].post(f"{all_places}/reject", {}).status_code == 403
+    assert t["jaan"].post(f"{v}/reject", {}).status_code in (403, 404)
+    assert made.json()["id"] not in str(t["jaan"].get(url).json()["rows"])      # another place's prices are not shown
+    assert [r["id"] for r in t["mari"].get(url).json()["rows"]] != []
+    for x in (v, all_places):
+        assert t["boss"].post(f"{x}/approve", {}).status_code == 200
+    assert t["jaan"].post(f"{v}/end", {}).status_code in (403, 404)
+    assert t["mari"].post(f"{all_places}/end", {}).status_code == 403
+    assert t["mari"].post(f"{v}/end", {}).status_code == 200

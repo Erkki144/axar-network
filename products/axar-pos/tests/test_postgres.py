@@ -210,3 +210,19 @@ def test_lock_timeout_is_not_reported_as_success(a, app, settings):
             with pytest.raises(DBAPIError, match="lock timeout"):
                 s2.execute(text("UPDATE drawer_sessions SET sale_count = sale_count WHERE id = :i"), {"i": d["id"]})
         s1.rollback()
+
+
+def test_two_overlapping_time_prices_at_once_leave_one_and_a_company_sees_its_own(a, b, app):
+    """K7: the check reads the other prices, so two proposals must stand in one queue; RLS hides them from others."""
+    pid = a.product_id("KOHV")
+    body = {"price_cents": 190, "days": 127, "from_minute": 660, "to_minute": 840}
+    m, other = a.as_role("manager"), b.as_role("manager")
+    with ThreadPoolExecutor(6) as pool:
+        rs = list(pool.map(lambda i: m.post(f"/api/v1/pricing/products/{pid}/time-prices", {**body, "from_minute": 660 + i}), range(6)))
+    assert sorted(r.status_code for r in rs) == [201] + [409] * 5
+    assert len(m.get("/api/v1/pricing/time-prices").json()) == 1 and other.get("/api/v1/pricing/time-prices").json() == []
+    with app.state.request_factory() as s:
+        bind_tenant(s, "t-b")
+        assert s.execute(text("SELECT count(*) FROM time_prices")).scalar() == 0
+        with pytest.raises(DBAPIError):
+            s.execute(text("DELETE FROM time_prices"))

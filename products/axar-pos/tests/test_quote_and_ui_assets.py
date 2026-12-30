@@ -191,6 +191,8 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/inventory/batch-recipes/import/preview'", "'/api/v1/inventory/batch-recipes/import'",
         "'/api/v1/pricing/prices/approve'",  # several proposals of somebody else at once (four eyes)
         # the prices of one product at its places (proposals, all or none); a place leaves a shared list, no price changes
+        # K7: a price by the hour is proposed; another person's yes, a refusal and the end are steps of it (no money moves)
+        "`/api/v1/pricing/products/${p.id}/time-prices`", "`/api/v1/pricing/time-prices/${v.id}/${what}`",
         "`/api/v1/pricing/products/${p.id}/prices`", "`/api/v1/pricing/outlets/${x.id}/own-list`",
         "`/api/v1/pricing/prices/${v.id}/approve`",
         "`/api/v1/pricing/prices/${v.id}/reject`", "`/api/v1/pricing/prices/${v.id}/withdraw`",

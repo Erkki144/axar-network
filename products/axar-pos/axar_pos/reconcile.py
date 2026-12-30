@@ -775,7 +775,7 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
     entry); every approved price was
     approved by someone other than its proposer (four eyes)."""
     from . import catalog, combos
-    from .models import ComboVersion, PriceVersion
+    from .models import ComboVersion, PriceVersion, TimePrice
 
     f = _Finding("R14.sale_prices", "Müügihind = sel hetkel kehtinud kinnitatud hind; neli silma")
     products = {p.id: p for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id))}
@@ -806,6 +806,10 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
         f.checked += 1
         if not v.decided_by or v.decided_by == v.created_by:
             f.fail(combo_version_id=v.id, reason="four eyes broken", proposed_by=v.created_by, approved_by=v.decided_by)
+    for v in s.scalars(select(TimePrice).where(TimePrice.tenant_id == tenant_id, TimePrice.status == "approved")):
+        f.checked += 1
+        if not v.decided_by or v.decided_by == v.created_by:
+            f.fail(time_price_id=v.id, product_id=v.product_id, reason="four eyes broken", proposed_by=v.created_by, approved_by=v.decided_by)
     for v in s.scalars(select(PriceVersion).where(PriceVersion.tenant_id == tenant_id,
                                                   PriceVersion.status == "approved")):
         f.checked += 1

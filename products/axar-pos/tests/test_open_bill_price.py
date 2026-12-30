@@ -78,9 +78,13 @@ def test_split_goods_keep_their_price_and_different_prices_are_not_joined(a, app
     assert (bill(a, o["id"])["total_cents"], bill(a, two)["total_cents"]) == (500, 250)
     set_lines(a, order(a, two), [("SAI", 1)])
     new = set_lines(a, order(a, two), [("SAI", 1), ("KOHV", 1)]).json()                     # 3,00 there now
-    for r in (merge(a, order(a, o["id"]), new), split(a, order(a, o["id"]), "A2", [("KOHV", 1)])):
-        assert (r.status_code, r.json()["error"]) == (409, "lines_conflict") and "different prices" in r.text
     assert (bill(a, o["id"])["total_cents"], bill(a, two)["total_cents"]) == (500, 499)
+    # Together on one bill they stay two lines, each at its own price (K7 30.12; until then such bills could not be joined).
+    assert split(a, order(a, o["id"]), "A2", [("KOHV", 1)]).status_code == 200
+    assert (bill(a, o["id"])["total_cents"], bill(a, two)["total_cents"]) == (250, 749)
+    assert merge(a, order(a, o["id"]), order(a, two)).status_code == 200
+    kohv = sorted((x["quantity"], x["held_price_cents"]) for x in order(a, two)["lines"] if x["product_id"] == a.product_id("KOHV"))
+    assert kohv == [(1, 300), (2, 250)] and bill(a, two)["total_cents"] == 999
 
 
 def test_a_counter_basket_written_again_takes_the_price_of_now(a, app, clock):

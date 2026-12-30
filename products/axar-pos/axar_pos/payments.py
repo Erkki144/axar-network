@@ -258,6 +258,8 @@ def _common(s: Session, tenant_id: str, order_id: str, expected_total_cents: int
         raise BillClosed(f"bill is {order.status}")
     if not order.lines:
         raise InvalidPayment("the bill is empty")
+    from . import orders
+    orders.require_prices_of_now(s, tenant_id, order, now)
     st = bill_state(s, tenant_id, order, now, settings)
     if st.total != expected_total_cents:
         raise BillChanged(f"the bill changed on another device (total now {st.total})")

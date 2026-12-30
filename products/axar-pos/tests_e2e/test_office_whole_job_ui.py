@@ -447,10 +447,10 @@ def product_new_group(w):
     return "#new-submit"
 
 
-def _card(w, name="KOHV · Kohv"):
+def _card(w, name="KOHV · Kohv", shows="#card-save"):
     office(w, "catalog")
     w.tap(w.p.locator("button.cat-open", has_text=name).first)
-    w.p.wait_for_selector("#card-save")
+    w.p.wait_for_selector(shows)
 
 
 def product_card(w):
@@ -541,7 +541,11 @@ def combo_change(w):
 
 
 def _approved(w, version):
-    """By a third person: the owner has proposed, the one at the office is about to change."""
+    w.api("POST", f"/api/v1/catalog/combos/versions/{version}/approve", {}, head=_approver(w))
+
+
+def _approver(w):
+    """A third person: the owner has proposed, the one at the office is about to change."""
     if not getattr(w, "approver", None):
         made = w.api("POST", "/api/v1/admin/staff", {"display_name": "Teine omanik", "roles": [{"role": "owner"}]})["id"]
         secret = w.api("PUT", f"/api/v1/admin/staff/{made}/credentials", {"login": "teine", "password": PW})["totp_secret"]
@@ -549,7 +553,7 @@ def _approved(w, version):
                                                                  "totp": auth.totp_at(secret, int(time.time()) // 30)}, timeout=10)
         assert r.status_code == 200, r.text
         w.approver = {"Authorization": f"Bearer {r.json()['token']}"}
-    w.api("POST", f"/api/v1/catalog/combos/versions/{version}/approve", {}, head=w.approver)
+    return w.approver
 
 
 def combo_approve(w):
@@ -590,6 +594,57 @@ def price(w):
     _card(w)
     w.type("tr[data-list=base] .cat-new-price", f"5,{w.n % 100:02d}")
     return "#price-submit"
+
+
+def _dish(w):
+    """A dish of its own: another job may give the shared coffee variants, and then its price stands on their cards."""
+    w.dish = getattr(w, "dish", 0) + 1
+    name = f"Lõunasupp {w.dish:03d}"
+    made = w.api("POST", "/api/v1/catalog/products", {"name": name, "base_price_cents": 590})
+    w.api("POST", f"/api/v1/pricing/prices/{made['price_draft']['id']}/approve", {}, head=_approver(w))
+    return name, made["product"]["id"]
+
+
+def _time_price(w, approved=False):
+    """Of the own place, so the manager of a place has it too. The person scrolls the card to it."""
+    name, dish = _dish(w)
+    v = w.api("POST", f"/api/v1/pricing/products/{dish}/time-prices", {"location_id": w.here["id"], "price_cents": 490, "days": 127,
+                                                                      "from_minute": 660, "to_minute": 840})["id"]
+    if approved:
+        w.api("POST", f"/api/v1/pricing/time-prices/{v}/approve", {}, head=_approver(w))
+    _card(w, name, shows="#time-prices .disc-list")
+    row = w.p.locator(f"#time-prices [data-time-price='{v}']")
+    row.scroll_into_view_if_needed()
+    return row
+
+
+def time_price(w):
+    """Lunch: weekdays and hours are chosen already, only the price is written."""
+    _card(w, _dish(w)[0], shows="#time-add")
+    w.tap("#time-add")
+    w.type("#time-price", "4,90")
+    return "#time-save"
+
+
+def time_price_change(w):
+    w.tap(_time_price(w, True).get_by_role("button", name="Muuda"))
+    w.type("#time-price", "4,50")
+    return "#time-save"
+
+
+def time_price_end(w):
+    return _time_price(w, True).get_by_role("button", name="Lõpeta")
+
+
+def time_price_back(w):
+    return _time_price(w).get_by_role("button", name="Lükka tagasi")
+
+
+def time_price_approve(w):
+    v = _time_price(w).get_attribute("data-time-price")
+    w.hand = 0                                             # looked at on the card only to know which one it is
+    office(w, "catalog")
+    return w.p.locator(f"#time-pending [data-time-price='{v}']").get_by_role("button", name="Kinnita")
 
 
 def cost_limit(w):
@@ -747,17 +802,17 @@ def bank_closed(w):
 
 
 JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, supplier_credit, goods, goods_edit, allergens, goods_group, pack, transfer,
-        write_off, count_start, recipe, dish_words, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, card_count, card_minimum, card_discount, discount, discount_change, combo, combo_change, combo_approve, combo_back, combo_off, variant, extra, price, cost_limit, margin_price,
+        write_off, count_start, recipe, dish_words, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, card_count, card_minimum, card_discount, discount, discount_change, combo, combo_change, combo_approve, combo_back, combo_off, variant, extra, price, time_price, time_price_change, time_price_end, time_price_back, time_price_approve, cost_limit, margin_price,
         product_group, price_list, staff, staff_change, staff_return, device, table, kitchen, timer, place, till, settings, bank_to_invoice, bank_closed]
 
 
 # These hold in every place, so the manager of one place does not see the form at all (F117).
-WHOLE_COMPANY = {card_discount, discount, discount_change, combo_approve, goods_edit, allergens, recipe, dish_words, swap_goods, ready_goods, product, product_new_group, product_card, variant, extra, price, cost_limit, margin_price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
+WHOLE_COMPANY = {card_discount, discount, discount_change, combo_approve, time_price_approve, goods_edit, allergens, recipe, dish_words, swap_goods, ready_goods, product, product_new_group, product_card, variant, extra, price, cost_limit, margin_price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
 MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, supplier_credit: 4, goods: 2, goods_edit: 3, allergens: 2, goods_group: 2,
         pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, dish_words: 3, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
-        product_new_group: 5, product_card: 3, card_count: 3, card_minimum: 3, card_discount: 3, discount: 3, discount_change: 3, combo: 7, combo_change: 2, combo_approve: 1, combo_back: 1, combo_off: 1, variant: 4, extra: 4, price: 3, cost_limit: 2, margin_price: 2, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
+        product_new_group: 5, product_card: 3, card_count: 3, card_minimum: 3, card_discount: 3, discount: 3, discount_change: 3, combo: 7, combo_change: 2, combo_approve: 1, combo_back: 1, combo_off: 1, variant: 4, extra: 4, price: 3, time_price: 4, time_price_change: 4, time_price_end: 2, time_price_back: 2, time_price_approve: 1, cost_limit: 2, margin_price: 2, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
         kitchen: 3, timer: 2, place: 3, till: 2, settings: 2, bank_to_invoice: 2, bank_closed: 3}
 
 
@@ -794,8 +849,8 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 143
-PARTS = 4
+SAVES = 145
+PARTS = 5
 
 
 @pytest.mark.parametrize("part", range(PARTS))

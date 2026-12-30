@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, combos, discounts, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, product_overview, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, today as today_page
+from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, combos, discounts, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, product_overview, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, time_prices, today as today_page
 from . import setup as first_run
 from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer, catering_offers
 from .config import Settings
@@ -196,6 +196,7 @@ class QuoteLineIn(SaleLineIn):
     # Preview of a table bill's discounted line (the discount itself lives on the bill line)
     discount_pct: Annotated[int, Field(strict=True, ge=1, le=100)] | None = None
     discount_reason: Literal["STAFF", "REGULAR", "COMPLAINT", "PROMO", "OTHER"] | None = None
+    line_id: Id | None = None                    # a line of the bill ``order_id``: it keeps its own price
     own: QuoteOwnDiscountIn | None = None        # a counter sale's line with a discount of its own, in place of the sale's
 
 
@@ -333,6 +334,7 @@ class CashSaleIn(Strict):
     away: Annotated[bool, Field(strict=True)] = False       # the customer takes it along
     lines: Annotated[list[SaleLineIn], Field(min_length=1, max_length=200)]
     tendered_cents: Cents
+    expected_total_cents: Cents | None = None               # what the till shows; another sum now takes no money
 
 
 class SyncEntryIn(Strict):
@@ -539,6 +541,18 @@ class ComboSaveIn(Strict):
 
 class ComboNewIn(ComboSaveIn):
     location_id: Id | None = None               # null = every place
+
+
+class TimePriceIn(Strict):
+    """Owner 30.12: a price that holds between two times (docs/AJAHINNAD_K7.md)."""
+    location_id: Id | None = None               # null = every place
+    price_cents: Annotated[int, Field(strict=True, ge=1, le=10_000_000)]
+    days: Annotated[int, Field(strict=True, ge=1, le=127)]                 # bit 0 = Monday
+    from_minute: Annotated[int, Field(strict=True, ge=0, le=1439)]
+    to_minute: Annotated[int, Field(strict=True, ge=0, le=1440)]           # not after the start = the next day
+    first_day: date | None = None
+    last_day: date | None = None
+    replaces_id: Annotated[str | None, Field(max_length=36)] = None
 
 
 class ComboActiveIn(Strict):
@@ -1716,24 +1730,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def quote_sale(body: QuoteIn, who: Catalog, s: Db):
         """Non-binding server price preview for the basket. Writes nothing."""
         held, own, kept, place = {}, {}, {}, outlet_of(who, s, body.register_id)
+        by_line = {}                                 # a product may be on the bill at two prices: before and after a time price
         if body.order_id is not None:
             on_bill = visible_order(s, who, body.order_id).lines
             held = {x.product_id: x.held_price_cents for ln in on_bill for x in extras.load(ln.extras)}
             held |= {ln.product_id: ln.held_price_cents for ln in on_bill}
+            by_line = {ln.id: {**held, **{x.product_id: x.held_price_cents for x in extras.load(ln.extras)}, ln.product_id: ln.held_price_cents} for ln in on_bill}
             for ln in on_bill:                       # a combo on the bill keeps the cents it was put there with (F62)
                 if ln.combo_version_id:
                     kept.setdefault((ln.combo_no, ln.product_id), []).append(combos.of_line(ln))
             own = {(ln.product_id, x.product_id): x.pct for ln in on_bill if ln.discount_pct for x in extras.load(ln.extras)}
         lines = [services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
-                                      ln.discount_pct, ln.discount_reason, held_price_cents=held.get(ln.product_id),
-                                      extras=tuple(extras.Extra(x, "", held.get(x), pct=own.get((ln.product_id, x))) for x in ln.extras),
+                                      ln.discount_pct, ln.discount_reason, held_price_cents=by_line.get(ln.line_id, held).get(ln.product_id),
+                                      extras=tuple(extras.Extra(x, "", by_line.get(ln.line_id, held).get(x), pct=own.get((ln.product_id, x))) for x in ln.extras),
                                       combo=(kept[ln.combo.no, ln.product_id].pop(0) if ln.combo and kept.get((ln.combo.no, ln.product_id)) else part_in(ln)))
                  for ln in body.lines]
         def ask(d: QuoteDiscountIn) -> discounts.Asked:
             return discounts.asked(s, who.tenant_id, place, **d.model_dump())
         if body.order_id is None and (body.discount is not None or any(ln.own for ln in body.lines)):
             lines = discounts.previewed(s, who.tenant_id, lines, ask(body.discount) if body.discount else None,
-                                        {i: ask(ln.own) if ln.own.pct else None for i, ln in enumerate(body.lines) if ln.own})
+                                        {i: ask(ln.own) if ln.own.pct else None for i, ln in enumerate(body.lines) if ln.own},
+                                        location_id=place, now=settings.clock())
         return services.quote_cash_sale(s, tenant_id=who.tenant_id, lines=lines, settings=settings, now=settings.clock(), location_id=place)
 
     @app.post("/api/v1/sales/cash")
@@ -1757,6 +1774,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             lines=[services.LineRequest(ln.product_id, ln.quantity, ln.unit_price_cents, ln.note,
                                         extras=tuple(extras.Extra(x, "") for x in ln.extras), combo=part_in(ln)) for ln in body.lines],
             tendered_cents=body.tendered_cents,
+            expected_total_cents=body.expected_total_cents,
             away=body.away,
             settings=settings,
             now=sess_now,
@@ -1920,6 +1938,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def order_out(o) -> dict:
         # Product names/prices are resolved client-side from the catalog;
         # amounts come from the server quote and the sale.
+        limits = discounts.Limits(object_session(o), o.tenant_id, o.location_id)
         combo_ids = combos.ids_of(object_session(o), o.tenant_id, {ln.combo_version_id for ln in o.lines} - {None})
         return {
             "id": o.id, "table_id": o.table_id, "table_name": o.table.name, "status": o.status,
@@ -1928,6 +1947,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "fired_course": o.fired_course, "away": o.away, "guests": orders.guests_of(object_session(o), o), "part_of": o.part_of, "bills": bills_out(o),
             "lines": [{"line_id": ln.id, "product_id": ln.product_id, "quantity": ln.quantity, "sent_quantity": ln.sent_quantity,
                        "unit_price_cents": ln.unit_price_cents, "held_price_cents": ln.held_price_cents, "note": ln.note,
+                       "at_time_price": ln.held_price_cents is not None and limits.timed(ln),
                        "discount_pct": ln.discount_pct, "discount_reason": ln.discount_reason,
                        "discount_text": ln.discount_text, "discount_name": ln.discount_name, "course": ln.course,
                        "combo": {"no": ln.combo_no, "id": combo_ids[ln.combo_version_id], "name": ln.combo_name,
@@ -5739,6 +5759,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/pricing/prices/pending")
     def price_pending(who: CatalogWriter, s: Db):
         return catalog.pending_prices(s, who.tenant_id, now=settings.clock(), viewer=who.staff_id)
+
+    @app.get("/api/v1/pricing/time-prices")
+    def time_prices_all(who: CatalogWriter, s: Db):
+        return time_prices.listed(s, who.tenant_id, now=settings.clock(), viewer=who.staff_id, places=who.visible_locations())
+
+    @app.get("/api/v1/pricing/products/{product_id}/time-prices")
+    def time_prices_of(product_id: int, who: CatalogWriter, s: Db):
+        now, places = settings.clock(), who.visible_locations()
+        return {"rows": time_prices.listed(s, who.tenant_id, now=now, viewer=who.staff_id, places=places, product_id=product_id),
+                **time_prices.for_form(s, who.tenant_id, product_id, now=now, places=places)}
+
+    @app.post("/api/v1/pricing/products/{product_id}/time-prices", status_code=201)
+    def time_price_new(product_id: int, body: TimePriceIn, who: CatalogWriter, s: Db):
+        v = time_prices.propose(s, who.tenant_id, actor=who.staff_id, now=settings.clock(), zone=settings.business_timezone,
+                                product_id=product_id, places=who.visible_locations(), **body.model_dump())
+        changed_by(s, who, "pricing.time_price_proposed", {"product": product_id, "time_price": v.id, "price_cents": v.price_cents})
+        s.commit()
+        return {"id": v.id, "status": v.status}
+
+    def time_price_step(s: Session, who, what: str, v) -> dict:
+        changed_by(s, who, what, {"product": v.product_id, "time_price": v.id})
+        s.commit()
+        return {"id": v.id, "status": v.status}
+
+    @app.post("/api/v1/pricing/time-prices/{time_price_id}/approve")
+    def time_price_approve(time_price_id: str, who: PriceApprover, s: Db):
+        tenant_wide(who)
+        return time_price_step(s, who, "pricing.time_price_approved", time_prices.decide(s, who.tenant_id, time_price_id, actor=who.staff_id, now=settings.clock(), approve=True))
+
+    @app.post("/api/v1/pricing/time-prices/{time_price_id}/reject")
+    def time_price_reject(time_price_id: str, who: CatalogWriter, s: Db):
+        """The proposer takes the own proposal back; anybody who may change the price turns another's down."""
+        return time_price_step(s, who, "pricing.time_price_rejected", time_prices.decide(s, who.tenant_id, time_price_id, actor=who.staff_id, now=settings.clock(),
+                                                                      approve=False, places=who.visible_locations()))
+
+    @app.post("/api/v1/pricing/time-prices/{time_price_id}/end")
+    def time_price_end(time_price_id: str, who: CatalogWriter, s: Db):
+        return time_price_step(s, who, "pricing.time_price_ended", time_prices.end(s, who.tenant_id, time_price_id, actor=who.staff_id, now=settings.clock(),
+                                                                places=who.visible_locations()))
 
     @app.get("/api/v1/pricing/margins")
     def price_margins(who: CatalogWriter, s: Db):

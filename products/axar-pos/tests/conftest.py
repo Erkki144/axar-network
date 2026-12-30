@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from datetime import datetime, timezone
@@ -278,7 +279,7 @@ def pytest_sessionfinish(session, exitstatus):
     missing = sorted(_ALL_WRITES - _CALLED)
     if report:
         with open(report, "w", encoding="utf-8") as fh:
-            fh.write("\n".join(f"{m} {p}" for m, p in missing))
+            json.dump({"writes": sorted(map(list, _ALL_WRITES)), "called": sorted(map(list, _CALLED))}, fh)
     if full and _ALL_WRITES and missing and exitstatus == 0:
         tr = session.config.pluginmanager.get_plugin("terminalreporter")
         if tr:

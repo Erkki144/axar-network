@@ -96,7 +96,7 @@ def preview(s: Session, tenant_id: str, *, body: PreviewIn, warehouse: Warehouse
         qty = line.count * (body.guests if line.basis == "per_guest" else 1)
         if qty > 100_000:
             raise inventory.InvalidInventory("too many servings on one menu line")
-        gross, price_source, price_version = catalog.resolve(s, tenant_id, p, warehouse.location_id, day)
+        gross, price_source, price_version = catalog.usual(s, tenant_id, p, warehouse.location_id, day)
         if p.kind == "open_price":
             gross, price_source, price_version = None, "none", None
         if line.proposed_unit_gross_cents is not None:

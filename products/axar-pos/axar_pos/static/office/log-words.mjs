@@ -19,6 +19,8 @@ export const EVENT_ET = {
   'catalog.extra_added': 'Lisand tootele lisatud', 'catalog.extra_removed': 'Lisand tootelt eemaldatud',
   'catalog.group_saved': 'Tooterühm salvestatud', 'catalog.groups_ordered': 'Tooterühmade järjekord muudetud', 'catalog.headings_adopted': 'Kassa pealkirjadest tehti rühmad',
   'catalog.products_regrouped': 'Tooted tõsteti teise rühma', 'pricing.cost_limit': 'Toorainekulu piir muudetud', 'pricing.lists_imported': 'Müügikohtade hinnad loetud sisse failist',
+  'pricing.time_price_proposed': 'Ajahind esitatud kinnitamiseks', 'pricing.time_price_approved': 'Ajahind kinnitatud',
+  'pricing.time_price_rejected': 'Ajahinna ettepanek tagasi lükatud', 'pricing.time_price_ended': 'Ajahind lõpetatud',
   'pricing.own_list': 'Koht sai oma hinnakirja', 'pricing.prices_proposed': 'Hind esitatud kinnitamiseks', 'product.sold_out': 'Toode märgitud otsas olevaks', 'product.available': 'Toode jälle müügil',
   'menu.draft_saved': 'Kassamenüü mustand salvestatud', 'menu.published': 'Kassamenüü avaldatud', 'menu.reused': 'Kassamenüü võetud teisest kohast', 'catering.offer_saved': 'Cateringi pakkumine salvestatud', 'catering.offer_marked': 'Cateringi pakkumise vastus märgitud', 'catering.menu_saved': 'Cateringi menüü salvestatud', 'catering.draft_revision': 'Cateringu mustand salvestatud',
   // places, days, money
