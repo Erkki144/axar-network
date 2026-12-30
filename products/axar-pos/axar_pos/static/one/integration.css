@@ -265,8 +265,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .split-pick .on .pick{color:var(--brand)}
 .split-pick .n{min-width:52px;text-align:center;font-size:16px;font-weight:800}
 .split-pick .less{width:48px;height:48px;border:0;border-radius:8px;background:var(--page);color:var(--brand);font-size:22px;font-weight:800}
-.people{display:flex;align-items:center;gap:12px;margin:0 0 14px}
-.people button{width:48px;height:48px;border:0;border-radius:8px;background:var(--page);color:var(--brand);font-size:22px;font-weight:800}
+.people{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:0 0 14px}
+.people button{flex:none;width:48px;height:48px;border:0;border-radius:8px;background:var(--page);color:var(--brand);font-size:22px;font-weight:800}
 .people strong{min-width:96px;text-align:center;font-size:18px}
 .bill-steps{margin:0 0 10px;padding-left:18px;font-size:12px;color:var(--quiet);line-height:1.7}
 .kitchen-sent{background:var(--sand);border:1px solid var(--warn-line);border-radius:12px;padding:10px 14px;margin:10px 0;color:var(--warn);font-weight:800}
@@ -690,4 +690,5 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .total-line strong{white-space:nowrap}
 .checkout-heading>div:first-child{min-width:0}.checkout-heading h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (min-width:641px) and (max-width:1200px){.app-shell:not(.no-checkout) .net-live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}
-@media (min-width:768px) and (max-width:980px) and (min-height:600px){.checkout-heading h2{font-size:19px}.checkout-heading .eyebrow{display:none}.one-action .note-btn{padding:0 6px}}
+@media (min-width:768px) and (max-width:980px) and (min-height:600px){.checkout-heading h2{font-size:18px}.checkout-heading .eyebrow{display:none}.one-action .note-btn{padding:0 6px}}
+#bill-simulate{min-height:48px}

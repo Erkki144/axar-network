@@ -158,6 +158,7 @@
   "test_vat_month_ui.py": ["kontor", "finantsid"],
   "test_price_history_ui.py": ["kontor", "ladu"],
   "test_till_looks_ui.py": ["kassa"],
+  "test_till_pilot_ui.py": ["kassa"],
   "test_discount_ui.py": [
    "kassa",
    "oigused"

@@ -692,7 +692,7 @@ async function openNoteDialog(p, lineId) {
     const title = el('h2', null, `Märkus köögile`); title.id = 'dialog-title';
     c.append(title, el('p', 'muted', sent ? `${p.name} – köögis on juba ${sent} tk, need jäävad nii. Märkus läheb järgmisele ${free} tükile.`
       : `${p.name} – köök näeb seda piletil rea all.`));
-    const input = el('input', 'tender-input'); input.id = 'note-input'; input.maxLength = 140; input.autocomplete = 'off';
+    const input = el('input', 'tender-input'); input.id = 'note-input'; input.setAttribute('aria-labelledby', 'dialog-title'); input.maxLength = 140; input.autocomplete = 'off';
     input.placeholder = 'nt ilma sibulata'; input.value = line.note || '';
     const chips = el('div', 'note-chips');
     for (const t of NOTE_CHIPS) {
@@ -848,11 +848,12 @@ async function openBillDiscount() {
     named: namedOf(same), other: Boolean(same && !same.discount_name), goods: cartLines().filter((x) => !x.line.combo).map(({ product: p, line }) => ({ id: p.id, line })) };
   if (counter) {
     // The server's hidden bill of this counter: the discount and a manager's word are given on it.
-    openModal((c) => c.replaceChildren(stateBox('busy', 'Valmistan arvet…')));
+    const left = waitWindow();
     S.orderBusy = true;
     try { d.order = await writeCounterOrder(); }
-    catch (e) { openModal((c) => c.replaceChildren(stateBox('error', `Soodustust ei saa anda: ${e.message}`))); return; }
-    finally { S.orderBusy = false; }
+    catch (e) { if (!left()) openModal((c) => c.replaceChildren(stateBox('error', `Soodustust ei saa anda: ${e.message}`))); return; }
+    finally { S.orderBusy = false; if (left()) renderBasket(); }
+    if (left()) return;
     if (d.order.status !== 'open') { openModal((c) => c.replaceChildren(stateBox('error', 'Osa arvest on juba makstud: soodustust enam ei muudeta.'))); return; }
   }
   S.discounting = d;
@@ -3164,6 +3165,13 @@ new MutationObserver(syncInert).observe($('auth-screen'), { attributes: true, at
 let modalOpener = null;
 const canFocus = (b) => b && b.isConnected && !b.disabled && !b.hidden && !b.closest('[inert]') && b.getClientRects().length > 0;
 
+/** The window shown while the server writes something down. The answer is true once the person has closed it or gone on:
+    then nothing may open by itself, and no money may be taken (F199). */
+function waitWindow(text = 'Valmistan arvet…') {
+  const box = stateBox('busy', text);
+  openModal((c) => c.replaceChildren(box));
+  return () => $('modal').hidden || !box.isConnected;
+}
 function openModal(build) {
   const overlay = $('modal');
   if (overlay.hidden) { const a = document.activeElement; modalOpener = a && a !== document.body && !overlay.contains(a) ? a : null; }
@@ -3179,6 +3187,7 @@ document.addEventListener('click', (ev) => {
   if (ev.detail > 1 && performance.now() - modalGone < 500 && !ev.target.closest?.('#modal')) { ev.stopPropagation(); ev.preventDefault(); }
 }, true);
 function closeModal() {
+  if (S.discounting?.state === 'sending') return;
   if (S.payment?.state === 'sending' || S.refund?.state === 'sending' || S.bill?.state === 'sending' || S.cashMove?.state === 'sending') return; // never abandon an in-flight request
   if (S.cashMove && (S.cashMove.state === 'sending' || S.cashMove.state === 'unconfirmed')) return;
   if (S.cashMove && S.cashMove.state !== 'done') S.cashMove = null;
@@ -3242,7 +3251,7 @@ async function closeDrawerDialog() {
     const label = el('label', 'section-label', 'Loetud sularaha (€)'); label.htmlFor = 'counted-input';
     const input = el('input'); input.id = 'counted-input'; input.inputMode = 'decimal';
     row.append(label, input);
-    const info = el('p', 'muted', `Server ootab kassas ${formatEuro(d.expected_cents)} (vahetusraha ${formatEuro(d.opening_float_cents)} + müük ${formatEuro(d.cash_sales_cents)} − tagastused ${formatEuro(d.cash_refunds_cents)}).`);
+    const info = el('p', 'muted', `Kassas peaks olema ${formatEuro(d.expected_cents)} (vahetusraha ${formatEuro(d.opening_float_cents)} + müük ${formatEuro(d.cash_sales_cents)} − tagastused ${formatEuro(d.cash_refunds_cents)}).`);
     const waiting = parkedHere().length;
     if (waiting) info.append(` Ootel on veel ${waiting} ${waiting === 1 ? 'maksmata tellimus' : 'maksmata tellimust'}.`);
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
@@ -3444,7 +3453,7 @@ function renderPayment(c) {
   const p = S.payment;
   c.replaceChildren();
   const title = el('h2', null, 'Sularahamakse'); title.id = 'dialog-title';
-  c.append(title, el('p', 'muted', 'Summad arvutab AXAR POS server. Simuleeritud sularaha – päris raha ei liigu.'));
+  c.append(title, el('p', 'muted', 'DEMO: päris raha ei liigu.'));
   const amount = el('div', 'amount', formatEuro(p.due)); amount.id = 'payment-due';
   c.append(amount);
   const locked = p.state === 'sending' || p.state === 'unconfirmed';
@@ -3467,7 +3476,7 @@ function renderPayment(c) {
   const confirm = el('button', 'primary-btn'); confirm.type = 'button'; confirm.id = 'confirm-payment';
   c.append(row, quick, change, msg);
 
-  if (p.state === 'sending') c.append(stateBox('busy', 'Saadan makset serverisse…'));
+  if (p.state === 'sending') c.append(stateBox('busy', 'Salvestan makset…'));
   if (p.state === 'unconfirmed') {
     c.append(stateBox('unconfirmed', `Makse olek on teadmata (${p.error}). Server võis makse juba salvestada. Ära võta raha uuesti vastu ega alusta uut müüki – vajuta „Proovi uuesti“. Sama makset ei registreerita kaks korda.`));
   }
@@ -3517,21 +3526,22 @@ function restButton(confirm, take) {
 async function payPartCash(p, cents) {
   if (S.orderBusy || S.payment !== p || p.state !== 'input') return;
   S.orderBusy = true;
-  openModal((c) => c.replaceChildren(stateBox('busy', 'Valmistan arvet…')));
+  const left = waitWindow();
   let ready = false;
   try {
     const id = p.orderId || (await writeCounterOrder()).id;
+    if (left()) return;
     S.payment = null;
     S.bill = newBill(id, p.orderId ? p.cartKey : `order:${id}`, 'cash', true, 'loading');
     const b = S.bill;
     openModal(renderBill);
     await loadBill();
     // Somebody paid or changed it meanwhile: the bill is shown and the person decides.
-    ready = S.bill === b && b.state === 'input' && !b.data.payments.length && b.data.total_cents === p.total && b.data.remaining_cents === p.total;
+    ready = S.bill === b && !$('modal').hidden && b.state === 'input' && !b.data.payments.length && b.data.total_cents === p.total && b.data.remaining_cents === p.total;
     if (ready) { b.amount = cents; b.tendered = cents; }
   } catch (e) {
-    openModal((c) => c.replaceChildren(stateBox('error', `Arvet ei saanud luua: ${e.message}`)));
-  } finally { S.orderBusy = false; }
+    if (!left()) openModal((c) => c.replaceChildren(stateBox('error', `Arvet ei saanud luua: ${e.message}`)));
+  } finally { S.orderBusy = false; if (left()) renderBasket(); }
   if (ready) await submitBillPayment();
 }
 
@@ -3831,8 +3841,9 @@ async function openBillPayment(method = 'cash', split = false, how = 'sum') {
 /** The counter's basket on the server's hidden bill, with its discount. A partly paid bill keeps its frozen lines. */
 async function writeCounterOrder() {
   const mine = cartLines().map(({ line }) => line), lines = mine.map(lineBody);
+  const sig = saleSig();                          // of what is sent: the basket may be changed before the answer comes (F200)
   let { data: order } = await api(`/api/v1/registers/${S.registerId}/express-order`, { method: 'POST' });
-  const written = S.written && S.written.sig === saleSig() && S.written.orderId === order.id && S.written.version === order.version;
+  const written = S.written && S.written.sig === sig && S.written.orderId === order.id && S.written.version === order.version;
   if (order.status === 'open' && !written) {
     if (!lines.length) throw new Error('ostukorv on tühi');
     // An earlier try may have left its lines on the hidden bill: each one is used again for a line of the same product.
@@ -3873,7 +3884,7 @@ async function writeCounterOrder() {
         dropOff(); throw new Error('soodustus enam ei kehti – vaata uus summa üle');
       }
     }
-    S.written = { sig: saleSig(), orderId: order.id, version: order.version, ids };
+    S.written = { sig, orderId: order.id, version: order.version, ids };
   }
   S.expressOrderId = order.id;
   saveBasket();
@@ -3887,16 +3898,17 @@ async function openDiscountedCash() {
   if (S.orderBusy || !S.quote || S.quoteSig !== sig) return;
   const due = S.quote.cash_due_cents, total = S.quote.total_cents;
   S.orderBusy = true;
-  openModal((c) => c.replaceChildren(stateBox('busy', 'Valmistan arvet…')));
+  const left = waitWindow();
   try {
     const order = await writeCounterOrder();
+    if (left()) return;
     if (order.status !== 'open') { S.orderBusy = false; await openExpressBill('cash'); return; }
     S.payment = { sig, cartKey: `order:${order.id}`, lines: [], away: false, orderId: order.id, version: order.version,
       due, total, key: null, bodySig: null, tendered: due, state: 'input', error: '', sale: null };
     openModal(renderPayment);
   } catch (e) {
-    openModal((c) => c.replaceChildren(stateBox('error', `Arvet ei saanud luua: ${e.message}`)));
-  } finally { S.orderBusy = false; }
+    if (!left()) openModal((c) => c.replaceChildren(stateBox('error', `Arvet ei saanud luua: ${e.message}`)));
+  } finally { S.orderBusy = false; if (left()) renderBasket(); }
 }
 
 /**
@@ -3910,16 +3922,17 @@ async function openExpressBill(method = 'card', split = false, how = 'sum') {
   if (S.mode !== 'express' || !S.registerId || S.orderBusy) return;
   if (S.bill?.state === 'unconfirmed' && S.bill.orderId === S.expressOrderId) { openModal(renderBill); await loadBill(); return; }
   S.orderBusy = true;
-  openModal((c) => c.replaceChildren(stateBox('busy', 'Valmistan arvet…')));
+  const left = waitWindow();
   try {
     const order = await writeCounterOrder();
+    if (left()) return;
     S.bill = newBill(order.id, `order:${order.id}`, method, split || order.status === 'partially_paid', 'loading');
     S.bill.how = how;
     openModal(renderBill);
     await loadBill();
   } catch (e) {
-    openModal((c) => c.replaceChildren(stateBox('error', `Arvet ei saanud luua: ${e.message}`)));
-  } finally { S.orderBusy = false; }
+    if (!left()) openModal((c) => c.replaceChildren(stateBox('error', `Arvet ei saanud luua: ${e.message}`)));
+  } finally { S.orderBusy = false; if ($('modal').hidden) renderBasket(); }
 }
 
 async function loadBill({ background = false, refusal = false } = {}) {
@@ -3998,7 +4011,7 @@ function renderBill(c) {
   const heading = (b.split || partly ? (partly ? 'Tasumata jääk' : S.mode === 'tables' ? 'Jaga arve' : 'Osamaksed ja makseviisid') : b.method === 'card' ? 'Kaardimakse' : 'Arve tasumine')
     + (nr ? ` · arve ${nr}` : '');
   const title = el('h2', null, heading); title.id = 'dialog-title';
-  c.append(title, el('p', 'muted', 'Summad arvutab server. Kaart ja pank on SIMULEERITUD – päris raha ei liigu.'));
+  c.append(title, el('p', 'muted', 'DEMO: kaart ja pank on simuleeritud, päris raha ei liigu.'));
   if (!d) { c.append(b.state === 'error' ? stateBox('error', `Arvet ei saanud laadida: ${b.error}`) : stateBox('busy', 'Laadin arvet…')); return; }
 
   // The one number the cashier needs: what is still to pay.
@@ -4140,7 +4153,7 @@ function renderBill(c) {
   }
   const msg = el('div', 'dialog-error'); msg.id = 'bill-error'; msg.setAttribute('role', 'alert');
   c.append(msg);
-  if (b.state === 'sending') c.append(stateBox('busy', b.method === 'card' ? 'Ootan terminali vastust…' : 'Saadan makse serverisse…'));
+  if (b.state === 'sending') c.append(stateBox('busy', b.method === 'card' ? 'Ootan terminali vastust…' : 'Salvestan makset…'));
   if (b.state === 'unconfirmed') c.append(stateBox('unconfirmed', `Makse olek on teadmata (${b.error}). Server võis selle juba salvestada – ära võta raha uuesti, vajuta „Proovi uuesti“. Sama makset ei registreerita kaks korda.`));
   if (['error', 'refreshing', 'refresh_error'].includes(b.state) && b.error) c.append(stateBox('error', `Makset ei salvestatud: ${b.error}`));
   if (b.state === 'refreshing') c.append(stateBox('busy', 'Värskendan arvet…'));
@@ -4371,6 +4384,7 @@ function clearPaidCart(key) {
     // The counter's hidden bill was its basket, also when the answer came after this page was opened again.
     if (id === S.expressOrderId) { S.expressOrderId = null; S.walkin[S.registerId] = []; restOfBasket(); }
     if (S.order?.id === id) S.paidAt = { tableId: S.order.table_id, items: S.bill?.after === 'items' };
+    else if (S.recovered?.id === id) S.paidAt = { tableId: S.recovered.table_id, items: false };
     if (S.order?.id === id) { S.order = null; S.tableId = null; S.orderGen++; saveView(); }
     S.tables.forEach((tb) => { if (tb.open_order?.id === id) tb.open_order = null; });
     loadTables().then(drawTables);
@@ -4442,7 +4456,7 @@ async function showReceipt(sale, warning = '', opts = {}) {
     const units = S.order.lines.reduce((n, ln) => n + ln.quantity, 0);
     openBillPayment('cash', units > 1, next.items && units > 1 ? 'items' : 'sum');
   });
-  c.append(title, el('p', 'muted', `Tšekk nr ${sale.receipt_label || sale.receipt_no} · server kinnitas makse.`), change);
+  c.append(title, el('p', 'muted', `Tšekk nr ${sale.receipt_label || sale.receipt_no} · makse on kinnitatud.`), change);
   if (warning) c.append(stateBox('unconfirmed', warning));
   // Above everything that arrives later (and the dialog hangs from the top): the button stands still from the first
   // moment. Below the receipt it moved under the hand twice, and on a phone it was a scroll away.
@@ -4610,7 +4624,7 @@ function renderRefund(c) {
   fr.append(label, reason);
   c.append(fr);
   if (refundNeedsManager(r) && !locked) c.append(approvalFields(r, () => { ok.disabled = !valid(); }));
-  if (r.state === 'sending') c.append(stateBox('busy', 'Saadan tagastust serverisse…'));
+  if (r.state === 'sending') c.append(stateBox('busy', 'Salvestan tagastust…'));
   if (r.state === 'unconfirmed') c.append(stateBox('unconfirmed', `Tagastuse olek on teadmata (${r.error}). Ära maksa raha uuesti välja – vajuta „Proovi uuesti“.`));
   if (r.state === 'error') c.append(stateBox('error', `Tagastust ei salvestatud: ${r.error}`));
   const ok = el('button', 'primary-btn', r.state === 'unconfirmed' ? 'Proovi uuesti (sama tagastus)' : 'Kinnita tagastus'); ok.type = 'button'; ok.id = 'confirm-refund';
@@ -4782,6 +4796,9 @@ async function recoverPending(btn) {
   btn.disabled = true; btn.textContent = 'Saadan…';
   // Same lock + same order as a normal operation: cleanup BEFORE journal delete.
   const cleanup = rec.op === 'sale' && rec.cartKey ? () => clearPaidCart(rec.cartKey) : null;
+  // The page was opened again, so it no longer knows whose bill this was: who else at that table still has to pay?
+  const bill = /^order:(.+)$/.exec(rec.cartKey || '')?.[1];
+  S.recovered = bill && S.mode === 'tables' ? await api(`/api/v1/orders/${bill}`).then((r) => r.data, () => null) : null;
   const out = await runMoneyOperation(rec, cleanup);
   if (out.blocked) { renderRecovery($('modal-content'), `Ei saanud jätkata: ${out.blocked}.`); return; }
   if (out.data && rec.op === 'billpay') {
@@ -5398,9 +5415,17 @@ $('show-bill').addEventListener('click', showBill);
 $('table-delivered-button').addEventListener('click', tableDelivered);
 $('table-release-button').addEventListener('click', releaseTable);
 $('close-modal').addEventListener('click', closeModal);
-$('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(); });
+// Beside the window: closes it. Not the second press of a double one, nor while the server is being waited for (× and Esc do).
+$('modal').addEventListener('click', (e) => {
+  if (e.target === $('modal') && e.detail < 2 && !document.querySelector('#modal-content > .pay-state.busy:only-child')) closeModal();
+});
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('modal').hidden) closeModal();
+  // Enter in a field goes on to the button that confirms; it does not press it, so no key and no scanner alone moves money.
+  if (e.key === 'Enter' && !e.defaultPrevented && !e.isComposing && e.target.matches?.('#modal-content input:not([type=checkbox],[type=radio])')) {
+    const go = [...document.querySelectorAll('#modal-content .primary-btn')].filter(canFocus).pop();
+    if (go) { e.preventDefault(); go.focus(); }
+  }
   if (e.key === '/' && $('modal').hidden) {
     const input = $('product-search');
     if (input && document.activeElement !== input) { e.preventDefault(); input.focus(); }
