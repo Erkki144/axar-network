@@ -60,6 +60,7 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/sales/quote": POS,
     "/api/v1/sales/cash": POS,
     "/api/v1/tables": POS,
+    "/api/v1/open-bills": POS,
     "/api/v1/tables/{table_id}/order": POS,
     "/api/v1/orders/{order_id}": POS,
     "/api/v1/orders/{order_id}/lines": POS,

@@ -1,0 +1,57 @@
+// The work really done for a saved event, beside what was planned (#415 W2). The server counts; the hours come from approved shifts.
+import { formatEuro } from '../one/format.mjs';
+import { shortDay } from '../one/dates.mjs';
+import { hours } from './office-people-kit.mjs';
+
+const P = '/api/v1/admin/catering/drafts';
+
+export function createWorkDone({ call, el, stateBox, button, errText, ownsPay }, { today, openShares }) {
+  const box = el('section', 'catering-done'); box.id = 'catering-done'; box.hidden = true; box.setAttribute('aria-label', 'Tegelik töö');
+  let turn = 0;
+  const clear = () => { turn += 1; box.hidden = true; box.replaceChildren(); };
+
+  /** ``d``: the saved event. A job still ahead with no hours says nothing. */
+  async function show(d) {
+    const mine = ++turn;
+    try {
+      const { data } = await call(`${P}/${encodeURIComponent(d.draft_id)}/result`);
+      if (mine === turn && box.isConnected) draw(data);
+    } catch (e) {
+      if (mine !== turn || !box.isConnected) return;
+      if (e.status === 403) { clear(); return; }                         // who keeps the stock does not see people's work
+      box.replaceChildren(el('h2', 'today-title', 'Tegelik töö'), stateBox('error', errText(e)), button('Proovi uuesti', 'secondary-btn', 'catering-done-again', () => show(d)));
+      box.hidden = false;
+    }
+  }
+
+  function draw(r) {
+    const any = r.paid_seconds != null; const over = r.event_date <= today;
+    if (!any && !r.to_review.length && !over) { clear(); return; }
+    box.replaceChildren(el('h2', 'today-title', any ? `Tegelik töö · ${hours(r.paid_seconds)}` : 'Tegelik töö'));
+    if (any && r.money) box.append(sums(r));
+    if (any) {
+      const crew = el('ul', 'catering-crew');
+      for (const c of r.crew) { const li = el('li'); li.append(el('span', null, c.staff || '—'), el('span', 'num', hours(c.seconds))); crew.append(li); }
+      box.append(crew);
+    } else if (!r.to_review.length) box.append(el('p', 'muted', 'Kellegi tööaega ei ole selle sündmuse alla kirjutatud.'));
+    if (r.to_review.length) box.append(stateBox('warning', `Tööaega parandati pärast jaotamist, seda siin ei arvestata: ${
+      r.to_review.map((x) => `${x.staff || '—'} ${shortDay(x.business_date)}`).join(', ')}. Jaga see tööaeg uuesti.`));
+    if (r.pay_missing) box.append(stateBox('warning', 'Tegelikku tööjõukulu ei saa öelda: mõnel töötajal puudub palgatingimus.'));
+    if (any && r.money) box.append(el('p', 'muted', `${r.estimated ? 'Osa tööst on kinnitamata või kuupalgaga: hinnang. ' : ''}Kaup ja muud kulud on plaani (v${r.revision}) järgi.`));
+    if (ownsPay?.()) box.append(button(any || r.to_review.length ? 'Muuda tööaja jaotust' : 'Kirjuta tööaeg', 'secondary-btn', 'catering-done-hours', () => openShares(r.event_date)));
+    box.hidden = false;
+  }
+
+  function sums(r) {
+    const table = el('table', 'catering-compare'); table.id = 'catering-compare';
+    const head = el('tr'); for (const t of ['', 'Plaanis', 'Tegelik']) { const th = el('th', null, t); th.scope = 'col'; head.append(th); }
+    const thead = el('thead'); thead.append(head); const body = el('tbody');
+    for (const [label, key] of [['Tööjõukulu', 'labour_cents'], ['Kõik kulud', 'total_cost_cents'], ['Tulemus', 'result_cents']]) {
+      const tr = el('tr'); const th = el('th', null, label); th.scope = 'row';
+      const cell = (v) => el('td', 'num', v == null ? 'Puudub' : formatEuro(v));
+      tr.append(th, cell(r.planned[key]), cell(r.actual[key])); body.append(tr);
+    }
+    table.append(thead, body); return table;
+  }
+  return { box, show, clear };
+}

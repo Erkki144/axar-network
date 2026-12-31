@@ -240,6 +240,20 @@ def for_cook(s: Session, tenant_id: str, d: Dish, times: int, on: date) -> dict:
             "allergens": {"contains": [x["code"] for x in contains], "known": linked and not unchecked}}
 
 
+def first_pictures(s: Session, tenant_id: str, product_ids) -> dict[int, str]:
+    """The picture that stands for each dish. A variant with none of its own is shown as its base."""
+    base = dict(s.execute(select(Product.id, Product.variant_of_id).where(Product.tenant_id == tenant_id, Product.id.in_(product_ids))).all())
+    cards = dict(s.execute(select(DishCard.product_id, DishCard.id).where(
+        DishCard.tenant_id == tenant_id, DishCard.product_id.in_({*base, *(b for b in base.values() if b)}))).all())
+    shown = _pictures(s, tenant_id, cards.values())
+    out = {}
+    for pid, of in base.items():
+        have = shown.get(cards.get(pid)) or shown.get(cards.get(of))
+        if have:
+            out[pid] = have[0].id
+    return out
+
+
 def book(s: Session, tenant_id: str, on: date) -> list[dict]:
     """Every dish that has something to show the cook: a recipe that holds today or a card."""
     has = {(p, i) for p, i in s.execute(select(Recipe.product_id, Recipe.output_item_id).where(

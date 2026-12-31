@@ -20,6 +20,7 @@ import { createPlacesOffice } from './office-places.mjs';
 import { createTablesOffice } from './office-tables.mjs';
 import { createReceivablesOffice } from './office-receivables.mjs';
 import { createLossesOffice } from './office-losses.mjs';
+import { createOpenBillsOffice } from './office-open-bills.mjs';
 import { createMarginsOffice } from './office-margins.mjs';
 import { createDiscountsOffice } from './office-discounts.mjs';
 import { createCombosOffice } from './office-combos.mjs';
@@ -86,6 +87,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e) });
   const receivablesUi = createReceivablesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e), openInvoice: (number) => go('invoices', { receipt: number }) });
+  const openBillsUi = createOpenBillsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e) });
   const lossesUi = createLossesOffice({ call: (...a) => call(...a), el, stateBox, button, field,
     errText: (e) => errText(e), openInvoice: (number) => go('invoices', { receipt: number }) });
   const marginsUi = createMarginsOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
@@ -106,7 +108,10 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     canSeePeople: () => me()?.demo === true || me()?.roles?.includes("owner"),
     errText: (e) => errText(e),
     open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } if (tab === 'intelligence') st.intelligenceTool=day; if (tab === 'people-costs') st.peopleSection=day; st.tab = tab; remember(tab); render(root); } });
-  const cateringUi = createCateringOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText,recipePanel});
+  const cateringUi = createCateringOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText,recipePanel,
+    ownsPay:()=>me()?.demo===true||Boolean(me()?.roles?.includes('owner')),
+    opened:(id,instead)=>{if(st.tab==='catering')at('catering',id,labelOf('catering'),instead);},
+    openShares:(day)=>{st.peopleSection='share';st.peopleDay=day;st.tab='people-costs';remember(st.tab);render(root);}});
   const invoicesUi = createInvoicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
 
@@ -120,7 +125,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     root = container; root.replaceChildren();
     // A view the server would refuse is not offered at all (the server still decides). The menu itself: menu.mjs.
     if (!can(st.tab)) st.tab = 'today';
-    at(st.tab, st.tab === 'catalog' ? catalogUi.openId() : null, labelOf(st.tab));
+    at(st.tab, st.tab === 'catalog' ? catalogUi.openId() : st.tab === 'catering' ? cateringUi.openId() : null, labelOf(st.tab));
     const body = el('section', 'inv-body'); body.id = 'office-body'; root.append(body);
     if (needsLogin()) { renderLogin(body); return; }
     const { receipt, row } = st; st.receipt = null; st.row = null;
@@ -135,9 +140,9 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'staff') await staffUi.render(body);
     else if (st.tab === 'team-board') await teamUi.render(body);
     else if (st.tab === 'people-costs') {
-      const target=st.teamWork, section=st.peopleSection;st.teamWork=null;st.peopleSection=null;
+      const target=st.teamWork, section=st.peopleSection, onDay=st.peopleDay;st.teamWork=null;st.peopleSection=null;st.peopleDay=null;
       if(target)await peopleCostsUi.openWork(body,target.series,target.day);
-      else if(section)await peopleCostsUi.openSection(body,section);else await peopleCostsUi.render(body);
+      else if(section)await peopleCostsUi.openSection(body,section,onDay);else await peopleCostsUi.render(body);
     }
     else if (st.tab === 'safe') await safeUi.render(body);
     else if (st.tab === 'intelligence') { const initial=st.intelligenceTool; st.intelligenceTool=null; await intelligenceUi.render(body,initial); }
@@ -149,6 +154,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'sales') await salesUi.render(body);
     else if (st.tab === 'invoices') await (receipt ? invoicesUi.find(body, receipt) : invoicesUi.render(body));
     else if (st.tab === 'receivables') await receivablesUi.render(body);
+    else if (st.tab === 'open-bills') await openBillsUi.render(body);
     else if (st.tab === 'losses') await lossesUi.render(body);
     else if (st.tab === 'log') await renderLog(body);
     else if (st.tab === 'settings') await renderSettings(body);
@@ -718,7 +724,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     const visible=TABS.filter(offered).map(([key,label])=>({key,label,group:officeGroup(key)||'Kontor'}));
     // Exact subview destinations, not a second registry; same owner/demo rules as the actual PEOPLE screen.
     if(offered(['people-costs'])) {
-      for(const [section,label] of [['week','Nädalagraafik'],['work','Tegelik tööaeg'],['pay','Palgatingimused'],['portal','Töötaja ligipääs'],['close','Päevatulemuse kinnitamine']])
+      for(const [section,label] of [['week','Nädalagraafik'],['work','Tegelik tööaeg'],['share','Milleks tööaeg kulus'],['pay','Palgatingimused'],['portal','Töötaja ligipääs'],['close','Päevatulemuse kinnitamine']])
         visible.push({key:'people:'+section,label,group:'Personal · '+officeLabel('people-costs'),tab:'people-costs',at:{peopleSection:section}});
       if(!me()?.demo&&me()?.roles?.includes('owner'))visible.push({key:'people:contracts',label:'Lepingud',group:'Personal · '+officeLabel('people-costs'),tab:'people-costs',at:{peopleSection:'contracts'}});
     }
@@ -731,14 +737,15 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     if(tab==='intelligence')st.intelligenceTool=at.aiTool||null;
     st.peopleSection=tab==='people-costs'?at.peopleSection||null:null;
     if (at.product !== undefined) catalogUi.show(at.product); else if (at.list && tab === 'catalog') catalogUi.toList();
+    if (tab === 'catering') cateringUi.show(at.event ?? null);
     if (at.day) { st.shiftDay = at.day; st.shift = null; }
     if (at.sales) salesUi.look(at.sales);
     if (at.invoices) invoicesUi.look(at.invoices);
   }
 
   // What others change (office-live.mjs): a view that is only read can read itself again.
-  const reading = { today: todayUi, sales: salesUi };
+  const reading = { today: todayUi, sales: salesUi, 'open-bills': openBillsUi };
   const live = { tab: () => st.tab, reads: () => Boolean(reading[st.tab]) && !needsLogin(), redraw: () => render(root),
     reread: () => { const body = root?.querySelector('#office-body'); return body ? reading[st.tab]?.reread(body) : null; } };
-  return { render, views, can, choose, forget, ...live, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
+  return { render, views, can, unfinished: (tab) => tab === 'catering' && cateringUi.unfinished(), choose, forget, ...live, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
 }
