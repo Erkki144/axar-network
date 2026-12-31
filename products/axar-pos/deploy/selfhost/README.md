@@ -154,6 +154,7 @@ git pull && ./update.sh
 | 13 | kohtvõrgu HTTPS töötab eksporditud juursertifikaadiga |
 | 14 | kohtvõrgu HTTPS-i ei usaldata ilma juursertifikaadita |
 | 15 | ükski saladus ei ilmu konteinerite logidesse |
+| 16 | andmebaas ei kirjuta tagasi lükatud rida oma logisse |
 
 Ettevõtte TLS-i kontrolliva puhverserveri taga anna pip-ile CA build-saladusena:
 `docker build --secret id=pip_ca,src=/tee/ca.crt ...`. Saladus ei jää image'isse.

@@ -8,6 +8,8 @@ services:
   db:
     image: postgres:16-bookworm
     restart: unless-stopped
+    # Without this PostgreSQL writes every refused row, names and all, into its log (F208).
+    command: ["postgres", "-c", "log_error_verbosity=terse"]
     environment:
       POSTGRES_DB: axar
       POSTGRES_USER: axar_owner
