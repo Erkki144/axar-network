@@ -5,6 +5,7 @@ Two tills and two people sell, one coffee is paid back. The screen must show the
 
 from __future__ import annotations
 
+import os
 import re
 import uuid
 
@@ -15,6 +16,7 @@ from playwright.sync_api import expect
 from conftest import HEADERS
 from test_inventory_ui import page  # noqa: F401 - fixture (server with the event worker)
 
+SHOTS = os.environ.get("SHOTS")
 MGR = {**HEADERS, "X-Role": "manager"}
 
 
@@ -180,3 +182,38 @@ def test_reporting_group_view_keeps_sale_time_path_after_regrouping(page,tmp_pat
     content=path.read_text(encoding="utf-8-sig")
     assert "Joogid › Kuumad" in content and "Rühma ID-ahel" in content
     assert euro(made["rep"]["totals"]["net_cents"])[:-2] in content.splitlines()[-1]
+
+
+def at_table(srv, table, guests, pays=True):
+    """Two soups for 11,80 at a table; ``guests`` None = nobody counted."""
+    soup = next(p for p in srv.api("/api/v1/products") if p["name"].startswith("Päevasupp"))
+    o = post(srv, f"/api/v1/tables/{table['id']}/order", {})
+
+    def put(path, body):
+        r = httpx.put(f"{srv.base}/api/v1/orders/{o['id']}/{path}", json=body, headers=HEADERS, timeout=10)
+        assert r.status_code == 200, r.text
+        return r.json()
+    now = put("lines", {"version": o["version"], "lines": [{"product_id": soup["id"], "quantity": 2}]})
+    if guests:
+        now = put("guests", {"version": now["version"], "guests": guests})
+    post(srv, f"/api/v1/orders/{o['id']}/pay-cash", {"version": now["version"], "register_id": srv.api("/api/v1/registers")[0]["id"],
+                                                     "tendered_cents": 5000})
+
+
+@pytest.mark.parametrize("width", [1366, 390])
+def test_guests_and_what_one_spent_say_how_many_tables_were_counted(page, width):
+    srv = page.srv
+    post(srv, "/api/v1/drawer/open", {"register_id": srv.api("/api/v1/registers")[0]["id"], "opening_float_cents": 5000})
+    one, two = srv.api("/api/v1/tables")[:2]
+    page.set_viewport_size({"width": width, "height": 800})
+    at_table(srv, two, None)
+    open_sales(page)
+    expect(page.locator('#sales-totals [data-fig="net"] dd')).to_have_text("11,80 €")
+    expect(page.locator('#sales-totals [data-fig="guests"]')).to_have_count(0)            # nobody counted: nothing is guessed
+    at_table(srv, one, 4)
+    expect(page.locator('#sales-totals [data-fig="guests"] dd')).to_have_text("4")         # comes by itself
+    expect(page.locator('#sales-totals [data-fig="per-guest"] dd')).to_have_text("2,95 €")
+    expect(page.locator("#sales-guests-some")).to_contain_text("loetud 1 lauas 2-st")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    if SHOTS:
+        page.screenshot(path=f"{SHOTS}/sales_guests_{width}.png")
