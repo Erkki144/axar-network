@@ -133,6 +133,8 @@ git pull && ./update.sh
 - Kui uus versioon ei käivitu, pannakse vana versioon ja varukoopia andmed ise tagasi. Senine andmebaas jääb alles nimega `axar_before_<aeg>`.
 - Tee uuendus siis, kui restoran on kinni: peatumise ajal kassad serverit ei kasuta.
 - Ära uuenda käsuga `docker compose up -d --build`: see ei tee varukoopiat ega oska tagasi minna.
+- Teegid paigaldatakse ainult faili `requirements.lock` järgi: iga teegi versioon ja faili räsi on kirjas. Kui allalaaditud fail erineb, jääb ehitamine pooleli ja vana versioon müüb edasi.
+- Räsi ei kaitse selle eest, kui keegi muudab AXAR-i enda koodi GitHubis: uuendus ei ole veel allkirjastatud.
 - Andmemigratsioonid vaatab inimene enne üle (`docs/MIGRATIONS.md`).
 
 ## Turvalisus
@@ -173,6 +175,7 @@ git pull && ./update.sh
 | 15 | ükski saladus ei ilmu konteinerite logidesse |
 | 16 | andmebaas ei kirjuta tagasi lükatud rida oma logisse |
 | 17–18 | kui AXAR ei vasta, ei kirjuta Caddy logisse kassa seadmevõtit ega otsitut (kohtvõrk ja avalik) |
+| 19 | image'is on täpselt need teegid ja versioonid, mis failis `requirements.lock` |
 
 Ettevõtte TLS-i kontrolliva puhverserveri taga anna pip-ile CA build-saladusena:
 `docker build --secret id=pip_ca,src=/tee/ca.crt ...`. Saladus ei jää image'isse.
