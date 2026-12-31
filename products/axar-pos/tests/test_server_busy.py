@@ -35,6 +35,7 @@ def exhaust(engine):
     return held
 
 
+@pytest.mark.usefixtures("no_gc_pause")
 def test_a_sale_with_no_free_connection_is_a_clear_503_and_the_same_key_retry_sells_once(a, app):
     a.open_drawer()
     body = a.sale_body([("KOHV", 2)], 500)

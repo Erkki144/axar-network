@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import sqlite3
+import time
 import uuid
 from datetime import datetime, timedelta
 
@@ -11,9 +14,11 @@ import httpx
 import pytest
 from playwright.sync_api import expect
 
+from axar_pos import auth
 from conftest import HEADERS
 from test_inventory_ui import page  # noqa: F401 - fixture (server with the event worker)
 from test_office_sales_ui import MGR, euro, post, sold
+from test_server_auth import OWNER_PW, auth_server  # noqa: F401 - fixture
 
 
 def today(srv) -> dict:
@@ -135,3 +140,115 @@ def test_the_menu_stands_in_groups_at_the_side_and_slides_on_a_phone(page):
     expect(menu).to_be_hidden()
     expect(page.locator("#office-tab-staff")).to_have_attribute("aria-current", "page")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def events_at(page, *rows):
+    """The answer of the event list, as the server gives it."""
+    day = today(page.srv)["business_date"]
+    base = {"revision": 1, "location_id": today(page.srv)["places"][0]["location_id"], "guests": 80, "net_cents": None, "missing_costs": [], "offer": None}
+    return [{**base, "draft_id": f"d-{n}", "title": title, "event_date": (datetime.fromisoformat(day) + timedelta(days=ahead)).date().isoformat(), **more}
+            for n, (title, ahead, more) in enumerate(rows)]
+
+
+SENT = {"offer_id": "o", "number": "PK-1", "revision": 1, "state": "sent", "client": "Näidis OÜ", "valid_until": "2030-01-01", "chosen": True, "expired": False}
+
+
+@pytest.mark.parametrize("width", [1366, 820, 390])
+def test_the_events_of_the_coming_days_stand_on_the_first_page(page, width):
+    page.set_viewport_size({"width": width, "height": 844})
+    rows = events_at(page, ("Kase pulmad väga pika nimega terve suguvõsa ja kõigi sõprade jaoks", 0, {"offer": SENT}), ("Kohvipaus", 1, {}),
+                     ("Seitsmes päev", 7, {"offer": {**SENT, "expired": True}}), ("Kaheksas päev", 8, {}))
+    page.route("**/inventory/catering/drafts?*", lambda r: r.fulfill(json=rows))
+    open_first(page)
+    seen = page.locator("#today-events-list button")
+    expect(seen).to_have_count(3)                                          # seven days ahead, no more
+    expect(seen.nth(0)).to_contain_text("Täna")
+    expect(seen.nth(0)).to_contain_text("80 külalist · Näidis OÜ")
+    expect(seen.nth(0).locator(".offer-state")).to_have_text("Saadetud")
+    expect(seen.nth(1)).to_contain_text("Pakkumist ei ole")
+    expect(seen.nth(2).locator(".offer-state")).to_contain_text("aegunud")
+    seen.nth(0).scroll_into_view_if_needed()
+    for n in range(3):                                                     # the words do not touch the frame
+        frame, name = seen.nth(n).bounding_box(), seen.nth(n).locator("strong").bounding_box()
+        assert name["y"] - frame["y"] >= 8, (n, frame, name)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    if os.environ.get("SHOTS"):
+        page.screenshot(path=f"{os.environ['SHOTS']}/today-events-{width}.png")
+
+
+def test_one_press_opens_the_event_itself(page):
+    page.goto(f"{page.srv.base}/office/#kontor/catering")
+    page.click("#catering-draft-new")
+    page.fill("#catering-title", "Kase pidu")
+    page.fill("#catering-day", today(page.srv)["business_date"])
+    page.fill("#catering-guests", "80")
+    page.fill("#catering-search", "Kohv")
+    page.locator("#catering-matches button").first.click()
+    page.click("#catering-draft-save")
+    expect(page.locator("#catering-result")).to_contain_text("salvestatud")
+    page.click("#office-tab-today")
+    page.locator("#today-events-list button", has_text="Kase pidu").click()          # one press from the first page
+    expect(page.locator("#catering-title")).to_have_value("Kase pidu")
+
+
+def test_reading_the_page_again_keeps_the_same_rows_under_the_finger(page):
+    page.route("**/inventory/catering/drafts?*", lambda r: r.fulfill(json=rows))
+    rows = events_at(page, ("Kase pidu", 1, {}))
+    open_first(page)
+    row = page.locator("#today-events-list button")
+    expect(row).to_have_count(1)
+    row.evaluate("(b) => { b.mark = 1; b.focus(); }")
+    with page.expect_response("**/inventory/catering/drafts?*"):
+        page.evaluate("document.getElementById('today-refresh').click()")
+    expect(page.locator("#today-figures")).to_be_visible()
+    assert row.evaluate("(b) => b.mark") == 1
+    rows[0]["guests"] = 81                                                 # what changed is drawn
+    page.click("#today-refresh")
+    expect(row).to_contain_text("81 külalist")
+
+
+def test_many_events_none_and_a_lost_answer(page):
+    state = {"rows": events_at(page, *((f"Pidu {n}", 1, {}) for n in range(7)))}
+    page.route("**/inventory/catering/drafts?*", lambda r: r.fulfill(content_type="application/json", body=json.dumps(state["rows"])) if state["rows"] is not None else r.abort())
+    open_first(page)
+    expect(page.locator("#today-events-list button")).to_have_count(5)
+    expect(page.locator("#today-events-all")).to_have_text("Kõik sündmused · veel 2")
+    state["rows"] = None                                                   # what was read stays when the next answer is lost
+    page.click("#today-refresh")
+    expect(page.locator("#today-figures")).to_be_visible()
+    expect(page.locator("#today-events-list button")).to_have_count(5)
+    page.reload()
+    expect(page.locator("#today-events")).to_contain_text("Sündmusi ei saanud laadida")
+    expect(page.locator("#today-figures")).to_be_visible()
+    state["rows"] = []
+    page.click("#today-events-again")
+    expect(page.locator("#today-events")).to_be_empty()                    # a place without catering is not bothered
+
+
+def test_the_next_person_never_sees_the_last_ones_events(browser, auth_server):  # noqa: F811
+    """A shared office computer: the owner's events are not drawn for a manager of another place, not even for a moment."""
+    b, h = auth_server.base, auth_server.owner_headers
+    far = httpx.post(f"{b}/api/v1/admin/locations", headers=h, json={"code": "KAUGE", "name": "Aia kohvik"}).json()
+    who = httpx.post(f"{b}/api/v1/admin/staff", headers=h, json={"display_name": "Koht", "roles": [{"role": "manager", "location_id": far["id"]}]}).json()["id"]
+    pw = "salasona-1234-abcd"
+    secret = httpx.put(f"{b}/api/v1/admin/staff/{who}/credentials", headers=h, json={"login": "koht", "password": pw}).json()["totp_secret"]
+    p = browser.new_context(viewport={"width": 1280, "height": 800}).new_page()
+    day = httpx.get(f"{b}/api/v1/admin/today", headers=h).json()["business_date"]
+    secretly = [{"draft_id": "d-1", "revision": 1, "location_id": 1, "title": "Salajane pidu", "event_date": day, "guests": 9, "missing_costs": [], "offer": None}]
+    answers = [lambda r: r.fulfill(json=secretly)]
+    p.route("**/inventory/catering/drafts?*", lambda r: answers[0](r))
+
+    def sign_in(name, word, code):
+        for f, v in (("tenant", "demo"), ("user", name), ("password", word), ("totp", code)):
+            p.fill(f"#login-{f}", v)
+        p.click("#login-submit")
+        expect(p.locator("#today-figures")).to_be_visible()
+
+    p.goto(f"{b}/office/")
+    sign_in("owner", OWNER_PW, auth.totp_at(auth_server.env["_TOTP"], int(time.time()) // 30 + 1))
+    expect(p.locator("#today-events-list")).to_contain_text("Salajane pidu")
+    answers[0] = lambda r: None                                            # the answer never comes
+    p.click("#office-logout")
+    sign_in("koht", pw, auth.totp_at(secret, int(time.time()) // 30))
+    expect(p.locator("#today-events")).to_be_empty()
+    expect(p.locator("body")).not_to_contain_text("Salajane pidu")

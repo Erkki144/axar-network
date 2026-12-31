@@ -145,7 +145,7 @@ export function createIntelligenceOffice({call,el,stateBox,button,field,errText}
             ['Käibemaks',euro(r.net_vat_cents)],['Müügid',count(r.sale_count)],['Tagastused',count(r.refund_count)]];
         }else if(result.tool==='site_result'){
           title=r.name;fields=[['Netomüük',euro(r.net_revenue_cents)],['Kaubakulu',euro(r.cogs_cents)],['Tööjõukulu',euro(r.labour_cents)],
-            ['Rent',euro(r.rent_cents)],['Muud kulud',euro(r.other_cents)],['Laokadu',euro(r.stock_loss_cents)],
+            ['Rent',euro(r.rent_cents)],['Muud kulud',euro(r.other_cents)],...(r.event_goods_cents?[['Sündmuste kaup',euro(r.event_goods_cents)]]:[]),['Laokadu',euro(r.stock_loss_cents)],
             ['Päevatulemus',euro(r.operating_result_cents)],['Tööjõu alus',est(r.labour_status)],['Juhtimiskinnitus',r.ready_to_confirm?'Valmis ülevaatuseks':'Veel kontrollida']];
         }else if(result.tool==='stock'){
           title=r.name+' · '+r.sku;fields=[['Ladu',warehouseName(r.warehouse_id)],
