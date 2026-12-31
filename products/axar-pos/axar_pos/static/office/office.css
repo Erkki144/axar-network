@@ -921,9 +921,18 @@ td > .cnt-at { margin-left: 8px; }
 .office-app .event-cost-do button { flex: 1 1 0; margin: 0; width: auto; }
 .office-app .office-main .event-costs :is(.catering-chips, .event-cost-list li) > .secondary-btn { width: auto; margin: 0; }
 .event-cost-list { list-style: none; margin: 0; padding: 0; }
-.event-cost-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.event-cost-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .event-cost-list strong { font-weight: 600; } .event-cost-list small { display: block; }
 .event-cost-list .gone > .num { text-decoration: line-through; color: var(--quiet); }
+.goods-lines { list-style: none; margin: 0; padding: 0; }
+.goods-lines li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.goods-lines strong { font-weight: 600; } .goods-lines small { display: block; }
+.goods-put { display: flex; gap: 6px; align-items: center; }
+.office-app .goods-put :is(.goods-qty, .goods-unit) { min-height: var(--ctl, 48px); border: 1px solid var(--edge); border-radius: 12px; background: var(--white); padding: 0 10px; font-size: 16px; }
+.office-app .goods-put .goods-qty[aria-invalid="true"] { border-color: var(--bad); }
+.office-app .goods-put .goods-qty { width: 92px; text-align: right; }
+.office-app .goods-put .goods-unit { width: 76px; }
+.office-app .office-main .event-goods .event-cost-form > .secondary-btn { width: auto; margin: 0; justify-self: start; }
 .catering-part > summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; }
 .catering-review-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; border-bottom: 1px solid var(--line); padding: 7px 0; font-size: 14px; }
 .catering-shortage { color: var(--bad); }

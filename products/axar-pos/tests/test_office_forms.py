@@ -111,6 +111,7 @@ SETUP = {
     "catering_preview.py": ["_browser_int", "preview"],
     "catering_menus.py": ["save"],
     "event_costs.py": ["_text", "_replay", "add", "event_of", "void"],
+    "event_goods.py": ["_replay", "_next", "take", "entry_of", "bring_back"],
     "catering_offer.py": ["offer"],
     "catering_offers.py": ["_seen", "_payload", "_sums", "_sheet", "_replay", "save", "mark"],
 }

@@ -3395,7 +3395,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         people_owner(who)
         return people_week.approve_clock(s, who, body, settings.clock)
 
-    from . import event_costs, event_result, people_work_shares
+    from . import event_costs, event_goods, event_result, people_work_shares
 
     @app.get("/api/v1/admin/people/work-costs")
     def people_work_costs(date_from: date, who: Who, s: Db, days: Annotated[int, Query(ge=1, le=31)] = 1):
@@ -3432,6 +3432,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not new:
             response.status_code = 200
         return event_seen(s, who, draft_id)
+
+    def event_goods_saved(s: Session, who: auth.Principal, response: Response, act) -> dict:
+        """Goods leave or come back, and who did it is written with them. ``act`` gives the event and whether it is new."""
+        now = settings.clock()
+
+        def work():
+            draft_id, new = act(now, lambda moment: services.business_date_for(moment, settings))
+            if new:
+                changed_by(s, who, "stock.event_goods", {"event": draft_id})
+            return draft_id, new
+        draft_id, new = people_save(s, work)
+        if not new:
+            response.status_code = 200
+        return event_seen(s, who, draft_id)
+
+    @app.post("/api/v1/admin/catering/drafts/{draft_id}/goods", status_code=201)
+    def catering_event_goods(draft_id: str, body: event_goods.TakeIn, who: Who, s: Db, response: Response):
+        """Goods leave the stock for an event, at average cost and only once. Whoever runs the event's place takes them."""
+        auth.require_admin(who, catering_drafts.draft(s, who, draft_id).location_id)
+        return event_goods_saved(s, who, response, lambda now, day_of: (draft_id, event_goods.take(s, who, draft_id, body, now, day_of)))
+
+    @app.post("/api/v1/admin/catering/goods/{entry_id}/back", status_code=201)
+    def catering_event_goods_back(entry_id: str, body: event_goods.BackIn, who: Who, s: Db, response: Response):
+        auth.require_admin(who, event_goods.entry_of(s, who, entry_id)[1].location_id)
+        return event_goods_saved(s, who, response, lambda now, day_of: event_goods.bring_back(s, who, entry_id, body, now, day_of))
 
     @app.post("/api/v1/admin/people/work-shares", status_code=201)
     def people_work_share_save(body: people_work_shares.SharesIn, who: Who, s: Db):

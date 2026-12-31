@@ -207,7 +207,7 @@ def execute(s,who,settings,plan:ReadPlan,now):
         places=[r for r in report["places"] if args.location_id is None or r["location_id"]==args.location_id]
         if plan.tool=="site_result":
             fields=("location_id","name","net_revenue_cents","cogs_cents","labour_cents","rent_cents","other_cents",
-                "stock_loss_cents","operating_result_cents","labour_status","ready_to_confirm","review_hash",
+                "stock_loss_cents","event_goods_cents","operating_result_cents","labour_status","ready_to_confirm","review_hash",
                 "sale_event_ids","work_revision_ids","stock_movement_ids","rent_evidence_id","other_evidence_id","last_close")
             data={"rows":[{k:r[k] for k in fields} for r in places],"business_date":day.isoformat(),
                   "settlement":report["settlement"],"shared_unallocated":report["shared_unallocated"]}
