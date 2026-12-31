@@ -985,7 +985,8 @@ def current_money_review_counts(s: Session, tenant_id: str, location_id: int, *,
 SILENT_AFTER = timedelta(minutes=15)      # a till with its own database reports every 5 minutes
 
 
-def silent_tills(s: Session, tenant_id: str, last: date, now: datetime, settings, location_ids=None) -> list[dict]:
+def silent_tills(s: Session, tenant_id: str, last: date, now: datetime, settings, location_ids=None,
+                 register_id: int | None = None) -> list[dict]:
     """F211: tills with their own database that have not been in touch since business day ``last`` ended (or for a
     quarter of an hour while it goes on). What they sold meanwhile is in no sum here and the centre cannot know of it.
 
@@ -999,6 +1000,8 @@ def silent_tills(s: Session, tenant_id: str, last: date, now: datetime, settings
                 exists().where(PermissionSnapshot.tenant_id == tenant_id, PermissionSnapshot.device_id == Device.id)))
     if location_ids is not None:
         q = q.where(Device.location_id.in_(location_ids))
+    if register_id is not None:
+        q = q.where(Device.register_id == register_id)
     return [{"name": d.name, "place": place, "last_seen_at": d.last_seen_at.isoformat() if d.last_seen_at else None}
             for d, place in s.execute(q.order_by(Location.name, Device.name, Device.id))]
 

@@ -11,6 +11,8 @@ Vaade annab alusandmed. Deklaratsiooni koostab ja kontrollib raamatupidaja.
 | Laoostud määrade kaupa | kinnitatud kaubaarved **arve kuupäeva** järgi, nii nagu paber nõudis; tarnija kreeditarve oma kuupäeval miinusega |
 | Failid | ostuarved (rida iga arve ja määra kohta), müügiarved, müügi käibemaks |
 
+Kui mõni kassa ei ole pärast perioodi lõppu ühendust võtnud, on müügiarvete ja müügi käibemaksu faili nime lõpus `-poolik`. Read ja veerud on samad. Kui kassa on ühendust võtnud, laadi fail uuesti: siis tuleb see ilma märketa. Ostuarvete faili see ei puuduta.
+
 ## Mida programm ei tea ja ütleb välja
 
 - **Transpordil** ei ole arvel määra kirjas. Summa seisab real „Määr teadmata" ega ole üheski käibemaksu summas.

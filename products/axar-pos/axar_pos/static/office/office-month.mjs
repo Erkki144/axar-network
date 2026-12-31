@@ -4,6 +4,7 @@
 import { day, today as localDay } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 import { officeLabel } from './office-navigation.mjs';
+import { saveCsv } from './csv-file.mjs';
 import { silentTill } from './silent-tills.mjs';
 
 const MONTHS = ['Jaanuar', 'Veebruar', 'Märts', 'Aprill', 'Mai', 'Juuni', 'Juuli', 'August', 'September', 'Oktoober', 'November', 'Detsember'];
@@ -132,11 +133,7 @@ export function createMonthOffice({ call, el, stateBox, announce, button, errTex
 
   async function download(path, name) {
     try {
-      const { data } = await call(path);
-      const url = URL.createObjectURL(new Blob([data], { type: 'text/csv;charset=utf-8' }));
-      const a = el('a'); a.href = url; a.download = name;
-      document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
-      announce('CSV laaditud.');
+      saveCsv(await call(path), name, announce);
     } catch (e) { announce(errText(e)); }
   }
   return { render };

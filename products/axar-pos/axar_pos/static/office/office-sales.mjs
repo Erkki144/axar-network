@@ -6,6 +6,7 @@ import { officeLabel } from './office-navigation.mjs';
 // weekdays earlier (a Monday against a Monday).
 import { clock, day, today as localDay, when } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
+import { saveCsv } from './csv-file.mjs';
 import { silentNote } from './silent-tills.mjs';
 
 const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht'], ['dining', 'Kohapeal või kaasa'], ['discount', 'Soodustused'], ['vat', 'Käibemaks']];
@@ -202,11 +203,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
   async function download() {
     const split = st.split; const name = `myyk-${split}-${st.from}-${st.to}.csv`;
     try {
-      const { data } = await call(`/api/v1/admin/sales-report?${query({ format: 'csv', by: split })}`);
-      const url = URL.createObjectURL(new Blob([data], { type: 'text/csv;charset=utf-8' }));
-      const a = el('a'); a.href = url; a.download = name;
-      document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
-      announce('CSV laaditud.');
+      saveCsv(await call(`/api/v1/admin/sales-report?${query({ format: 'csv', by: split })}`), name, announce);
     } catch (e) { announce(errText(e)); }
   }
 

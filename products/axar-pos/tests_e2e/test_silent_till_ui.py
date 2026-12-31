@@ -36,9 +36,19 @@ def test_a_till_that_is_out_of_touch_is_named_beside_the_sums(browser, quiet, wi
         p.locator("#office-search-hits").get_by_text(name, exact=True).first.click()
 
     view("raamatupidaja", "Raamatupidaja kuu")
+    month = quiet.end.isoformat()[:7]
+
+    def named(button):
+        with p.expect_download() as got:
+            p.click(button)
+        return got.value.suggested_filename
+
     row = p.locator("#month-open-silent")
     expect(row).to_contain_text("1 kassa ei ole ühendust võtnud, müügid võivad puududa")
     expect(row).to_contain_text("Kassa 1")
+    assert named("#month-csv-invoices") == f"muugiarved-{month}-poolik.csv"
+    expect(p.locator("#announcer")).to_contain_text("müügid võivad puududa: 1 kassa ei ole ühendust võtnud")
+    assert named("#month-csv-purchases") == f"ostuarved-{month}.csv"                # purchases do not come from tills
     view("müügiaruanded", "Müügiaruanded")
     p.click("#sales-last-month")
     expect(p.locator("#sales-silent")).to_contain_text("Summad ei pruugi olla lõplikud")
@@ -52,4 +62,5 @@ def test_a_till_that_is_out_of_touch_is_named_beside_the_sums(browser, quiet, wi
     view("raamatupidaja", "Raamatupidaja kuu")
     expect(p.locator("#month-figures")).to_be_visible()
     expect(p.locator("#month-open-silent")).to_have_count(0)
+    assert named("#month-csv-invoices") == f"muugiarved-{month}.csv" and named("#month-csv-vat") == f"myyk-kaibemaks-{month}.csv"
     assert p.wrong == [], p.wrong

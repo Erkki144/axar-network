@@ -14,7 +14,7 @@ from decimal import Decimal
 import pytest
 from conftest import Api, Clock
 from sqlalchemy import select
-from test_auth import open_drawer, settings, shop, world  # noqa: F401 - fixtures
+from test_auth import MGR_PW, open_drawer, settings, shop, world  # noqa: F401 - fixtures
 from test_offline_authority import Till, inbox, till  # noqa: F401 - fixture
 
 from axar_pos.models import Product
@@ -71,11 +71,20 @@ class Company:
     def month(self, month):
         return ok(self.office().get(f"/api/v1/admin/accounting-month?month={month}"))
 
+    def file(self, query):
+        r = self.office().get(f"/api/v1/admin/{query}&format=csv")
+        assert r.status_code == 200, r.text
+        return r
+
     def csv(self, day, **extra):
         q = "".join(f"&{k}={v}" for k, v in extra.items())
-        r = self.office().get(f"/api/v1/admin/sales?date_from={day}&date_to={day}&format=csv{q}")
-        assert r.status_code == 200, r.text
+        r = self.file(f"sales?date_from={day}&date_to={day}{q}")
         return list(csv.DictReader(io.StringIO(r.text.lstrip("\ufeff")), delimiter=";"))
+
+
+def called(r):
+    """The name of a file and how many tills it says are missing."""
+    return r.headers["content-disposition"].split('"')[1], r.headers.get("x-axar-silent-tills")
 
 
 def cents(rows, column="Kokku €"):
@@ -193,6 +202,43 @@ def test_who_is_waited_for(company, clock):
 
     ok(co.office().post(f"/api/v1/admin/devices/{co.till.device}/revoke"))   # taken out of use: nothing can come from it
     assert quiet(JAN) == []
+
+
+def test_a_file_that_may_lack_sales_says_so_in_its_name(company, clock):
+    co = company
+    co.till.contact()
+    sell_at_a(co)
+    clock.at = datetime(2027, 1, 1, 6, 0, tzinfo=timezone.utc)
+    days = f"date_from={DEC}&date_to={DEC}"
+    sales, vat = f"sales?{days}", f"sales-report?{days}&by=vat"
+    before = {q: co.file(q).content for q in (sales, vat)}
+    assert called(co.file(sales)) == (f"arved-{DEC}-{DEC}-poolik.csv", "1")
+    assert called(co.file(vat)) == (f"myyk-vat-{DEC}-{DEC}-poolik.csv", "1")
+    whole = (f"arved-{DEC}-{DEC}.csv", "0")
+    silent_register = co.w.ids[("t-a", "L1", "R1")]
+    assert called(co.file(f"{sales}&location_id={co.b}"))[1] == called(co.file(f"{sales}&register_id={silent_register}"))[1] == "1"
+    assert called(co.file(f"{sales}&location_id={co.a}")) == called(co.file(f"{sales}&register_id={co.reg_a}")) == whole
+    assert called(co.file(f"{sales}&receipt=1")) == ("arved-otsing.csv", "0")   # one number, not a period
+    assert "poolik" not in called(co.file("accounting-month?month=2026-12"))[0]  # purchases do not come from tills
+
+    co.till.session = co.w.till(co.shop["dev"], co.shop["cashier"], "4829")
+    co.till.contact()
+    assert called(co.file(sales)) == whole and called(co.file(vat)) == (f"myyk-vat-{DEC}-{DEC}.csv", "0")
+    assert {q: co.file(q).content for q in (sales, vat)} == before              # nothing was sold there: the same rows
+
+
+def test_the_manager_of_one_place_hears_only_of_its_own_tills(company, clock):
+    co = company
+    co.till.contact()
+    clock.at = datetime(2027, 1, 1, 6, 0, tzinfo=timezone.utc)
+    days = f"sales?date_from={DEC}&date_to={DEC}&format=csv"
+    said = {}
+    for login, who in (("rein", co.manager), ("mart", co.shop["manager"])):      # Söökla, the café with the silent till
+        secret = ok(co.office().put(f"/api/v1/admin/staff/{who}/credentials", {"login": login, "password": MGR_PW}))["totp_secret"]
+        r = co.w.admin(login=login, password=MGR_PW, secret=secret).get(f"/api/v1/admin/{days}")
+        assert r.status_code == 200, r.text
+        said[login] = called(r)[1]
+    assert said == {"rein": "0", "mart": "1"}
 
 
 def test_it_does_not_enter_the_frozen_z(company, clock):
