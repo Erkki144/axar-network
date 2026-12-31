@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from . import catering_drafts, inventory, people_work_shares
 
+STAGES = ("preparing", "cooking", "packing", "driving", "serving", "cleaning")     # the order of the work
 OTHERS = ("transport", "rental", "packaging", "other", "overhead")
 
 
@@ -30,11 +31,19 @@ def result(s: Session, who, draft_id: str, now: datetime, settings, *, money: bo
     done = people_work_shares.of_event(s, who.tenant_id, draft_id, now, settings)
     sums, estimate = done["totals"], saved["estimate"]
     said = bool(done["crew"])
+    plan = estimate.get("work")                                          # only when the hours were planned
+    hours = {}
+    for x in plan["lines"] if plan else []:
+        hours[x["stage"]] = hours.get(x["stage"], 0) + x["total_seconds"]
     cost = None
     if said and not sums["missing_rate_segments"] and not sums["missing_burden_segments"]:
         cost = sums["known_employer_cost_cents"]
     out = {"draft_id": draft_id, "revision": saved["revision"], "event_date": saved["event_date"],
-           "paid_seconds": sums["paid_seconds"] if said else None, "crew": done["crew"], "to_review": done["to_review"],
+           "paid_seconds": sums["paid_seconds"] if said else None, "crew": done["crew"],
+           "planned_seconds": plan["seconds"] if plan else None,
+           "stages": [{"stage": k, "planned_seconds": hours.get(k), "done_seconds": done["stages"].get(k)}
+                      for k in (*STAGES, "") if k in hours or k in done["stages"]],
+           "to_review": done["to_review"],
            "money": money, "net_cents": estimate["net_cents"], "planned": with_labour(estimate, estimate["other_costs_cents"]["labour"])}
     if money:
         out.update(actual=with_labour(estimate, cost), pay_missing=said and cost is None,

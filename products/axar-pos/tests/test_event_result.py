@@ -102,3 +102,22 @@ def test_another_company_and_an_unknown_event(wedding, b):
     ident = wedding[-1]
     result(b, ident, 404)
     result(wedding[0], "nothing-here", 404)
+
+
+def test_planned_and_done_hours_stand_side_by_side_by_stage(wedding, app):
+    m, x, _y, _f, ident = wedding
+    ok(term(m, "term-owner01", amount=1000))
+    assert (result(m, ident)["planned_seconds"], result(m, ident)["stages"]) == (None, [])      # planned as a sum only
+    lines = [{"stage": s, "people": 2, "seconds": n * H, "hourly_cents": 1400, "total_seconds": 2 * n * H, "cost_cents": 2 * n * 1400}
+             for s, n in (("serving", 10), ("cooking", 5), ("cooking", 1), ("driving", 8))]
+    planned(app, "t-a", ident, estimate(work={"lines": lines, "seconds": 48 * H, "cost_cents": 67200}), 3)
+    shift = ok(work(m, "work-share01", x, "kokk", 1, 9))
+    ok(divide(m, "share-key-01", shift, [for_event(ident, 3 * H, "cooking"), for_event(ident, H, "cleaning"), for_event(ident, 2 * H), for_place(x, 2 * H)]))
+    second = ok(work(m, "work-share02", x, "kokk", 9, 10))
+    ok(divide(m, "share-key-02", second, [for_event(ident, H, "cooking")]))                    # another shift, the same stage
+    got = result(m, ident)
+    assert (got["planned_seconds"], got["paid_seconds"]) == (48 * H, 7 * H)
+    assert [(s["stage"], s["planned_seconds"], s["done_seconds"]) for s in got["stages"]] == [
+        ("cooking", 12 * H, 4 * H), ("driving", 16 * H, None), ("serving", 20 * H, None), ("cleaning", None, H), ("", None, 2 * H)]
+    assert sum(s["done_seconds"] or 0 for s in got["stages"]) == got["paid_seconds"]
+    assert sum(s["planned_seconds"] or 0 for s in got["stages"]) == got["planned_seconds"]

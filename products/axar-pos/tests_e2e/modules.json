@@ -45,6 +45,7 @@
   "test_people_portal_ui.py": ["kontor","tootajad","oigused"],
   "test_people_ux_quality.py": ["kontor","tootajad","oigused","finantsid"],
   "test_people_costs_ui.py": ["kontor","tootajad","finantsid","oigused"],
+  "test_catering_work_plan_ui.py": ["kontor"],
   "test_event_result_ui.py": ["kontor","tootajad","finantsid"],
   "test_people_shares_ui.py": ["kontor","tootajad","finantsid"],
   "test_people_week_ui.py": ["kassa","kontor","tootajad","finantsid","oigused"],

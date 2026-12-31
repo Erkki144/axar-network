@@ -2,6 +2,7 @@
 import { formatEuro } from '../one/format.mjs';
 import { shortDay } from '../one/dates.mjs';
 import { hours } from './office-people-kit.mjs';
+import { DOING } from './office-people-shares.mjs';
 
 const P = '/api/v1/admin/catering/drafts';
 
@@ -28,7 +29,7 @@ export function createWorkDone({ call, el, stateBox, button, errText, ownsPay },
     const any = r.paid_seconds != null; const over = r.event_date <= today;
     if (!any && !r.to_review.length && !over) { clear(); return; }
     box.replaceChildren(el('h2', 'today-title', any ? `Tegelik töö · ${hours(r.paid_seconds)}` : 'Tegelik töö'));
-    if (any && r.money) box.append(sums(r));
+    if (any) box.append(sums(r));
     if (any) {
       const crew = el('ul', 'catering-crew');
       for (const c of r.crew) { const li = el('li'); li.append(el('span', null, c.staff || '—'), el('span', 'num', hours(c.seconds))); crew.append(li); }
@@ -46,7 +47,13 @@ export function createWorkDone({ call, el, stateBox, button, errText, ownsPay },
     const table = el('table', 'catering-compare'); table.id = 'catering-compare';
     const head = el('tr'); for (const t of ['', 'Plaanis', 'Tegelik']) { const th = el('th', null, t); th.scope = 'col'; head.append(th); }
     const thead = el('thead'); thead.append(head); const body = el('tbody');
-    for (const [label, key] of [['Tööjõukulu', 'labour_cents'], ['Kõik kulud', 'total_cost_cents'], ['Tulemus', 'result_cents']]) {
+    const time = (label, plan, done, part) => {
+      const tr = el('tr', part ? 'part' : null); const th = el('th', null, label); th.scope = 'row';
+      tr.append(th, ...[plan, done].map((v) => el('td', 'num', v == null ? '—' : hours(v)))); body.append(tr);
+    };
+    time('Töötunnid', r.planned_seconds, r.paid_seconds);
+    if (r.stages.some((x) => x.stage)) for (const x of r.stages) time(DOING.find(([k]) => k === x.stage)?.[1] || 'Täpsustamata', x.planned_seconds, x.done_seconds, true);
+    if (r.money) for (const [label, key] of [['Tööjõukulu', 'labour_cents'], ['Kõik kulud', 'total_cost_cents'], ['Tulemus', 'result_cents']]) {
       const tr = el('tr'); const th = el('th', null, label); th.scope = 'row';
       const cell = (v) => el('td', 'num', v == null ? 'Puudub' : formatEuro(v));
       tr.append(th, cell(r.planned[key]), cell(r.actual[key])); body.append(tr);
