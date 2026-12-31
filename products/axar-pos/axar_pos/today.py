@@ -35,9 +35,8 @@ def _sum(rows: dict) -> dict:
     return {k: sum(r[k] for r in rows.values()) for k in (*_ZERO, "net_cents", "net_vat_cents")}
 
 
-def _unclosed_days(s: Session, tenant_id: str, today: date, places: set[int] | None) -> list[tuple[date, int]]:
-    """(day, place) with sales or refunds in the last weeks, before today, and no day closing (Z)."""
-    first, last = today - timedelta(days=CLOSING_DAYS), today - timedelta(days=1)
+def unclosed_days(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None) -> list[tuple[date, int]]:
+    """(day, place) of these days with sales or refunds and no day closing (Z)."""
     busy: set[tuple[date, int]] = set()
     for doc in (Sale, Refund):
         q = (select(doc.business_date, Register.location_id).join(Register, Register.id == doc.register_id)
@@ -106,7 +105,7 @@ def today(s: Session, tenant_id: str, now: datetime, settings: Settings, places:
             "old_bills": unpaid["old"],
             "old_shifts": old_shifts,
             "unclosed_days": [{"business_date": d.isoformat(), "place": known[p]}
-                              for d, p in _unclosed_days(s, tenant_id, day, places)],
+                              for d, p in unclosed_days(s, tenant_id, day - timedelta(days=CLOSING_DAYS), day - timedelta(days=1), places)],
             "till_entries": len(sync.quarantine(s, tenant_id, location_ids=places)),
             # Four eyes: one's own price waits for somebody else, so it is told apart.
             "prices": s.scalar(drafts.where(PriceVersion.created_by != viewer)) + s.scalar(hours.where(TimePrice.created_by != viewer)),
