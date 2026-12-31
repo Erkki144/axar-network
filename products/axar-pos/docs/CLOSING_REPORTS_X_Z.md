@@ -35,6 +35,12 @@ sularaha ning käibemaks. Pärast sulgemist ei saa päeva enam muuta.
 * **Kooskõla R15:** arvutab iga Z-aruande uuesti muutmatutest müükidest,
   tagastustest ja vahetustest. Kui aruande tekst või päeva dokumendid on
   hiljem muutunud, on tulemus „VIGA“.
+* **Kassa, mis ei ole ühendust võtnud:** oma andmebaasiga kassa, millest pole
+  pärast äripäeva lõppu (pooleli päeval 15 minutit) midagi kuulda, on eelvaates
+  nimega kirjas, sest selle müügid võivad summadest puududa. Sama märge on
+  müügiaruandes ja raamatupidaja kuus. See ei takista sulgemist ega lähe
+  Z-aruandesse. Tühistatud seadet ei oodata. Ühendus ei tõenda, et iga kirje
+  on vastu võetud: tagasi lükatud kirjed on ülevaatuse järjekorras.
 * **Hiljem saabunud võrguta müük:** läheb oma müügipäeva. Kui sellel päeval on
   Z juba tehtud, jääb müük ülevaatuse järjekorda põhjusega `day_closed` ja
   Z-aruanne ei muutu.

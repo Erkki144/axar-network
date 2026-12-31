@@ -47,16 +47,17 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, and_, func, select
+from sqlalchemy import or_, and_, exists, func, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import auth, authority, card_refunds, catalog, combos, discounts, drawer_sync, journal, offline, orders, payments, services, time_prices
 from .journal import GENESIS, wire_hash_ok
-from .models import CardRefundAttempt, ComboVersion, Device, DeviceCursor, DeviceInbox, DrawerSession, Location, PriceVersion, Product, Register, Staff
+from .models import CardRefundAttempt, ComboVersion, Device, DeviceCursor, DeviceInbox, DrawerSession, Location, PermissionSnapshot, PriceVersion, Product, Register, Staff
 from .money import round_cash
 
 MAX_CENTS = 100_000_000
@@ -979,6 +980,27 @@ def current_money_review_counts(s: Session, tenant_id: str, location_id: int, *,
         known = select(Device.id).where(Device.tenant_id == tenant_id)
         unassigned = s.scalar(query.where(~DeviceInbox.device_id.in_(known)))
     return {"location_count": location_count, "unassigned_count": unassigned}
+
+
+SILENT_AFTER = timedelta(minutes=15)      # a till with its own database reports every 5 minutes
+
+
+def silent_tills(s: Session, tenant_id: str, last: date, now: datetime, settings, location_ids=None) -> list[dict]:
+    """F211: tills with their own database that have not been in touch since business day ``last`` ended (or for a
+    quarter of an hour while it goes on). What they sold meanwhile is in no sum here and the centre cannot know of it.
+
+    Contact is proof of being in touch, not of every entry: one the centre refused is counted in ``quarantine``.
+    A revoked till is not waited for, it can deliver nothing."""
+    ends = datetime.combine(last + timedelta(days=1), time(settings.business_day_cutoff_hour), tzinfo=ZoneInfo(settings.business_timezone))
+    q = (select(Device, Location.name).join(Location, Location.id == Device.location_id)
+         .where(Device.tenant_id == tenant_id, Device.revoked_at.is_(None), Device.register_id.is_not(None), Device.created_at < ends,
+                or_(Device.last_seen_at.is_(None), Device.last_seen_at < min(ends, now - SILENT_AFTER)),
+                # only a till's own node is given a signed list of who may work on it
+                exists().where(PermissionSnapshot.tenant_id == tenant_id, PermissionSnapshot.device_id == Device.id)))
+    if location_ids is not None:
+        q = q.where(Device.location_id.in_(location_ids))
+    return [{"name": d.name, "place": place, "last_seen_at": d.last_seen_at.isoformat() if d.last_seen_at else None}
+            for d, place in s.execute(q.order_by(Location.name, Device.name, Device.id))]
 
 
 def quarantine(s: Session, tenant_id: str, *,

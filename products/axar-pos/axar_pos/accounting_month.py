@@ -105,9 +105,10 @@ def _credits(s: Session, tenant_id: str, first: date, last: date) -> list[dict]:
     return out
 
 
-def _open(s: Session, tenant_id: str, first: date, last: date, today: date, settings: Settings) -> dict:
+def _open(s: Session, tenant_id: str, first: date, last: date, now: datetime, settings: Settings) -> dict:
     """What may still change the month, or is missing from it."""
     D, N = SupplierDocument, SupplierInvoiceNote
+    today = business_date_for(now, settings)
     papers = s.execute(select(D.id, D.doc_type, D.doc_no, D.doc_date, D.status, Supplier.name).join(Supplier, Supplier.id == D.supplier_id)
                        .where(D.tenant_id == tenant_id, D.doc_date <= last, or_(D.status == "draft",
                               (D.status == "posted") & (D.doc_type == "delivery_note")))
@@ -128,6 +129,7 @@ def _open(s: Session, tenant_id: str, first: date, last: date, today: date, sett
             "shifts": [{"business_date": d.isoformat(), "register": name, "place": known[p]} for d, name, p in old if d <= last and d < today],
             "unclosed_days": [{"business_date": d.isoformat(), "place": known[p]}
                               for d, p in unclosed_days(s, tenant_id, first, min(last, today - timedelta(days=1)), None)],
+            "silent_tills": sync.silent_tills(s, tenant_id, last, now, settings),
             "till_entries": len(sync.quarantine(s, tenant_id))}
 
 
@@ -149,7 +151,7 @@ def month(s: Session, tenant_id: str, first: date, last: date, now: datetime, se
             "purchases": {"by_vat": [rates[k] for k in sorted(rates, reverse=True)], "totals": bought, "papers": papers},
             "vat_difference_cents": sold["vat_cents"] - bought["vat_cents"],
             "vat_complete": not any(p["unknown_vat_net_cents"] for p in papers),
-            "open": _open(s, tenant_id, first, last, business_date_for(now, settings), settings)}
+            "open": _open(s, tenant_id, first, last, now, settings)}
 
 
 def purchases_csv(data: dict) -> str:

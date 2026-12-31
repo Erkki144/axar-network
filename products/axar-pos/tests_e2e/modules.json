@@ -15,6 +15,7 @@
  "files": {
   "test_accounting_month_ui.py": ["kontor", "finantsid", "ladu"],
   "test_browser_parts.py": ["kassa"],
+  "test_silent_till_ui.py": ["kontor", "finantsid", "offline"],
   "test_catering_address_ui.py": ["kontor"],
   "test_way_back_ui.py": ["kontor"],
   "test_paper_receiving_kept_ui.py": ["kontor","ladu"],

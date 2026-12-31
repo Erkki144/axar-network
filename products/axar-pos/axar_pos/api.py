@@ -3587,7 +3587,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return Response(content=sales_report.sales_report_csv(data, by), media_type="text/csv; charset=utf-8",
                             headers={"Content-Disposition":
                                      f'attachment; filename="myyk-{by}-{first.isoformat()}-{last.isoformat()}.csv"'})
-        return {**data, "complete": last < today}
+        return {**data, "complete": last < today,
+                "silent_tills": sync.silent_tills(s, who.tenant_id, last, settings.clock(), settings, scope)}
 
     # ------------------------------------------------ invoice log (office, read-only)
 
@@ -3643,7 +3644,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """What the Z would say now, and what still blocks it (open shifts)."""
         auth.require_admin(who, location_id)
         day = business_date or services.business_date_for(settings.clock(), settings)
-        out = closing.preview(s, who.tenant_id, location_id, day, settings,
+        out = closing.preview(s, who.tenant_id, location_id, day, settings, now=settings.clock(),
                               include_unassigned=who.visible_locations() is None)
         if out["closure"]:
             out["closure"]["created_by_name"] = _names(s, who.tenant_id).get(out["closure"]["created_by"],

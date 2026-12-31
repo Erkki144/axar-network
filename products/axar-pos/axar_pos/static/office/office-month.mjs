@@ -4,6 +4,7 @@
 import { day, today as localDay } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 import { officeLabel } from './office-navigation.mjs';
+import { silentTill } from './silent-tills.mjs';
 
 const MONTHS = ['Jaanuar', 'Veebruar', 'Märts', 'Aprill', 'Mai', 'Juuni', 'Juuli', 'August', 'September', 'Oktoober', 'November', 'Detsember'];
 const nameOf = (m) => `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
@@ -51,6 +52,7 @@ export function createMonthOffice({ call, el, stateBox, announce, button, errTex
     if (o.notes_without_invoice.length) rows.push(['notes', `${many(o.notes_without_invoice.length, 'saatelehel', 'saatelehel')} pole veel arvet`, first(o.notes_without_invoice, paper), openPurchases]);
     if (o.shifts.length) rows.push(['shifts', `${many(o.shifts.length, 'kassavahetus', 'kassavahetust')} on sulgemata`, first(o.shifts, (x) => `${day(x.business_date)} ${x.place}, ${x.register}`), () => go('shifts', { day: o.shifts[0].business_date })]);
     if (o.unclosed_days.length) rows.push(['days', `${many(o.unclosed_days.length, 'päev', 'päeva')} on lõpetamata (Z)`, first(o.unclosed_days, (x) => `${day(x.business_date)} ${x.place}`), () => go('shifts', { day: o.unclosed_days[0].business_date })]);
+    if (o.silent_tills.length) rows.push(['silent', `${many(o.silent_tills.length, 'kassa', 'kassat')} ei ole ühendust võtnud, müügid võivad puududa`, first(o.silent_tills, silentTill), () => go('devices')]);
     if (o.till_entries) rows.push(['entries', `${many(o.till_entries, 'kassa kirje', 'kassa kirjet')} vajab ülevaatamist`, 'Võrguühenduseta tehtud kirjed, mida ei ole veel müügi hulgas', () => go('quarantine')]);
     if (!o.month_over) box.append(stateBox('unconfirmed', 'Kuu on pooleli, summad veel muutuvad.'));
     if (!rows.length) { if (o.month_over) box.append(stateBox('ok', 'Midagi ei ole pooleli.')); return box; }

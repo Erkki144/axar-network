@@ -6,6 +6,7 @@ import { officeLabel } from './office-navigation.mjs';
 // weekdays earlier (a Monday against a Monday).
 import { clock, day, today as localDay, when } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
+import { silentNote } from './silent-tills.mjs';
 
 const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht'], ['dining', 'Kohapeal või kaasa'], ['discount', 'Soodustused'], ['vat', 'Käibemaks']];
 
@@ -74,7 +75,8 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       nav.append(field('Müügikoht', place));
     }
     const t = rep.totals;
-    if (!t.sale_count && !t.refund_count) { out.replaceChildren(stateBox('none', `${span(rep)}: müüki pole.`), compared(rep)); return; }
+    const quiet = silentNote(stateBox, rep.silent_tills, 'sales-silent');
+    if (!t.sale_count && !t.refund_count) { out.replaceChildren(...quiet, stateBox('none', `${span(rep)}: müüki pole.`), compared(rep)); return; }
     const dl = el('dl', 'shift-figures'); dl.id = 'sales-totals';
     const fig = (key, label, text) => { const w = el('div', 'fig'); w.dataset.fig = key; w.append(el('dt', null, label), el('dd', null, text)); dl.append(w); };
     fig('net', 'Müük kokku', formatEuro(t.net_cents));
@@ -100,7 +102,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     }
     const at = el('p', 'muted', `Seis kell ${clock(new Date().toISOString())}.`); at.id = 'sales-at';
     const now = el('div', 'sales-now'); now.append(at, button('Laadi CSV', 'secondary-btn', 'sales-csv', download));
-    out.replaceChildren(dl, compared(rep), now, splits, holder);
+    out.replaceChildren(...quiet, dl, compared(rep), now, splits, holder);
     show(st.split);
   }
 

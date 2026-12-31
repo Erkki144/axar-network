@@ -35,6 +35,7 @@ import { createCateringOffice } from './office-catering.mjs';
 import { createInvoicesOffice } from './office-invoices.mjs';
 import { createDrafts, enterPresses, wrongField } from './fill.mjs';
 import { said } from './office-words.mjs';
+import { silentNote } from './silent-tills.mjs';
 import { OUTCOME_ET, eventEt } from './log-words.mjs';
 import { press } from './once.mjs';
 import { OFFICE_VIEWS as TABS, officeGroup, officeLabel } from './office-navigation.mjs';
@@ -476,6 +477,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         if (show) item.append(reportView(p, previewMeta(p)));
       }
       const notice = el('div', 'z-review');
+      notice.append(...silentNote(stateBox, p.silent_tills));
       if (!p.closure && p.cash_count_complete === false) {
         notice.append(el('p', 'muted', 'Sularaha loendamata: loetud kogusumma ja vahe on teadmata.'));
       }
