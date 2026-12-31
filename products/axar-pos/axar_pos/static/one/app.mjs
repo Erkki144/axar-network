@@ -3235,6 +3235,18 @@ function waitWindow(text = 'Valmistan arvet…') {
   openModal((c) => c.replaceChildren(box));
   return () => $('modal').hidden || !box.isConnected;
 }
+/** The counter's hidden bill is written for one window at a time. A window closed early leaves its writing behind:
+    the next press waits for it and is not lost (F214). True when the bill is free and the person still wants it. */
+async function counterFree() {
+  if (!S.orderBusy) return true;
+  const left = waitWindow(), asked = saleSig();
+  for (let i = 0; i < 200 && S.orderBusy && !left(); i++) await new Promise((r) => setTimeout(r, 50));
+  if (left()) return false;
+  if (S.orderBusy) openModal((c) => c.replaceChildren(stateBox('error', 'Server ei ole veel vastanud. Sulge aken ja proovi uuesti.')));
+  else if (saleSig() !== asked || !S.quote) { closeModal(); announce('Summa muutus – vaata see üle ja vajuta uuesti.'); }
+  else return true;
+  return false;
+}
 function openModal(build) {
   const overlay = $('modal');
   if (overlay.hidden) { const a = document.activeElement; modalOpener = a && a !== document.body && !overlay.contains(a) ? a : null; }
@@ -3961,7 +3973,7 @@ async function writeCounterOrder() {
 async function openDiscountedCash() {
   const sig = cartSig(cartLines());
   if (S.payment?.sig === sig && S.payment.state === 'unconfirmed') { openModal(renderPayment); return; }
-  if (S.orderBusy || !S.quote || S.quoteSig !== sig) return;
+  if (!(await counterFree()) || !S.quote || S.quoteSig !== sig) return;
   const due = S.quote.cash_due_cents, total = S.quote.total_cents;
   S.orderBusy = true;
   const left = waitWindow();
@@ -3985,7 +3997,7 @@ async function openDiscountedCash() {
  * its frozen lines and simply continues.
  */
 async function openExpressBill(method = 'card', split = false, how = 'sum') {
-  if (S.mode !== 'express' || !S.registerId || S.orderBusy) return;
+  if (S.mode !== 'express' || !S.registerId || !(await counterFree())) return;
   if (S.bill?.state === 'unconfirmed' && S.bill.orderId === S.expressOrderId) { openModal(renderBill); await loadBill(); return; }
   S.orderBusy = true;
   const left = waitWindow();

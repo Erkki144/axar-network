@@ -583,3 +583,8 @@ Eeskuju: [Odoo restoran](https://www.odoo.com/documentation/20.0/applications/sa
 - **Müük ei oota pilti:** nupp on kohe õiges suuruses ja töötab, pilte küsitakse kaks korraga ja ainult nähtavale tulevatele nuppudele.
 - **Avatud kassa** saab uue pildi ise, ilma uuesti laadimata; korv jääb alles. „Otsas“ toote pilt on hall.
 - **Piirang:** kohaliku serveriga (võrguta) kassasse retseptikaarte veel ei saadeta, seal on nupud pildita.
+
+### 4.23 Kiire vajutus makse ees ei lähe kaduma (31.12)
+
+- Letimüügil kirjutab server enne soodustust, kaarti ja osamakseid arve üles. Kui aken suletakse kohe ja vajutatakse teist makseviisi, ootab kassa eelmise kirjutamise ära, näitab seda ja avab siis selle, mida viimasena küsiti.
+- Aken, mis suletakse ootamise ajal, ei avane hiljem ise. Kui summa vahepeal muutus, vaatab kassapidaja selle enne üle.
