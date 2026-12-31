@@ -163,6 +163,7 @@ def test_the_waiter_on_a_phone_has_the_menu_right_after_choosing_a_table(browser
     p.locator(".table-card").first.click()
     expect(cards).to_have_count(1)
     expect(cards).to_contain_text("Laud 01")
+    expect(p.locator("#basket-title")).to_contain_text("Laud 01")      # its bill is open: only an open one is come back to
     p.reload()                                                 # a phone that slept: back at the same table
     if p.locator("#auth-screen").is_visible():
         login(p, "Teele", "5937")

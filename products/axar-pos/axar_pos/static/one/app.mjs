@@ -2341,7 +2341,7 @@ function renderTables() {
   const grid = el('div', 'table-grid'); grid.id = 'table-grid';
   // A phone has no room for the plan and the menu at once: with a table chosen only that table stands above the menu.
   const others = el('button', 'secondary-btn table-others'); others.type = 'button'; others.id = 'table-others';
-  others.addEventListener('click', () => { S.wholeRoom = true; renderTableGrid(); $('table-grid').querySelector('button')?.focus(); });
+  others.addEventListener('click', () => { S.wholeRoom = true; drawTables(); pressOver().then(() => $('table-grid')?.querySelector('button')?.focus()); });
   S.wholeRoom = true;                                      // „Lauad“ always begins with the room
   section.append(msg, tableJump(), openBillsButton(), grid, others);
   root.append(section);
