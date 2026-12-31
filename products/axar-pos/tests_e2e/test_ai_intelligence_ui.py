@@ -4,6 +4,7 @@ import time
 import uuid
 import httpx
 from playwright.sync_api import expect
+from held import has_come
 from test_server_auth import auth_server, OWNER_PW  # noqa:F401
 from axar_pos import auth
 
@@ -74,8 +75,7 @@ def test_ai_owner_office_local_stock_and_unknown_profit_and_stale_query(browser,
             return
         route.continue_()
     page.route("**/api/v1/admin/ai/read",intercept)
-    page.click("#ai-read-stock");page.wait_for_timeout(300)
-    assert held
+    page.click("#ai-read-stock");has_come(page,held)
     page.click("#ai-read-sales")
     expect(page.locator("#ai-output h3")).to_have_text("Müük kokku")
     expect(page.locator("#ai-output")).to_contain_text("2,50 €")

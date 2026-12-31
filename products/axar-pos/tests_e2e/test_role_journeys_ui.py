@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import os
+import re
 import time
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 import pytest
 from playwright.sync_api import expect
 
 from axar_pos import auth
-from test_server_auth import auth_server, login  # noqa: F401  (auth_server: a fixture)
+from test_server_auth import OWNER_PW, auth_server, login  # noqa: F401  (auth_server: a fixture)
 
 P = "/api/v1/inventory/catering"
 CHIEF_PW = "salasona-1234-abcd"                                # synthetic, for this test server only
@@ -201,3 +203,148 @@ def test_the_waiter_on_a_phone_has_the_menu_right_after_choosing_a_table(browser
     expect(others).to_have_text("Teised lauad")                # the waiter is at it now
     assert wrong == [], wrong
     ctx.close()
+
+
+def signs_in(p, srv, name, word, code):
+    p.goto(f"{srv.base}/office/")
+    for f, v in (("tenant", "demo"), ("user", name), ("password", word), ("totp", code)):
+        p.fill(f"#login-{f}", v)
+    p.click("#login-submit")
+    expect(p.locator("#office-logout")).to_be_visible()
+
+
+@pytest.fixture
+def worked(confirmed):
+    """Yesterday's date would be another day: four hours that ended a moment ago, one cook here and one at the other place, both with pay."""
+    people = "/api/v1/admin/people"
+    with httpx.Client(base_url=confirmed.base, headers=confirmed.owner_headers) as c:
+        places = {x["name"]: x["id"] for x in ok(c.get("/api/v1/admin/locations"))["locations"]}
+        far = places.pop("Aia kohvik")
+        now = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=2)
+        for n, (name, place) in enumerate((("Mari Kokk", next(iter(places.values()))), ("Kauge Kokk", far))):
+            sid = ok(c.post("/api/v1/admin/staff", json={"display_name": name, "roles": [{"role": "kitchen", "location_id": place}]}))["id"]
+            ok(c.post(people + "/terms", json={"request_key": f"journey-term-{n}", "staff_id": sid, "effective_at": (now - timedelta(days=9)).isoformat(),
+                                               "kind": "hourly", "gross_cents": 1400, "employer_cost_bp": 13380}))
+            ok(c.post(people + "/work", json={"request_key": f"journey-work-{n}", "staff_id": sid, "location_id": place, "position": "Kokk",
+                "create_position": n == 0, "kind": "attendance", "status": "approved", "starts_at": (now - timedelta(hours=4)).isoformat(), "ends_at": now.isoformat()}))
+    return confirmed
+
+
+def in_sight(p, selector):
+    """Seen without scrolling the page, and not covered or cut off by a box that scrolls inside itself."""
+    p.wait_for_function("""s => { const e = document.querySelector(s); if (!e) return false; const r = e.getBoundingClientRect();
+        const x = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return Boolean(x && e.contains(x)); }""", arg=selector)
+
+
+@pytest.mark.parametrize("width,height", [(1366, 768), (390, 844)], ids=["laptop", "phone"])
+def test_the_project_manager_carries_an_event_through_and_the_owner_reads_it(browser, worked, width, height):
+    """From the client's call to the bills of the day, by whoever runs the place. No pay and no result for them; the owner has both."""
+    confirmed = worked
+    p = browser.new_context(viewport={"width": width, "height": height}).new_page()
+    wrong = []
+    p.on("pageerror", lambda e: wrong.append(str(e)))
+    p.on("response", lambda r: wrong.append((r.status, r.url)) if r.status >= 400 else None)
+    signs_in(p, confirmed, "koht", CHIEF_PW, auth.totp_at(confirmed.chief, int(time.time()) // 30))
+    day = httpx.get(f"{confirmed.base}/api/v1/admin/today", headers=confirmed.owner_headers).json()["business_date"]
+    p.evaluate("document.querySelector('#office-tab-catering').click()")
+    p.click("#catering-draft-new")
+    p.fill("#catering-title", "Suvepäevad"); p.fill("#catering-day", day); p.fill("#catering-guests", "100")
+    p.fill("#catering-search", "Päevasupp"); p.locator("#catering-matches button").first.click()
+    p.click("#catering-costs summary")
+    p.click("#catering-work-serving"); p.keyboard.type("6")
+    row = p.locator(".catering-work-row", has=p.get_by_text("Teenindus", exact=True))
+    row.get_by_label("Inimesi").fill("8"); row.get_by_label("Tunni hind €").fill("14")
+    expect(p.locator(".catering-work-total")).to_contain_text("48 h")
+    expect(p.locator(".catering-work-total")).to_contain_text("672,00")
+    p.click("#catering-offer-open")                                                 # saves and leads to the client's page
+    p.fill("#offer-client-name", "Näidis OÜ"); p.click("#offer-save")
+    expect(p.locator("#offer-sheet")).to_contain_text("Suvepäevad")
+
+    p.evaluate("document.querySelector('#office-tab-today').click()")               # the day itself: one press from the first view
+    p.locator("#today-events-list").get_by_text("Suvepäevad").click()
+    done = p.locator("#catering-done")
+    p.click("#catering-done-hours")                                                 # one press: who worked here that day
+    expect(p.locator("#people-share-shifts")).to_contain_text("Mari Kokk")
+    expect(p.locator("#event-hours")).not_to_contain_text("Kauge Kokk")
+    p.get_by_role("button", name=re.compile("^Jaga: Mari Kokk")).click()            # the second: this event and the whole shift are filled in
+    expect(p.locator("#people-share-what-1 option:checked")).to_contain_text("Suvepäevad")
+    expect(p.locator("#people-share-panel")).not_to_contain_text("Võõras pidu")
+    if os.environ.get("SHOTS"):
+        p.screenshot(path=f"{os.environ['SHOTS']}/juht-tunnid-{width}.png")
+    p.click("#people-share-save")                                                   # the third: written
+    expect(done).to_contain_text("Tegelik töö · 4 h")
+    expect(p.locator("#event-hours")).to_contain_text("Mari Kokk: jaotus salvestatud.")
+    assert "€" not in p.locator("#event-hours").inner_text()
+    p.click("#catering-done-hours")
+    expect(p.locator("#people-share-shifts")).to_have_count(0)
+    if width > 900:
+        in_sight(p, "#event-goods-take")                                            # what the day needs is not hidden under the price
+    done.locator("#event-cost-other").click(); p.keyboard.type("460"); p.keyboard.press("Enter")
+    p.keyboard.type("Bänd, arve 5"); p.keyboard.press("Enter")
+    expect(done.locator(".event-cost-list li")).to_contain_text("460,00")
+    expect(done.locator("#catering-compare")).not_to_contain_text("Tööjõukulu")
+    expect(done.locator("#catering-compare")).not_to_contain_text("Tulemus")
+    assert p.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
+    if os.environ.get("SHOTS"):
+        done.scroll_into_view_if_needed(); p.screenshot(path=f"{os.environ['SHOTS']}/projektijuht-{width}.png")
+    p.click("#office-logout"); expect(p.locator("#office-login-form")).to_be_visible()
+
+    signs_in(p, confirmed, "owner", OWNER_PW, auth.totp_at(confirmed.env["_TOTP"], int(time.time()) // 30 + 1))
+    expect(p).to_have_url(re.compile("#kontor/today$"))                             # not where the last person stopped
+    p.locator("#today-events-list").get_by_text("Suvepäevad").click()
+    expect(done).to_contain_text("Bänd, arve 5")
+    expect(done.locator("#catering-compare")).to_contain_text("Tööjõukulu")
+    expect(done.locator("#catering-compare")).to_contain_text("Tulemus")
+    p.click("#catering-done-hours")                                                 # and to the working time of that day
+    expect(p.locator("#people-section-share")).to_be_visible()
+    expect(p.locator("#people-date")).to_have_value(day)
+    assert wrong == [], wrong
+
+
+def test_hours_that_are_not_saved_are_not_lost_and_what_went_elsewhere_is_the_owners(browser, worked):
+    p = browser.new_context(viewport={"width": 1366, "height": 768}).new_page()
+    signs_in(p, worked, "koht", CHIEF_PW, auth.totp_at(worked.chief, int(time.time()) // 30))
+    p.locator("#today-events-list").get_by_text("Kase pidu").click()
+    p.click("#catering-done-hours")
+    p.get_by_role("button", name=re.compile("^Jaga: Mari Kokk")).click()
+    expect(p.locator("#people-share-panel .people-chip").first).to_contain_text("Kase pidu")
+    p.fill("#people-share-hours-1", "3")
+    p.evaluate("document.querySelector('#catering-back').click()")                  # with the panel open, by keyboard or by a side press
+    expect(p.locator("#catering")).to_contain_text("Muudatused on salvestamata")
+    expect(p.locator("#people-share-hours-1")).to_have_value("3")
+    p.click("#people-share-close")
+    expect(p.locator("#people-share-panel")).to_contain_text("Jaotus on salvestamata.")
+    p.click("#people-share-save")
+    expect(p.locator("#catering-done")).to_contain_text("Tegelik töö · 3 h")
+    expect(p.locator("#people-share-shifts")).to_contain_text("Jaotamata 1 h")
+
+    people = "/api/v1/admin/people"                                                 # the owner gives the shift to the other place meanwhile
+    with httpx.Client(base_url=worked.base, headers=worked.owner_headers) as c:
+        day = ok(c.get("/api/v1/admin/today"))["business_date"]
+        seen = ok(c.get(f"{people}/work-costs?date_from={day}"))
+        row = next(r for r in seen["shifts"] if r["staff"] == "Mari Kokk")
+        far = next(e["draft_id"] for e in seen["events"] if e["title"] == "Võõras pidu")
+        ok(c.post(people + "/work-shares", json={"request_key": "journey-share-far", "series_id": row["series_id"], "work_revision": 1,
+            "expected_revision": row["share_revision"], "shares": [{"kind": "event", "draft_id": far, "seconds": 3600}]}))
+    p.get_by_role("button", name=re.compile("^Muuda: Mari Kokk")).click()
+    p.fill("#people-share-hours-1", "2"); p.click("#people-share-save")
+    expect(p.locator("#people-share-panel")).to_contain_text("Vahetust muudeti vahepeal")
+    p.click("#people-share-again")
+    expect(p.locator("#people-share-shifts")).to_contain_text("Osa on mujal: muudab omanik")
+    expect(p.locator("#people-share-shifts")).to_contain_text("Mujal 1 h")
+    expect(p.locator("#catering-done")).not_to_contain_text("Tegelik töö ·")
+    expect(p.locator("body")).not_to_contain_text("Võõras")
+
+
+def test_before_its_day_the_menu_of_an_event_comes_first(browser, confirmed):
+    p = browser.new_context(viewport={"width": 1366, "height": 768}).new_page()
+    signs_in(p, confirmed, "koht", CHIEF_PW, auth.totp_at(confirmed.chief, int(time.time()) // 30))
+    p.locator("#today-events-list").get_by_text("Kase pidu").click()
+    order = "[...document.querySelectorAll('.catering-work > .catering-card')].map((x) => x.id || x.className.split(' ').pop())"
+    expect(p.locator("#catering-done")).to_be_visible()
+    assert p.evaluate(order).index("catering-done") == 1                            # right under the name
+    p.fill("#catering-day", (date.fromisoformat(p.input_value("#catering-day")) + timedelta(days=9)).isoformat())
+    p.click("#catering-draft-save")
+    expect(p.locator("#catering-result")).to_contain_text("v2 salvestatud")
+    p.wait_for_function(f"({order}).at(-1) === 'catering-done'")
+    expect(p.locator("#event-goods-take")).to_be_attached()

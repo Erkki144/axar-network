@@ -3,6 +3,7 @@ from datetime import date, timedelta
 import httpx
 from playwright.sync_api import expect
 from conftest import HEADERS
+from held import has_come
 from test_inventory_ui import page  # noqa:F401
 
 MGR={**HEADERS,"X-Role":"manager"}
@@ -125,14 +126,14 @@ def test_catering_history_keeps_current_editor_and_original_snapshots(page):
     page.locator("#catering-history-list button[data-revision='1']").click()
     page.locator("#catering-history-list button[data-revision='2']").click()
     expect(archived).to_contain_text("96 portsjonit")
-    assert len(held)==1
+    has_come(page,held)
     route,response=held.pop()
     route.fulfill(response=response)
     expect(archived).to_contain_text("96 portsjonit")
     page.locator("#catering-history-list button[data-revision='1']").click()
     expect(page.locator("#catering-history")).to_contain_text("Laadin versiooni v1")
     page.click("#catering-history-close")
-    assert len(held)==1
+    has_come(page,held)
     route,response=held.pop()
     route.fulfill(response=response)
     page.unroute(pattern,delay)

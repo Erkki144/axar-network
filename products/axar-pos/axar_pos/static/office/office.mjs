@@ -47,6 +47,8 @@ const TAB_KEY = 'axar.office.tab';
 function recalled() {
   try { const t = localStorage.getItem(TAB_KEY); return TABS.some(([k]) => k === t) ? t : 'today'; } catch { return 'today'; }
 }
+/** Signed out: the next person at this computer starts from the first view. */
+export function forgetTab() { try { localStorage.removeItem(TAB_KEY); } catch { /* private mode: nothing was kept */ } }
 function remember(tab) { try { localStorage.setItem(TAB_KEY, tab); } catch { /* private mode: fine */ } }
 const SAID_ET = { restock: 'kassas „Tagasi lattu“', waste: 'kassas „Maha kanda“' };
 const DISCOUNT_ET = { STAFF: 'töötaja', REGULAR: 'püsiklient', COMPLAINT: 'heastamine', PROMO: 'kampaania', OTHER: 'muu' };

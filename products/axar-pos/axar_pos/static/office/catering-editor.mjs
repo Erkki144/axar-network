@@ -110,7 +110,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     const asked = words(search.value.trim());
     const found = offers.filter((p) => (asked ? words(`${p.name} ${p.sku}`).includes(asked) : !group || p.group === group));
     matches.replaceChildren(...found.slice(0, 40).map((p) => {
-      const b = button('', 'secondary-btn catering-dish', null, () => addLine(p, null, true)); b.dataset.productId = p.id;
+      const b = button('', 'secondary-btn catering-dish', null, () => { addLine(p, null, true); if (search.value && matchMedia('(pointer: fine)').matches && document.activeElement === b) search.select(); }); b.dataset.productId = p.id;
       b.append(el('span', null, p.name), el('small', 'muted', p.price_cents ? formatEuro(p.price_cents) : 'hind puudub')); return b;
     }));
     if (!found.length) matches.append(el('p', 'muted', 'Sellist rooga ei leitud.'));
@@ -304,10 +304,13 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     if ((dirty || pendingSave || !saved) && !await saveNow()) return;                                     // the offer is of a saved version: one press does both
     offer(saved.id);
   });
+  const stop = (text) => { msg.textContent = text; msg.scrollIntoView({ block: 'nearest' }); };           // the message stands beside the price, the press may be far from it
   const workDone = createWorkDone({ call, el, stateBox, button, field, errText, ownsPay }, { today: meta.today, openShares: (day) => {
-    if (dirty || pendingSave) { msg.textContent = 'Salvesta enne: sündmuse muudatused läheksid muidu kaotsi.'; return; }
-    if (workDone.unsaved()) { msg.textContent = 'Kulu või kaup on kirjutamata: kirjuta see enne või loobu.'; return; }
+    if (dirty || pendingSave) { stop('Salvesta enne: sündmuse muudatused läheksid muidu kaotsi.'); return; }
+    if (workDone.unsaved()) { stop('Kulu või kaup on kirjutamata: kirjuta see enne või loobu.'); return; }
     openShares(day);
+  }, place: (over) => {                                    // from its day on what an event took is the work here; before it, the menu is
+    const after = over ? about : costCard; if (after.nextElementSibling !== workDone.box) after.after(workDone.box);
   } });
   const copy = button('Tee koopia', 'secondary-btn', 'catering-copy', () => {
     copied(); identity(null, 0); title.value = `${title.value.trim()} – variant`.slice(0, 160); changed(); title.focus(); title.select();
@@ -341,10 +344,10 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   // ------------------------------------------------------------ the page
   const work = el('div', 'catering-work');
   const menuCard = el('section', 'catering-card'); menuCard.append(el('h2', 'today-title', 'Menüü'), menuUse, menuMsg, menu, picker, keepMenu); about.classList.add('catering-card');
-  work.append(about, menuCard, costCard);
+  work.append(about, menuCard, costCard, workDone.box);
   const side = el('aside', 'catering-side'); side.setAttribute('aria-label', 'Hind ja tulemus');
   const actions = el('div', 'catering-actions'); actions.append(offerOpen, save, copy, historyOpen);
-  side.append(calc, result, msg, actions, workDone.box);
+  side.append(calc, result, msg, actions);
   const head = el('div', 'catering-bar'); head.append(leave, status);
   const page = el('div', 'catering-page'); page.append(work, side);
   box.append(head, client, history.panel, page, mini);

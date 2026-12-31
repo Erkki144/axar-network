@@ -3405,6 +3405,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(422, "date is outside the calendar in use")
         return people_work_shares.report(s, who.tenant_id, date_from, days, settings.clock(), settings)
 
+    def hours_scope(who: Who, s: Session) -> set[int] | None:
+        """Whose shifts this person divides: the owner's are all, a manager's those of their places where they may see the team."""
+        _z_scope(who)
+        return people_access.team_scope(s, who)[0]
+
+    @app.get("/api/v1/admin/people/work-hours")
+    def people_work_hours(date_from: date, who: Who, s: Db, days: Annotated[int, Query(ge=1, le=31)] = 1):
+        """The shifts that can be divided and what they were for, without pay, for whoever runs the place. Read-only."""
+        scope = hours_scope(who, s)
+        if not 2000 <= date_from.year < 2099:
+            raise HTTPException(422, "date is outside the calendar in use")
+        return people_work_shares.hours(s, who.tenant_id, date_from, days, settings.clock(), settings, scope)
+
     @app.get("/api/v1/admin/catering/drafts/{draft_id}/result")
     def catering_event_result(draft_id: str, who: Who, s: Db):
         """The saved estimate of an event beside the working time that was written for it. The hours are for whoever runs
@@ -3460,8 +3473,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/v1/admin/people/work-shares", status_code=201)
     def people_work_share_save(body: people_work_shares.SharesIn, who: Who, s: Db):
-        people_owner(who)
-        row = people_save(s, lambda: people_work_shares.save(s, who.tenant_id, body, who.staff_id, settings.clock()))
+        """What a shift was for. A manager divides the shifts of their own places between what is done there; hours only, no pay."""
+        scope = hours_scope(who, s)
+        row = people_save(s, lambda: people_work_shares.save(s, who.tenant_id, body, who.staff_id, settings.clock(), scope))
         return people_work_shares.out(s, row)
 
     @app.get("/api/v1/admin/people/week")
