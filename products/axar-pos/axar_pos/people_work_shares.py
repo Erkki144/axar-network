@@ -151,7 +151,7 @@ def of_event(s: Session, tenant: str, draft_id: str, now: datetime, settings) ->
             days.add(day)
             day += timedelta(days=1)
     days = sorted(days)
-    out = {"totals": dict.fromkeys(SUMS, 0), "crew": [], "to_review": []}
+    out = {"totals": dict.fromkeys(SUMS, 0), "crew": [], "stages": {}, "to_review": []}
     if not mine:
         return out
     # A person's cents are rounded over their whole day, so the rest of these people's work of these days is needed as well.
@@ -173,6 +173,8 @@ def of_event(s: Session, tenant: str, draft_id: str, now: datetime, settings) ->
                                      services.business_date_for(work[k].starts_at, settings).isoformat()})
         else:
             crew[work[k].staff_id] = crew.get(work[k].staff_id, 0) + sum(x.seconds for x in xs)
+            for x in xs:
+                out["stages"][x.activity] = out["stages"].get(x.activity, 0) + x.seconds
     out["crew"] = sorted(({"staff": people.get(k), "seconds": n} for k, n in crew.items()), key=lambda x: (-x["seconds"], x["staff"] or ""))
     return out
 

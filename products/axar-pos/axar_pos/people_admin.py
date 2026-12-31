@@ -589,7 +589,7 @@ def day_profit(s: Session, tenant: str, day: date, now: datetime, settings: Sett
     from .models import Sale, Refund, OutboxEvent, StockMovement, LateCostShare, PriceVariance, Warehouse, DayClosure
     places = {x.id:x.name for x in s.scalars(select(Location).where(Location.tenant_id==tenant))}
     rows = {k: {"location_id":k,"name":v,"known_revenue_cents":0,"known_cogs_cents":0,
-                "stock_loss_cents":0,"unproven_sales":0,"unproven_costs":0,
+                "stock_loss_cents":0,"event_goods_cents":0,"event_goods_ids":[],"unproven_sales":0,"unproven_costs":0,
                 "sale_event_ids":[],"stock_movement_ids":[],"late_cost_share_ids":[],"stock_loss_ids":[]} for k,v in places.items()}
     def affected(place, key):
         if place in rows: rows[place][key]+=1
@@ -646,13 +646,14 @@ def day_profit(s: Session, tenant: str, day: date, now: datetime, settings: Sett
     for wh in s.scalars(select(PriceVariance.warehouse_id).where(PriceVariance.tenant_id==tenant,
                                                                PriceVariance.business_date==day)):
         affected(warehouses.get(wh),"unproven_costs")
-    # Write-offs and shortages are operating stock losses, not sales COGS.
-    for ident,wh,value in s.execute(select(StockMovement.id,StockMovement.warehouse_id,StockMovement.value_cents).where(
+    # Write-offs and shortages are operating stock losses, not sales COGS. Goods of a catering event are neither.
+    for ident,wh,value,kind in s.execute(select(StockMovement.id,StockMovement.warehouse_id,StockMovement.value_cents,StockMovement.kind).where(
             StockMovement.tenant_id==tenant,StockMovement.business_date==day,
-            StockMovement.kind.in_(("write_off","count_loss","count_gain")))):
+            StockMovement.kind.in_(("write_off","count_loss","count_gain","event_use")))):
         if warehouses.get(wh) in rows:
-            rows[warehouses[wh]]["stock_loss_cents"]-=int(value)
-            rows[warehouses[wh]]["stock_loss_ids"].append(ident)
+            what="event_goods" if kind=="event_use" else "stock_loss"
+            rows[warehouses[wh]][what+"_cents"]-=int(value)
+            rows[warehouses[wh]][what+"_ids"].append(ident)
         else: affected(None,"unproven_costs")
     labour=labour_day(s,tenant,day,now,settings); costs=day_costs(s,tenant,day)
     planned=labour_day(s,tenant,day,now,settings,kind="plan",to_now=False)
@@ -714,7 +715,7 @@ def day_profit(s: Session, tenant: str, day: date, now: datetime, settings: Sett
         r["shared_rent_cents"]=rent_shared["cents"]
         r["shared_other_cents"]=other_shared["cents"]
         r["shared_cost_revision_ids"]=sorted(rent_shared["ids"]+other_shared["ids"])
-        oe=calc.CostEvidence(other_e.cents+r["stock_loss_cents"],other_e.status) if other_e.cents is not None else other_e
+        oe=calc.CostEvidence(other_e.cents+r["stock_loss_cents"]+r["event_goods_cents"],other_e.status) if other_e.cents is not None else other_e
         # A POS day closure is NOT a legal payroll/operating-cost close; require
         # a separate management approval before claiming a finalized result.
         summary=calc.operating_result(revenue_net_vat=revenue,cogs=cogs,labour=labour_cost,rent=re,other=oe,confirmed_day=False)
@@ -738,7 +739,7 @@ def day_profit(s: Session, tenant: str, day: date, now: datetime, settings: Sett
         r["rent_evidence_id"]=rent.id if rent else recurring[(place,"rent")].id if (place,"rent") in recurring and direct_rent.cents is not None else None
         r["other_evidence_id"]=other.id if other else recurring[(place,"other")].id if (place,"other") in recurring and direct_other.cents is not None else None
         r["pos_day_close_id"]=closed.get(place)
-        for named in ("sale_event_ids","stock_movement_ids","late_cost_share_ids","stock_loss_ids"):
+        for named in ("sale_event_ids","stock_movement_ids","late_cost_share_ids","stock_loss_ids","event_goods_ids"):
             r[named].sort()
         # A reviewed result binds exact monetary values and source identities, not
         # the moving planned-to-now dashboard. Late changes require fresh review.
@@ -749,6 +750,7 @@ def day_profit(s: Session, tenant: str, day: date, now: datetime, settings: Sett
             "work_revision_ids","rent_evidence_id","other_evidence_id","pos_day_close_id","open_attendance_count",
             "shared_cost_revision_ids","shared_rent_cents","shared_other_cents","zero_work_review","zero_work_conflict","zero_work_verified")
         if raw:evidence_keys+=("clock_evidence","clock_pending_count")
+        if r["event_goods_ids"]:evidence_keys+=("event_goods_cents","event_goods_ids")
         encoded=json.dumps({"day":day.isoformat(),**{k:r[k] for k in evidence_keys}},sort_keys=True,separators=(",",":"))
         r["review_hash"]=hashlib.sha256(encoded.encode()).hexdigest()
         prev=previous.get(place)

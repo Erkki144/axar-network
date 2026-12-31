@@ -124,6 +124,7 @@ TABLE_COVERAGE: dict[str, str] = {
     "supplier_document_lines": "R10.stock_ledger", "supplier_returns": "R10.stock_ledger",
     # #60 S1: document value = its own movements (inventory.reconcile)
     "stock_write_offs": "R10.stock_ledger", "stock_counts": "R10.stock_ledger", "stock_count_lines": "R10.stock_ledger",
+    "catering_goods_entries": "R10.stock_ledger",      # event_goods.mismatches: its cost = its own movements
     "price_variances": "R10.stock_ledger", "late_cost_shares": "R10.stock_ledger",
     # orders and kitchen
     "orders": "R11.orders_kitchen", "order_lines": "R11.orders_kitchen",
@@ -147,6 +148,7 @@ NOT_A_LEDGER: dict[str, str] = {
     "catering_menu_revisions": "Named menus: products and quantities, no money or stock",
     "catering_offer_revisions": "An offer as printed; not a sale, invoice, reservation or stock move",
     "catering_offer_marks": "What a person says became of an offer; no money or stock",
+    "catering_cost_entries": "What an event cost, as a person wrote it with its source; nothing is bought, paid or posted",
     "people_work_share_revisions": "What a shift was for; the time and its cost stand on the working time",
     "people_work_shares": "Seconds of a shift for an event or a place; no pay or posting",
     "catering_drafts": "Internal event identity, not confirmed work or money",

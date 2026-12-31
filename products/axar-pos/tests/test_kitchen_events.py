@@ -37,3 +37,19 @@ def test_only_a_confirmed_event_reaches_the_cook(goods, a, clock):  # noqa: F811
     r = goods["m"].post(P + "/drafts", later)
     assert r.status_code in (200, 201), r.text
     assert cook.get(url).json() == []
+
+
+def test_whoever_changes_an_event_sees_what_the_client_has_said_about_it(goods, a):  # noqa: F811
+    d = event(goods, 1)
+    assert d["offer"] is None
+    out = saved(goods, d)
+    url = P + f"/drafts/{d['draft_id']}"
+    assert goods["m"].get(url).json()["offer"]["state"] == "draft"
+    yes = said("accepted", draft_id=d["draft_id"], person="Mari Näidis")
+    assert goods["m"].post(P + f"/offers/{out['offer_id']}/marks", yes).status_code == 201
+    change = request(goods, key="offer-draft-009", title="Uus", revision=1, ident=d["draft_id"], guests=50, event_date="2026-03-20")
+    newer = goods["m"].post(P + "/drafts", change)
+    assert newer.status_code == 201, newer.text
+    for r in (newer, goods["m"].get(url), goods["m"].post(P + "/drafts", change)):          # the save, the read and the save sent again
+        o = r.json()["offer"]
+        assert (r.json()["revision"], o["event_revision"], o["state"], o["client"]) == (2, 1, "accepted", "Näidis OÜ")

@@ -2339,7 +2339,11 @@ function renderTables() {
   const section = el('section');
   const msg = el('div', 'order-message'); msg.id = 'order-message'; msg.setAttribute('role', 'status');
   const grid = el('div', 'table-grid'); grid.id = 'table-grid';
-  section.append(msg, tableJump(), openBillsButton(), grid);
+  // A phone has no room for the plan and the menu at once: with a table chosen only that table stands above the menu.
+  const others = el('button', 'secondary-btn table-others'); others.type = 'button'; others.id = 'table-others';
+  others.addEventListener('click', () => { S.wholeRoom = true; drawTables(); pressOver().then(() => $('table-grid')?.querySelector('button')?.focus()); });
+  S.wholeRoom = true;                                      // „Lauad“ always begins with the room
+  section.append(msg, tableJump(), openBillsButton(), grid, others);
   root.append(section);
   renderTableGrid();
   renderProductGrid(root);
@@ -2410,6 +2414,9 @@ function renderTableGrid() {
   const jump = $('table-jump'); if (jump) jump.hidden = S.tables.length < MANY_TABLES;
   const grid = $('table-grid');
   if (!grid) return;
+  const others = $('table-others'), done = S.tables.filter((t) => t.id !== S.tableId && t.open_order?.state === 'ready').length;
+  others.textContent = `Teised lauad${done ? ` · ${done} valmis` : ''}`; others.classList.toggle('has-ready', done > 0);
+  grid.parentElement.classList.toggle('one-table', Boolean(S.tableId) && !S.wholeRoom);
   grid.replaceChildren();
   if (S.tablesError) grid.append(stateBox('error', `Laudu ei saanud serverist laadida: ${S.tablesError}`));
   // Owner 09.12 (saalikaart): placed tables stand where the office put them; the rest follow.
@@ -2574,9 +2581,10 @@ const selectTable = (id) => openAtTable(id, () => api(`/api/v1/tables/${id}/orde
 function openAtTable(id, read) {
   if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne laua vahetamist.'); return; }
   const gen = ++S.orderGen; // drop edits queued for the previous bill
-  S.tableId = id; S.order = null; S.kitchenPending = null; S.orderMsg = { text: '', cls: '' };
+  S.tableId = id; S.order = null; S.kitchenPending = null; S.orderMsg = { text: '', cls: '' }; S.wholeRoom = false;
   saveView();
   refreshTableView();
+  if (matchMedia('(max-width: 640px)').matches) scrollTo(0, 0);      // the plan has shrunk: the table and the menu are in view
   S.orderQueue = S.orderQueue.then(async () => {
     if (gen !== S.orderGen) return;
     try {
@@ -2705,7 +2713,9 @@ function renderKitchen() {
   kitchens.setAttribute('aria-label', 'Köök'); kitchens.hidden = true;
   const book = el('button', 'secondary-btn', 'Retseptid ja üritused'); book.type = 'button'; book.id = 'dish-book'; book.addEventListener('click', () => dishes.showBook());
   const tools = el('div', 'kds-tools'); tools.append(filter, book);
-  root.append(kitchens, tools, grid);
+  const near = el('div', 'kds-events'); near.id = 'kds-events'; near.setAttribute('role', 'group'); near.setAttribute('aria-label', 'Lähemad üritused');
+  root.append(kitchens, tools, near, grid);
+  dishes.showNear(near);
   renderTicketGrid();
   dishes.load().then(drawTickets).catch(() => { /* the button says it when it is pressed */ });
   loadTimers();
@@ -3018,7 +3028,7 @@ async function poll() {
   S.pollBusy = true;
   try {
     if (S.mode === 'tables') await refreshTables();
-    else if (S.mode === 'kitchen') await loadTickets();
+    else if (S.mode === 'kitchen') { dishes.nearAgain($('kds-events')); await loadTickets(); }
     else if (S.mode === 'pickup') await loadPickup();
   } finally { S.pollBusy = false; }
 }
@@ -5065,14 +5075,14 @@ async function showPinLogin(note = '') {
 function sessionLost() {
   if (!AUTH.session) return;
   stopLive(); BOOT.run++; BOOT.ready = false; loadOk();
-  AUTH.session = null; AUTH.me = null; writeStore(sessionStorage, SS_SESSION, null);
+  AUTH.session = null; AUTH.me = null; writeStore(sessionStorage, SS_SESSION, null); dishes.forget();
   showPinLogin('Sessioon lõppes (lukustus või aegumine). Logi uuesti sisse – pooleli tehing jätkub sama võtmega.');
 }
 
 async function lockTill() {
   stopLive(); BOOT.run++; BOOT.ready = false; loadOk();
   try { await api('/api/v1/auth/logout', { method: 'POST' }); } catch { /* the session ends anyway */ }
-  AUTH.session = null; AUTH.me = null; writeStore(sessionStorage, SS_SESSION, null);
+  AUTH.session = null; AUTH.me = null; writeStore(sessionStorage, SS_SESSION, null); dishes.forget();
   await showPinLogin();
 }
 

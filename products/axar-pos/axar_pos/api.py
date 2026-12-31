@@ -3395,7 +3395,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         people_owner(who)
         return people_week.approve_clock(s, who, body, settings.clock)
 
-    from . import event_result, people_work_shares
+    from . import event_costs, event_goods, event_result, people_work_shares
 
     @app.get("/api/v1/admin/people/work-costs")
     def people_work_costs(date_from: date, who: Who, s: Db, days: Annotated[int, Query(ge=1, le=31)] = 1):
@@ -3410,7 +3410,53 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """The saved estimate of an event beside the working time that was written for it. The hours are for whoever runs
         the event's place, the cost of work for the owner alone: with one person at work it is that person's pay. Read-only."""
         auth.require_admin(who, catering_drafts.draft(s, who, draft_id).location_id)
+        return event_seen(s, who, draft_id)
+
+    def event_seen(s: Session, who: auth.Principal, draft_id: str) -> dict:
         return event_result.result(s, who, draft_id, settings.clock(), settings, money=who.demo or "owner" in who.roles)
+
+    @app.post("/api/v1/admin/catering/drafts/{draft_id}/costs", status_code=201)
+    def catering_event_cost(draft_id: str, body: event_costs.CostIn, who: Who, s: Db, response: Response):
+        """What the event really cost, with its source. Whoever runs the event's place writes it; the answer is the whole result."""
+        auth.require_admin(who, catering_drafts.draft(s, who, draft_id).location_id)
+        now = settings.clock()
+        if not people_save(s, lambda: event_costs.add(s, who, draft_id, body, now, now.astimezone(ZoneInfo(settings.business_timezone)).date())):
+            response.status_code = 200
+        return event_seen(s, who, draft_id)
+
+    @app.post("/api/v1/admin/catering/costs/{entry_id}/void", status_code=201)
+    def catering_event_cost_void(entry_id: str, body: event_costs.VoidIn, who: Who, s: Db, response: Response):
+        auth.require_admin(who, event_costs.event_of(s, who, entry_id)[1].location_id)
+        now = settings.clock()
+        draft_id, new = people_save(s, lambda: event_costs.void(s, who, entry_id, body, now, now.astimezone(ZoneInfo(settings.business_timezone)).date()))
+        if not new:
+            response.status_code = 200
+        return event_seen(s, who, draft_id)
+
+    def event_goods_saved(s: Session, who: auth.Principal, response: Response, act) -> dict:
+        """Goods leave or come back, and who did it is written with them. ``act`` gives the event and whether it is new."""
+        now = settings.clock()
+
+        def work():
+            draft_id, new = act(now, lambda moment: services.business_date_for(moment, settings))
+            if new:
+                changed_by(s, who, "stock.event_goods", {"event": draft_id})
+            return draft_id, new
+        draft_id, new = people_save(s, work)
+        if not new:
+            response.status_code = 200
+        return event_seen(s, who, draft_id)
+
+    @app.post("/api/v1/admin/catering/drafts/{draft_id}/goods", status_code=201)
+    def catering_event_goods(draft_id: str, body: event_goods.TakeIn, who: Who, s: Db, response: Response):
+        """Goods leave the stock for an event, at average cost and only once. Whoever runs the event's place takes them."""
+        auth.require_admin(who, catering_drafts.draft(s, who, draft_id).location_id)
+        return event_goods_saved(s, who, response, lambda now, day_of: (draft_id, event_goods.take(s, who, draft_id, body, now, day_of)))
+
+    @app.post("/api/v1/admin/catering/goods/{entry_id}/back", status_code=201)
+    def catering_event_goods_back(entry_id: str, body: event_goods.BackIn, who: Who, s: Db, response: Response):
+        auth.require_admin(who, event_goods.entry_of(s, who, entry_id)[1].location_id)
+        return event_goods_saved(s, who, response, lambda now, day_of: event_goods.bring_back(s, who, entry_id, body, now, day_of))
 
     @app.post("/api/v1/admin/people/work-shares", status_code=201)
     def people_work_share_save(body: people_work_shares.SharesIn, who: Who, s: Db):
@@ -5299,6 +5345,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return catering_preview.preview(s, who.tenant_id, body=body, warehouse=wh,
                                         now=settings.clock(), timezone=settings.business_timezone)
 
+    def _with_offer(s: Session, who: auth.Principal, event: dict) -> dict:
+        """The event and the offer it stands in: whoever changes it sees whose it is and what the client has said."""
+        today = settings.clock().astimezone(ZoneInfo(settings.business_timezone)).date()
+        return {**event, "offer": catering_offers.of_events(s, who, [event["draft_id"]], today).get(event["draft_id"])}
+
     @app.post("/api/v1/inventory/catering/drafts", status_code=201)
     def catering_draft_save(body: catering_drafts.SaveIn, who: Stockkeeper, s: Db, response: Response):
         wh = _own_warehouse(s, who, body.preview.warehouse_id, "save estimate in your own location")
@@ -5309,7 +5360,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s.commit()
         else:
             response.status_code = 200
-        return out
+        return _with_offer(s, who, out)
 
     @app.get("/api/v1/inventory/catering/drafts")
     def catering_draft_list(who: Stockkeeper, s: Db, q: Annotated[str | None, Query(max_length=100)] = None,
@@ -5323,7 +5374,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/inventory/catering/drafts/{draft_id}")
     def catering_draft_detail(draft_id: str, who: Stockkeeper, s: Db,
                               revision: Annotated[int | None, Query(ge=1,le=DB_INT_MAX)] = None):
-        return catering_drafts.detail(s, who, draft_id, revision)
+        return _with_offer(s, who, catering_drafts.detail(s, who, draft_id, revision))
 
     @app.get("/api/v1/inventory/catering/drafts/{draft_id}/history")
     def catering_draft_history(draft_id: str, who: Stockkeeper, s: Db,
