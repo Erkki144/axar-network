@@ -1,7 +1,7 @@
 // The cook's view: what the dish looks like, what goes into this many portions and how it is made. Also the cook's book
 // of all dishes and the confirmed catering events. The server counts the quantities; no price and no cost comes here.
 import { ALLERGENS } from '../ui-shared/allergen-words.mjs';
-import { shortDay } from './dates.mjs';
+import { shortDay, today } from './dates.mjs';
 import { pictureBox, pictureStore } from '../ui-shared/pictures.mjs';
 
 const UNIT = { kg: ['kg', 'g'], l: ['l', 'ml'], pcs: ['tk', 'tk'] };
@@ -95,7 +95,7 @@ export function createDishView({ api, el, openModal, stateBox }) {
   }
 
   /** All dishes, and the confirmed events with their dishes. */
-  function showBook(asked = '') {
+  function showBook(asked = '', opened = null) {
     const mine = ++turn;
     openModal((modal) => {
       const c = el('div', 'dish-view dish-book'); modal.append(c); const title = el('h2', null, 'Retseptid'); title.id = 'dialog-title';
@@ -114,20 +114,44 @@ export function createDishView({ api, el, openModal, stateBox }) {
       }
       find.addEventListener('input', () => { if (book) draw(); });
       const drawEvents = (rows) => { events.replaceChildren(...rows.map((e) => {
-        const d = el('details', 'dish-event'); d.dataset.event = e.title;
+        const d = el('details', 'dish-event'); d.dataset.event = e.title; d.open = e.number === opened;
         d.append(el('summary', null, `${shortDay(e.event_date)}${e.starts ? ` kell ${e.starts}` : ''} · ${e.title} · ${e.guests} külalist`));
         if (e.changing) d.append(el('p', 'dish-note', 'Kontor muudab seda üritust. Küsi enne ettevalmistust üle.'));
         if (e.venue) d.append(el('p', 'muted-p', e.venue));
         for (const s of e.sections) for (const l of s.lines) {
-          const b = btn('dish-order', null, () => open({ product_id: l.product_id }, l.quantity, { back: again })); b.append(el('strong', null, `${l.quantity} × ${l.name}`),
+          const b = btn('dish-order', null, () => open({ product_id: l.product_id }, l.quantity, { back: () => showBook(find.value, e.number) })); b.append(el('strong', null, `${l.quantity} × ${l.name}`),
             el('small', l.allergens.known ? null : 'unknown', allergenLine(l.allergens))); d.append(b);
         }
         return d;
-      })); };
+      })); events.querySelector('details[open]')?.scrollIntoView({ block: 'nearest' }); };
       list.append(stateBox('busy', 'Laadin…'));
       load().then(() => { if (mine === turn) draw(); }).catch((e) => { if (mine === turn) list.replaceChildren(stateBox('error', e.message), btn('secondary-btn', 'Proovi uuesti', again)); });
       api(`${K}/events`).then(({ data }) => { if (mine === turn) drawEvents(data); }).catch((e) => { if (mine === turn) events.replaceChildren(stateBox('error', `Üritusi ei saanud laadida: ${e.message}`)); });
     });
   }
-  return { open, showBook, load, has };
+
+  /** On the kitchen screen itself: the confirmed events of today and tomorrow, so nobody has to go and look for them. */
+  const strip = { read: null, at: 0, turn: 0 };
+  async function showNear(box) {
+    const mine = ++strip.turn; strip.at = Date.now();
+    drawNear(box);
+    try { const { data } = await api(`${K}/events`); if (mine !== strip.turn) return; strip.read = data; } catch { if (mine !== strip.turn) return; if (!strip.read) { box.replaceChildren(el('p', 'muted-p', 'Üritusi ei saanud laadida.')); return; } }
+    drawNear(box);
+  }
+  function drawNear(box) {
+    const now = today(), next = today(new Date(Date.parse(`${now}T12:00Z`) + 86_400_000));
+    const rows = (strip.read || []).filter((e) => e.event_date === now || e.event_date === next);
+    const text = JSON.stringify([now, rows]); if (box.dataset.shown === text) return;     // what did not change stays under the finger
+    box.dataset.shown = text;
+    box.replaceChildren(...rows.map((e) => {
+      const b = btn(`kds-event${e.event_date === now ? ' now' : ''}`, null, () => showBook('', e.number)); b.dataset.near = e.title;
+      b.append(el('strong', null, `${e.event_date === now ? 'Täna' : 'Homme'}${e.starts ? ` kell ${e.starts}` : ''}`), el('span', null, `${e.title} · ${e.guests} külalist`));
+      if (e.changing) b.append(el('small', null, 'Kontor muudab, küsi üle'));
+      return b;
+    }));
+  }
+  /** While the kitchen screen stays on: asked again now and then, and after midnight tomorrow becomes today. */
+  const nearAgain = (box) => { if (box && Date.now() - strip.at > 300_000) showNear(box); };
+  const forget = () => { strip.read = null; strip.turn += 1; book = null; };
+  return { open, showBook, load, has, showNear, nearAgain, forget };
 }

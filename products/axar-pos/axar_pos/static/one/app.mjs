@@ -2705,7 +2705,9 @@ function renderKitchen() {
   kitchens.setAttribute('aria-label', 'Köök'); kitchens.hidden = true;
   const book = el('button', 'secondary-btn', 'Retseptid ja üritused'); book.type = 'button'; book.id = 'dish-book'; book.addEventListener('click', () => dishes.showBook());
   const tools = el('div', 'kds-tools'); tools.append(filter, book);
-  root.append(kitchens, tools, grid);
+  const near = el('div', 'kds-events'); near.id = 'kds-events'; near.setAttribute('role', 'group'); near.setAttribute('aria-label', 'Lähemad üritused');
+  root.append(kitchens, tools, near, grid);
+  dishes.showNear(near);
   renderTicketGrid();
   dishes.load().then(drawTickets).catch(() => { /* the button says it when it is pressed */ });
   loadTimers();
@@ -3018,7 +3020,7 @@ async function poll() {
   S.pollBusy = true;
   try {
     if (S.mode === 'tables') await refreshTables();
-    else if (S.mode === 'kitchen') await loadTickets();
+    else if (S.mode === 'kitchen') { dishes.nearAgain($('kds-events')); await loadTickets(); }
     else if (S.mode === 'pickup') await loadPickup();
   } finally { S.pollBusy = false; }
 }
@@ -5065,14 +5067,14 @@ async function showPinLogin(note = '') {
 function sessionLost() {
   if (!AUTH.session) return;
   stopLive(); BOOT.run++; BOOT.ready = false; loadOk();
-  AUTH.session = null; AUTH.me = null; writeStore(sessionStorage, SS_SESSION, null);
+  AUTH.session = null; AUTH.me = null; writeStore(sessionStorage, SS_SESSION, null); dishes.forget();
   showPinLogin('Sessioon lõppes (lukustus või aegumine). Logi uuesti sisse – pooleli tehing jätkub sama võtmega.');
 }
 
 async function lockTill() {
   stopLive(); BOOT.run++; BOOT.ready = false; loadOk();
   try { await api('/api/v1/auth/logout', { method: 'POST' }); } catch { /* the session ends anyway */ }
-  AUTH.session = null; AUTH.me = null; writeStore(sessionStorage, SS_SESSION, null);
+  AUTH.session = null; AUTH.me = null; writeStore(sessionStorage, SS_SESSION, null); dishes.forget();
   await showPinLogin();
 }
 
