@@ -20,7 +20,7 @@ def test_owner_only_payroll_permissions(world):
     assert mgr.post(P+"/work-batch",{"items":[row]}).status_code==403
     proof={"request_key":"rights-row-2","source_id":"x","source_hash":"0"*64,"action":"attendance_draft"}
     assert mgr.post(P+"/clock-approve",{"items":[proof]}).status_code==403
-    # what the working time was for shows what the work costs
+    # what the working time was for: its cost is the owner's, the hours are divided by whoever runs the place (decision 31.12)
     whole=w.staff(owner,"Whole company manager",[("manager",None)],"8129")
     got=owner.put(f"/api/v1/admin/staff/{whole}/credentials",{"login":"whole-manager","password":MGR_PW}).json()
     everywhere=w.admin(login="whole-manager",password=MGR_PW,secret=got["totp_secret"])
@@ -29,7 +29,89 @@ def test_owner_only_payroll_permissions(world):
     assert owner.post(P+"/work-shares",said).status_code==404
     for who in (mgr,everywhere):
         assert who.get(P+"/work-costs?date_from=2026-03-10").status_code==403
-        assert who.post(P+"/work-shares",said).status_code==403
+        assert who.get(P+"/work-hours?date_from=2026-03-10").status_code==200
+        assert who.post(P+"/work-shares",said).status_code==404
+
+
+def _two_places(w, app):
+    """Two places with a cook's shift and an event in each, with pay; the manager runs the first one only."""
+    from test_people_work_shares import event
+    from axar_pos.models import CateringDraft
+    owner,x,y=w.admin(),w.ids[("t-a","L1")],w.ids[("t-a","L2")]
+    mid=w.staff(owner,"Koha juhataja",[("manager",x)],"8133")
+    secret=owner.put(f"/api/v1/admin/staff/{mid}/credentials",{"login":"koha-juht","password":MGR_PW}).json()["totp_secret"]
+    shifts={}
+    for n,place in enumerate((x,y)):
+        sid=w.staff(owner,f"Kokk {n}",[("kitchen",place)],f"814{n}")
+        assert owner.post(P+"/terms",{"request_key":f"hours-term-{n}","staff_id":sid,"effective_at":"2026-01-01T00:00:00Z","kind":"hourly",
+                                      "gross_cents":1777,"employer_cost_bp":13380}).status_code==201
+        r=owner.post(P+"/work",{"request_key":f"hours-work-{n}","staff_id":sid,"location_id":place,"position":"kokk","create_position":n==0,
+             "kind":"attendance","status":"approved","starts_at":"2026-03-10T01:00:00Z","ends_at":"2026-03-10T09:00:00Z"})
+        assert r.status_code==201,r.text
+        shifts[place]=r.json()
+    event(app,"t-a","ev-here","Siin")
+    event(app,"t-a","ev-there","Salajane pulm")
+    with app.state.session_factory.begin() as s:
+        from sqlalchemy import update
+        s.execute(update(CateringDraft).where(CateringDraft.id=="ev-here").values(location_id=x))
+        s.execute(update(CateringDraft).where(CateringDraft.id=="ev-there").values(location_id=y))
+    return owner,w.admin(login="koha-juht",password=MGR_PW,secret=secret),mid,x,y,shifts
+
+
+def _said(key,shift,shares,rev=0):
+    return {"request_key":key,"series_id":shift["series_id"],"work_revision":shift["revision"],"expected_revision":rev,"shares":shares}
+
+
+def test_a_place_manager_divides_the_hours_of_that_place_and_sees_no_pay(world):
+    owner,mgr,_mid,x,y,shifts=_two_places(world,world.app)
+    look=lambda who: who.get(P+"/work-hours?date_from=2026-03-10").json()  # noqa: E731
+    seen=look(mgr)
+    assert [r["location_id"] for r in seen["shifts"]]==[x] and [e["draft_id"] for e in seen["events"]]==["ev-here"]
+    assert [p["location_id"] for p in seen["places"]]==[x]
+    H=3600
+    body=_said("hours-said-1",shifts[x],[{"kind":"event","draft_id":"ev-here","activity":"cooking","seconds":6*H},{"kind":"sales_place","location_id":x,"seconds":2*H}])
+    first=mgr.post(P+"/work-shares",body)
+    assert first.status_code==201 and mgr.post(P+"/work-shares",body).json()==first.json()            # a double press writes once
+    result=mgr.get("/api/v1/admin/catering/drafts/ev-here/result")
+    [row]=look(mgr)["shifts"]
+    assert (row["left_seconds"],row["locked"],len(row["shares"]))==(0,False,2)
+    for text in (str(look(mgr)),first.text,*([result.text] if result.status_code==200 else [])):
+        for word in ("gross","employer","1777","Salajane","Kokk 1"):
+            assert word not in text,(word,text)
+    # the owner sees the same hours, and what they cost
+    [mine]=[c for c in owner.get(P+"/work-costs?date_from=2026-03-10").json()["carriers"] if c["draft_id"]=="ev-here"]
+    assert mine["paid_seconds"]==6*H and mine["employer_cost_cents"]>0
+    # another place: not its shift, not its event, not its work
+    for n,(shift,shares) in enumerate(((shifts[y],[]),(shifts[x],[{"kind":"event","draft_id":"ev-there","seconds":H}]),
+                                       (shifts[x],[{"kind":"production","location_id":y,"seconds":H}]))):
+        assert mgr.post(P+"/work-shares",_said(f"hours-bad-{n}",shift,shares,1 if shift is shifts[x] else 0)).status_code==404
+
+
+def test_what_the_owner_gave_to_another_place_the_manager_neither_reads_nor_undoes(world):
+    owner,mgr,_mid,x,_y,shifts=_two_places(world,world.app)
+    assert owner.post(P+"/work-shares",_said("hours-own-1",shifts[x],[{"kind":"event","draft_id":"ev-there","seconds":3600}])).status_code==201
+    r=mgr.get(P+"/work-hours?date_from=2026-03-10")
+    [row]=r.json()["shifts"]
+    assert row["locked"] and row["shares"]==[{"kind":"elsewhere","seconds":3600}] and row["left_seconds"]==7*3600
+    assert "ev-there" not in r.text and "Salajane" not in r.text
+    no=mgr.post(P+"/work-shares",_said("hours-own-2",shifts[x],[],1))
+    assert no.status_code==403 and "Salajane" not in no.text
+    assert owner.post(P+"/work-shares",_said("hours-own-3",shifts[x],[],1)).status_code==201
+
+
+def test_a_shift_moved_to_another_place_or_a_right_taken_away_ends_it(world, monkeypatch):
+    from axar_pos import people_access
+    owner,mgr,_mid,x,y,shifts=_two_places(world,world.app)
+    real=people_access.team_scope
+    monkeypatch.setattr(people_access,"team_scope",lambda s,who:(set(),{}) if "owner" not in who.roles else real(s,who))   # the owner said: does not see the team
+    assert mgr.get(P+"/work-hours?date_from=2026-03-10").json()["shifts"]==[]
+    assert mgr.post(P+"/work-shares",_said("hours-no-1",shifts[x],[])).status_code==404
+    monkeypatch.undo()
+    old=shifts[x]
+    moved=owner.post(P+"/work",{"request_key":"hours-move-1","staff_id":old["staff_id"],"location_id":y,"position":"kokk","kind":"attendance","status":"approved",
+        "starts_at":"2026-03-10T01:00:00Z","ends_at":"2026-03-10T09:00:00Z","series_id":old["series_id"],"expected_revision":1,"correction_note":"Oli teises kohas"})
+    assert moved.status_code==201,moved.text
+    assert mgr.post(P+"/work-shares",_said("hours-move-2",{**old,"revision":2},[])).status_code==404
 
 
 def test_a_session_that_runs_out_meanwhile_stops_the_rest(world, monkeypatch):

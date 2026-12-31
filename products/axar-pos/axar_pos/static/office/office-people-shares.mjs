@@ -1,4 +1,5 @@
-// What the working time was for: the owner divides a shift between events and places (#415 W1). The server counts the cost.
+// What the working time was for: a shift is divided between events and places (#415 W1). The server counts the cost.
+// The owner does it among working times; whoever runs a place beside the event, in hours only (``event``: the event it is opened from).
 import { onEnter, wrong, wrongField } from './fill.mjs';
 import { API, dayOf, eur, hours, hoursText, mondayOf, partSeconds, plusDays, refusal, sameKey, shortDay, span, tools, weekday } from './office-people-kit.mjs';
 
@@ -16,8 +17,8 @@ export function periodOf(day, period) {
   return [`${day.slice(0, 7)}-01`, new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 0)).getUTCDate()];
 }
 
-export function createSharesView({ call, el, stateBox, button, field, errText, hold }) {
-  const ui = tools(el); let panel = null; let clean = ''; let look = () => ''; let back = null; let period = 'week'; let note = null;
+export function createSharesView({ call, el, stateBox, button, field, errText, hold, event: of = () => null }) {
+  const ui = tools(el); let panel = null; let clean = ''; let look = () => ''; let back = null; let period = of() === null ? 'week' : 'day'; let note = null;
 
   const isOpen = () => Boolean(panel?.isConnected);
   const move = (host) => host.append(panel);
@@ -36,7 +37,7 @@ export function createSharesView({ call, el, stateBox, button, field, errText, h
     if (!close()) return;
     back = document.activeElement; const { events, places } = data; const day = dayOf(row.starts_at); const total = row.paid_seconds;
     // The nearest event first: it is what the shift was most likely for.
-    const far = (e) => Math.abs(Date.parse(e.event_date) - Date.parse(day)); const near = [...events].sort((a, b) => far(a) - far(b));
+    const far = (e) => (e.draft_id === of() ? -1 : Math.abs(Date.parse(e.event_date) - Date.parse(day))); const near = [...events].sort((a, b) => far(a) - far(b));
     const title = (e) => `${e.title} · ${shortDay(e.event_date)}`;
     panel = el('aside', 'people-panel people-form-grid'); panel.id = 'people-share-panel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-labelledby', 'people-share-title');
     const name = el('h2', 'people-editor-title', `Milleks töö kulus · ${row.staff}`); name.id = 'people-share-title';
@@ -99,7 +100,7 @@ export function createSharesView({ call, el, stateBox, button, field, errText, h
     panel.append(head, el('p', 'muted', `${weekday(day)} ${shortDay(day)} ${span(row.starts_at, row.ends_at)} · ${row.place} · ${row.position}`), quick, parts, add, field('Märkus (valikuline)', reason), actions, msg);
     panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
     parts.addEventListener('input', show); onEnter(panel, save); host.append(panel);
-    const own = near.filter((e) => e.event_date === day);
+    const own = near.filter((e) => e.draft_id === of()); if (!own.length) own.push(...near.filter((e) => e.event_date === day));
     if (row.shares.length) for (const x of row.shares) part({ ...x, what: keyOf(x) });
     else part({ seconds: total, what: own.length === 1 ? `event:${own[0].draft_id}` : '' });
     show(); look = () => JSON.stringify([...panel.querySelectorAll('input, select')].map((x) => x.value)); clean = look();
@@ -107,25 +108,26 @@ export function createSharesView({ call, el, stateBox, button, field, errText, h
   }
 
   async function render(box, { day, refresh, alive }) {
-    const [first, days] = periodOf(day, period); const { data } = await call(`${API}/work-costs?date_from=${first}&days=${days}`);
+    const beside = of() !== null; const [first, days] = periodOf(day, period);
+    const { data } = await call(beside ? `${API}/work-hours?date_from=${first}&days=${days}` : `${API}/work-costs?date_from=${first}&days=${days}`);
     if (!alive()) return;
     const pick = ui.select('people-share-period', PERIODS, period); pick.addEventListener('change', () => { if (!close()) { pick.value = period; return; } period = pick.value; hold(refresh); });
     const bar = el('div', 'people-bar'); bar.append(field('Periood', pick));
     const said = el('div'); if (note) { said.append(note); note = null; }
-    const whole = data.carriers.reduce((n, c) => n + c.paid_seconds, 0); const event = (id) => data.events.find((e) => e.draft_id === id);
+    const whole = beside ? data.shifts.reduce((n, r) => n + (r.paid_seconds || 0), 0) : data.carriers.reduce((n, c) => n + c.paid_seconds, 0); const event = (id) => data.events.find((e) => e.draft_id === id);
     const place = (id) => data.places.find((p) => p.location_id === id)?.name || '';
-    const label = (x) => (x.kind === 'unallocated' ? 'Jaotamata' : x.kind === 'event' ? event(x.draft_id)?.title || 'Sündmus' : `${KIND[x.kind]} · ${place(x.location_id)}`);
-    box.append(ui.heading('Milleks tööaeg kulus', 'share'), el('p', 'muted', `${shortDay(first)}${days > 1 ? `–${shortDay(plusDays(first, days - 1))}` : ''} · ${hours(whole)}. Tööaega ja palka jaotus ei muuda.`), bar, said);
+    const label = (x) => (x.kind === 'unallocated' ? 'Jaotamata' : x.kind === 'elsewhere' ? 'Mujal' : x.kind === 'event' ? event(x.draft_id)?.title || 'Sündmus' : `${KIND[x.kind]} · ${place(x.location_id)}`);
+    box.append(ui.heading('Milleks tööaeg kulus', 'share'), el('p', 'muted', `${shortDay(first)}${days > 1 ? `–${shortDay(plusDays(first, days - 1))}` : ''} · ${hours(whole)}. ${beside ? 'Vahetuse pikkust jaotus ei muuda.' : 'Tööaega ja palka jaotus ei muuda.'}`), bar, said);
     if (!data.shifts.length) { box.append(el('p', 'muted', 'Sellel ajal ei ole registreeritud tööaega.')); return; }
     const cost = (c) => (c.employer_cost_cents == null ? 'Puudub palgatingimus' : c.status === 'estimate' ? `${eur(c.employer_cost_cents)} (hinnang)` : eur(c.employer_cost_cents));
-    box.append(ui.table(['Mille jaoks', 'Tunnid', 'Tööandja kulu', 'Osa ajast'], data.carriers.map((c) => [el('strong', null, label(c)), hours(c.paid_seconds), cost(c), whole ? `${Math.round((c.paid_seconds / whole) * 100)}%` : '—']), 'people-share-costs'));
+    if (!beside) box.append(ui.table(['Mille jaoks', 'Tunnid', 'Tööandja kulu', 'Osa ajast'], data.carriers.map((c) => [el('strong', null, label(c)), hours(c.paid_seconds), cost(c), whole ? `${Math.round((c.paid_seconds / whole) * 100)}%` : '—']), 'people-share-costs'));
     const rows = [...data.shifts].sort((a, b) => b.to_review - a.to_review).map((r) => {
       const who = el('div', 'people-who'); who.append(el('strong', null, r.staff), el('span', 'muted', `${r.place} · ${r.position}`));
       const when = dayOf(r.starts_at); const what = el('div', 'people-share-said');
       if (r.to_review) what.append(el('span', 'people-over', 'Vahetust lühendati. Vaata jaotus üle.'));
       for (const x of r.shares) what.append(el('span', null, `${label(x)}${x.activity ? ` (${DID[x.activity].toLocaleLowerCase('et-EE')})` : ''} ${hours(x.seconds)}`));
       if (r.left_seconds >= 60 && !r.to_review) what.append(el('span', 'muted', `Jaotamata ${hours(r.left_seconds)}`));
-      const act = r.ends_at && r.paid_seconds ? button(r.shares.length ? 'Muuda' : 'Jaga', r.to_review ? 'primary-btn' : 'secondary-btn', `people-share-${r.series_id}`, () => open(box, data, r, refresh)) : el('span', 'muted', r.ends_at ? '' : 'Töö kestab');
+      const act = r.locked ? el('span', 'muted', 'Osa on mujal: muudab omanik') : r.ends_at && r.paid_seconds ? button(r.shares.length ? 'Muuda' : 'Jaga', r.to_review ? 'primary-btn' : 'secondary-btn', `people-share-${r.series_id}`, () => open(box, data, r, refresh)) : el('span', 'muted', r.ends_at ? '' : 'Töö kestab');
       act.dataset.shift = r.series_id;
       if (act.matches('button')) act.setAttribute('aria-label', `${act.textContent}: ${r.staff}, ${weekday(when)} ${shortDay(when)}`);
       return [who, `${weekday(when)} ${shortDay(when)} ${span(r.starts_at, r.ends_at).replace(/(\d\d:\d\d):\d\d/g, '$1')}`, r.paid_seconds == null ? '—' : hours(r.paid_seconds), what, act];
@@ -134,5 +136,5 @@ export function createSharesView({ call, el, stateBox, button, field, errText, h
   }
   /** The arrows beside the day go by the period that is looked at. */
   const step = (day, n) => (period === 'day' ? plusDays(day, n) : period === 'week' ? plusDays(mondayOf(day), 7 * n) : periodOf(plusDays(periodOf(day, period)[0], n < 0 ? -1 : 31), period)[0]);
-  return { render, close, isOpen, move, step };
+  return { render, close, isOpen, move, step, unsaved: () => isOpen() && look() !== clean };
 }

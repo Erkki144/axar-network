@@ -40,5 +40,5 @@ The actual Office menu previously put people beside physical equipment and both 
 ## The day of an event, and who signs in next (#415, 31.12)
 
 - From its day on, what an event really took (hours, goods, bills) stands right under its name; before it, after the menu and the planned costs. It used to be the last thing inside the price panel, which scrolls by itself on a computer: nobody saw it without looking for it.
-- Whoever runs the place writes goods and bills; working time is written by the owner, and the event says so.
+- Whoever runs the place writes goods and bills, and divides the working time of the shifts worked there (owner's decision 31.12): beside the event, three presses for a whole shift. The server sends them no pay and no cost (`GET /people/work-hours`); shifts, events and work of another place are not found, a part that the owner gave elsewhere is only a length, and such a shift is changed by the owner alone. Who may not see the team of a place may not divide its shifts. The owner divides them in „Tööaeg ja töötasu“, with the cost.
 - After signing out the next person starts from the first view, not from the last person's.
