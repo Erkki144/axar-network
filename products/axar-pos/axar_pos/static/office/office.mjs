@@ -108,7 +108,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     openCosts:(series=null,day=null)=>{st.teamWork=series?{series,day}:null;st.tab='people-costs';remember(st.tab);render(root);},canPlan:()=>me()?.demo||me()?.roles?.includes('owner')});
   const peopleCostsUi = createPeopleCostsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e),canClock:()=>!me()?.demo&&me()?.roles?.includes('owner'),canContracts:()=>!me()?.demo&&me()?.roles?.includes('owner') });
   const safeUi=createSafeOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
-  const intelligenceUi = createIntelligenceOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
+  const intelligenceUi = createIntelligenceOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText,signedIn:()=>!needsLogin()});
   const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock, go: (tab, look) => go(tab, look), session: () => st.token,
     canSeePeople: () => me()?.demo === true || me()?.roles?.includes("owner"),
     errText: (e) => errText(e),
@@ -750,7 +750,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   }
 
   // What others change (office-live.mjs): a view that is only read can read itself again.
-  const waiting = { catering: cateringUi, combos: combosUi, discounts: discountsUi };      // a form there waits by itself
+  const waiting = { catering: cateringUi, combos: combosUi, discounts: discountsUi, intelligence: intelligenceUi };      // a form there waits by itself
   const reading = { today: todayUi, sales: salesUi, 'open-bills': openBillsUi };
   const live = { tab: () => st.tab, reads: () => Boolean(reading[st.tab]) && !needsLogin(), redraw: () => render(root),
     reread: () => { const body = root?.querySelector('#office-body'); return body ? reading[st.tab]?.reread(body) : null; } };
