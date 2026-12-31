@@ -557,4 +557,13 @@ Eeskuju: [Odoo restoran](https://www.odoo.com/documentation/20.0/applications/sa
 - **Laua tõstmisel** liigub arv arvega. **Kaks lauda kokku:** arvud liidetakse, kui mõlemad on loetud, muidu on arv teadmata. Külalise oma arve näitab laua arvu, aga ei muuda seda.
 - **Kaks kassat korraga:** üks jääb kehtima, teine näeb värsket arvet ja valib uuesti.
 - **Laud numbriga:** kui laudu on vähemalt 12, on laudade kohal lahter: number ja Enter avab laua. Kui sama number on mitmel laual (Laud 01, Terrass 01), pakub kassa need nuppudena.
-- **Pole tehtud:** külaliste arv müügiaruandes (keskmine arve külalise kohta).
+- **Müügiaruandes** (31.12): külalisi laudades ja müük külalise kohta, arvutatud ainult nende laudade järgi, kus külalised on loetud.
+
+### 4.20 Numbriklahvid iga summa juures (31.12)
+
+- **Kellele:** puuteekraaniga kassa ilma klaviatuurita. Enne olid klahvid ainult vabal summal ja PIN-il; mujal katsid tahvli oma klahvid akna.
+- **Kus:** saadud sularaha, osamakse mõlemad summad, vahetusraha, loetud kassa, sissemakse ja väljamakse. Uus aken saab klahvid ise.
+- **Kuidas:** pakutud summa on valitud, esimene number asendab selle. Klahvid kirjutavad raamiga lahtrisse. Summa on suurelt.
+- **Kes ei näe:** telefon (seal on süsteemi numbrid) ja hiirega arvuti. Kes sisestab PIN-i ekraanil, saab klahvid ka siis, kui arvuti puuteekraanist ei teata.
+- **Skanner** ei muuda ka siin ühtegi summat.
+- **Piir:** kitsas osamakse aknas tuleb lahtrini „Kliendilt saadud“ kerida.
