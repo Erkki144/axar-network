@@ -711,3 +711,10 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
   .one-table .table-others{display:block;flex:0 1 auto;width:auto;margin:0;padding:0 14px}
   .one-table .table-others.has-ready{background:var(--ok-soft);border-color:var(--brand-mid);color:var(--ok)}
 }
+/* Number keys beside the sum on a till without a keyboard (keypad.mjs) */
+.dialog:has(.sum-keys){max-width:720px}
+#modal-content:has(>.sum-keys){display:grid;grid-template-columns:minmax(0,1fr) 248px;column-gap:24px}
+#modal-content:has(>.sum-keys)>*{grid-column:1;min-width:0}
+#modal-content>.sum-keys{grid-column:2;grid-row:2/span 40;align-self:start;position:sticky;top:0;margin:0}
+#modal-content .takes-keys{border-color:var(--brand);box-shadow:0 0 0 2px var(--brand)}
+.dialog:has(.sum-keys) input[data-keys]{font-size:22px;font-weight:700}
