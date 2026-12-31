@@ -1,0 +1,20 @@
+# HTTPS in front of AXAR, for both compose profiles: "lan" (own certificate authority) and "public" (Let's Encrypt).
+{
+	skip_install_trust
+	# When AXAR does not answer (every update), Caddy logs the whole request. Its headers hold the till's
+	# device token and its address what was searched for: neither may stay in the log (F209).
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>uri regexp "\?.*" ""
+			}
+		}
+	}
+}
+
+{$AXAR_SITES} {
+	{$AXAR_TLS}
+	reverse_proxy app:8000
+}
