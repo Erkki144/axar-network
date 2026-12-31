@@ -4,10 +4,17 @@
 # The app listens on 127.0.0.1:8000 only. For access from other machines use
 # the "public" profile (Caddy, HTTPS) or a VPN; never publish port 8000 openly.
 name: axar
+# Without a limit Docker keeps every log line for ever, until the disk is full and nothing can be sold.
+x-logging: &logging
+  driver: json-file
+  options: {max-size: 20m, max-file: "5"}
 services:
   db:
     image: postgres:16-bookworm
+    logging: *logging
     restart: unless-stopped
+    # Without this PostgreSQL writes every refused row, names and all, into its log (F208).
+    command: ["postgres", "-c", "log_error_verbosity=terse"]
     environment:
       POSTGRES_DB: axar
       POSTGRES_USER: axar_owner
@@ -27,6 +34,7 @@ services:
       context: ../..
       dockerfile: deploy/selfhost/Dockerfile
     image: ${AXAR_IMAGE:-axar-pos:local}
+    logging: *logging
     restart: unless-stopped
     depends_on:
       db:
@@ -45,12 +53,14 @@ services:
   backup:
     profiles: ["tools"]
     image: ${AXAR_IMAGE:-axar-pos:local}
+    logging: *logging
     depends_on:
       db:
         condition: service_healthy
     user: "${AXAR_BACKUP_UID:-10001}"
     environment:
       AXAR_POS_ADMIN_DATABASE_URL: postgresql+psycopg://axar_owner:${AXAR_OWNER_DB_PASSWORD}@db:5432/${AXAR_BACKUP_DB:-axar}
+      AXAR_POS_BACKUP_KEY: ${AXAR_BACKUP_KEY:-}      # set = backups are encrypted (README, "Varundus")
     volumes:
       - ${AXAR_BACKUP_DIR:-./backups}:/backups
     entrypoint: ["python", "-m", "axar_pos.backup"]
@@ -58,13 +68,16 @@ services:
   caddy:
     profiles: ["public"]
     image: caddy:2
+    logging: *logging
     restart: unless-stopped
     depends_on: [app]
     environment:
-      AXAR_DOMAIN: ${AXAR_DOMAIN:-}
-    command: ["sh", "-c", "test -n \"$$AXAR_DOMAIN\" || { echo set AXAR_DOMAIN in .env; exit 1; }; exec caddy reverse-proxy --from \"$$AXAR_DOMAIN\" --to app:8000"]
+      AXAR_SITES: ${AXAR_DOMAIN:-}
+      AXAR_TLS: ""
+    command: ["sh", "-c", "test -n \"$$AXAR_SITES\" || { echo set AXAR_DOMAIN in .env; exit 1; }; exec caddy run --config /etc/caddy/Caddyfile"]
     ports: ["80:80", "443:443"]
     volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddydata:/data
 
   # On-site computer: HTTPS inside the restaurant network with Caddy's own
@@ -73,13 +86,16 @@ services:
   caddy-lan:
     profiles: ["lan"]
     image: caddy:2
+    logging: *logging
     restart: unless-stopped
     depends_on: [app]
     environment:
-      AXAR_LAN_NAMES: ${AXAR_LAN_NAMES:-}
-    command: ["sh", "-c", "test -n \"$$AXAR_LAN_NAMES\" || { echo set AXAR_LAN_NAMES in .env; exit 1; }; printf '{\\n  skip_install_trust\\n}\\n%s {\\n  tls internal\\n  reverse_proxy app:8000\\n}\\n' \"$$AXAR_LAN_NAMES\" > /etc/caddy/Caddyfile && exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"]
+      AXAR_SITES: ${AXAR_LAN_NAMES:-}
+      AXAR_TLS: tls internal
+    command: ["sh", "-c", "test -n \"$$AXAR_SITES\" || { echo set AXAR_LAN_NAMES in .env; exit 1; }; exec caddy run --config /etc/caddy/Caddyfile"]
     ports: ["${AXAR_LAN_PORT:-443}:443"]
     volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddylan:/data
 
 volumes:

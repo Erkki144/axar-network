@@ -14,8 +14,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def serve(tmp_path, *args):
-    """Start the server as in README, make two requests, stop it; everything it wrote."""
+def serve(tmp_path, *args, also=None):
+    """Start the server as in README, make two requests (and what ``also`` does with its address), stop it;
+    everything it wrote."""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -36,6 +37,8 @@ def serve(tmp_path, *args):
                     time.sleep(0.1)
             httpx.post(f"{base}/auth/pin", json={"pin": "739154"},
                        headers={"X-Request-ID": "request-two", "Authorization": "Bearer hidden-token"}, timeout=5)
+            if also:
+                also(base)
         finally:
             p.terminate()
             p.wait(20)

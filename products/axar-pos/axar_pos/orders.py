@@ -21,7 +21,7 @@ import json
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -128,6 +128,8 @@ def hand_over(s: Session, tenant_id: str, closed_id: str, now: datetime, to_id: 
     heir = next((p for p in parts if p.id == to_id), None) or (parts[0] if to_id is None else get_order(s, tenant_id, to_id))
     if heir.part_of == closed_id:
         heir.part_of = None
+        if heir.guests is None:              # as many sit there as before; the kitchen and the till go on saying it
+            heir.guests = s.scalar(select(Order.guests).where(Order.id == closed_id, Order.tenant_id == tenant_id))
         s.flush()
     root, moved = heir.part_of or heir.id, set()
     for p in parts:
@@ -1477,7 +1479,7 @@ def move_order(s: Session, tenant_id: str, order_id: str, expected_version: int,
     res = s.execute(update(Order).where(
         Order.id == order_id, Order.tenant_id == tenant_id, Order.status.in_(("open", "partially_paid")),
         Order.version == expected_version,
-    ).values(table_id=target.id, part_of=None, version=Order.version + 1, updated_at=now).execution_options(synchronize_session=False))
+    ).values(table_id=target.id, part_of=None, **({"visit_of": None} if order.part_of else {}), version=Order.version + 1, updated_at=now).execution_options(synchronize_session=False))
     if res.rowcount != 1:
         s.rollback()
         current = get_order(s, tenant_id, order_id)
@@ -1526,6 +1528,13 @@ def guests_of(s: Session, o: Order) -> int | None:
             break
         o = s.get(Order, up)
     return o.guests
+
+
+def somebody_left(s: Session, o: Order) -> bool:
+    """Has another bill of the same company already been paid?"""
+    first = o.visit_of or o.id
+    return s.scalar(select(Order.id).where(Order.tenant_id == o.tenant_id, or_(Order.id == first, Order.visit_of == first),
+                                           Order.id != o.id, Order.sale_id.is_not(None)).limit(1)) is not None
 
 
 def bills_of(s: Session, tenant_id: str, tickets: list[KitchenTicket]) -> list[Order]:
@@ -1758,7 +1767,8 @@ def split_order(s: Session, tenant_id: str, order_id: str, expected_version: int
         _bump(s, tenant_id, order_id, expected_version, now)
         dst = Order(id=str(uuid.uuid4()), tenant_id=tenant_id, location_id=target.location_id, table_id=target.id,
                     status="open", version=1, opened_by=actor, created_at=now, updated_at=now, fired_course=src.fired_course,
-                    part_of=(src.part_of or src.id) if table_id is None else None)
+                    part_of=(src.part_of or src.id) if table_id is None else None,
+                    visit_of=(src.visit_of or src.id) if table_id is None else None)
         s.add(dst)
         s.flush()
         dst_version = 0

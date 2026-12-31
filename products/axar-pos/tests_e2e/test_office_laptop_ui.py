@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Error, expect
 
-from test_office_whole_job_ui import JOBS, Work, auth_server  # noqa: F401  (fixture)
+from test_office_whole_job_ui import JOBS, Work, auth_server, recipe  # noqa: F401  (fixture)
 
 WINDOW = {"width": 1366, "height": 650}
 PARTS = 4
@@ -17,6 +17,8 @@ INSIDE = """(e) => { const r = e.getBoundingClientRect(); const x = document.ele
 # A form opened at the lower edge is brought up by the page itself, on the event after the press (static/office/app.mjs).
 # The place of its button is asked after that event, not in the moment before it.
 DRAWN = "() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0))))"
+# The cost is asked a moment after the last key and makes the form longer: the place is the one a person meets then (F207).
+WORKED_OUT = "() => ![...document.querySelectorAll('.inv-cost')].some((e) => e.textContent.includes('Arvutan omahinda'))"
 SEEN = """() => { const out = []; const w = document.createTreeWalker(document.querySelector('.office-main'), NodeFilter.SHOW_TEXT);
   while (w.nextNode()) { const t = w.currentNode.textContent.trim(); if (!t) continue; const g = document.createRange(); g.selectNode(w.currentNode);
     const r = g.getBoundingClientRect(); if (r.height && r.top >= 0 && r.bottom <= innerHeight && r.width > 1) out.push(t); }
@@ -54,6 +56,7 @@ def test_every_change_is_saved_and_answered_inside_a_laptop_window(browser, auth
             w.hand = 0
             button = w._at(job(w))
             w.settle()
+            w.p.wait_for_function(WORKED_OUT)
             expect(button).to_be_enabled()
             w.p.evaluate(DRAWN)
             at = button.evaluate(INSIDE)
@@ -70,3 +73,33 @@ def test_every_change_is_saved_and_answered_inside_a_laptop_window(browser, auth
             wrong.append(f"{job.__name__}: {str(e)[:200]}")
     assert not w.errors, w.errors
     assert not wrong, "\n".join(wrong)
+
+
+def test_the_save_button_of_a_recipe_stands_still_while_the_cost_is_worked_out(browser, auth_server):  # noqa: F811
+    """F207: at every key it jumped up, and with the answer down again, out of the window."""
+    w = Work(browser, auth_server, "owner")
+    w.p.set_viewport_size(WINDOW)
+    w.n = 1
+    w.visit()
+    save = w._at(recipe(w))
+    cost, qty = w.p.locator("#recipe-cost"), w.p.locator("#recipe-lines .recipe-line .inv-qty").first
+    expect(cost).to_contain_text("101 g")
+    places = [save.evaluate(INSIDE)]
+
+    def slowly(route):
+        w.p.wait_for_timeout(400)
+        route.continue_()
+    w.p.route("**/recipes/preview", slowly)
+    for grams in ("102", "103"):
+        qty.fill(grams)
+        expect(cost).to_have_text("Arvutan omahinda…")
+        places.append(save.evaluate(INSIDE))
+        expect(cost).to_contain_text(f"{grams} g")
+        places.append(save.evaluate(INSIDE))
+    assert all(at == places[0] for at in places), places
+    assert places[0]["top"] >= 0 and places[0]["bottom"] <= WINDOW["height"] and places[0]["free"], places
+
+    qty.fill("")                                     # nothing to work out: the kept room is given back
+    expect(cost).not_to_contain_text("Arvutan")
+    assert cost.evaluate("e => e.style.minHeight") == ""
+    assert not w.errors, w.errors

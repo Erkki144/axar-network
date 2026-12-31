@@ -11,6 +11,8 @@ cat > .env <<ENV
 AXAR_OWNER_DB_PASSWORD=$(rnd)
 AXAR_APP_DB_PASSWORD=$(rnd)
 AXAR_POS_SECRET_KEY=$(key)
+# Backups are encrypted with this key. Without it they can not be opened by anyone.
+AXAR_BACKUP_KEY=$(key)
 AXAR_POS_TIMEZONE=Europe/Tallinn
 AXAR_PORT=8000
 AXAR_BACKUP_UID=$(id -u)
@@ -19,4 +21,6 @@ AXAR_BACKUP_UID=$(id -u)
 # AXAR_DOMAIN=kassa.example.ee   (only for: docker compose --profile public up -d)
 ENV
 mkdir -p backups
-echo "wrote $(pwd)/.env (mode 600). Keep a copy of it with your backups, offline."
+echo "wrote $(pwd)/.env (mode 600)."
+echo "Keep a copy of .env offline and APART from the backups: without it the backups can not be opened,"
+echo "and next to them it opens them for anyone."

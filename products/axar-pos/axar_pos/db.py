@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import QueuePool, StaticPool
 from sqlalchemy.util import queue as sqla_queue
 
+from . import local_key as keys
 from .models import Base, DiningTable, Location, Product, Register, TaxRate, Tenant, Warehouse
 
 # Estonian VAT. Standard rate rose 22 % -> 24 % on 2025-07-01.
@@ -127,10 +128,19 @@ class _FairPool(QueuePool):
     _queue_class = _FairQueue
 
 
-def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
+def make_engine(url: str, pool_timeout: float | None = None, local_key: bytes | None = None) -> Engine:
+    """``local_key``: the SQLite file is encrypted with it (F204, ``local_key.py``)."""
     kwargs: dict = {}
+    file = keys.database_file(url)
+    if local_key is not None and file is None:
+        raise ValueError("a local key is for a SQLite file; this database would stay unencrypted")
+    if file is not None:
+        keys.check(file, local_key)
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
+        if local_key is not None:
+            kwargs["module"] = keys.driver()
+            kwargs["connect_args"]["factory"] = keys.connection_class(local_key)
         if url in ("sqlite://", "sqlite:///:memory:"):
             kwargs["poolclass"] = StaticPool
         else:
@@ -180,7 +190,7 @@ def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
                     try:
                         cur.execute("BEGIN IMMEDIATE")
                         return
-                    except sqlite3.OperationalError as e:
+                    except engine.dialect.dbapi.OperationalError as e:      # SQLCipher has classes of its own
                         if (e.sqlite_errorcode & 0xFF) != sqlite3.SQLITE_BUSY:
                             raise
                         if left <= 0:
@@ -306,7 +316,8 @@ def migrate(engine: Engine) -> None:
                                      ("kitchen_ticket_lines", "crossed_at", "DATETIME"),
                                      ("sale_lines", "extra_of", "INTEGER"), ("orders", "away", "BOOLEAN NOT NULL DEFAULT 0"),
                                      ("sales", "away", "BOOLEAN NOT NULL DEFAULT 0"), ("kitchen_tickets", "away", "BOOLEAN NOT NULL DEFAULT 0"),
-                                     ("orders", "part_of", "VARCHAR(36) REFERENCES orders(id)"), ("orders", "guests", "INTEGER")):
+                                     ("orders", "part_of", "VARCHAR(36) REFERENCES orders(id)"), ("orders", "guests", "INTEGER"),
+                                     ("orders", "visit_of", "VARCHAR(36) REFERENCES orders(id)")):
                 if col not in {c["name"] for c in inspect(conn).get_columns(table)}:
                     conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
                     if col == "part_of":                # from now on one bill per table BESIDE its parts
@@ -314,6 +325,10 @@ def migrate(engine: Engine) -> None:
                         conn.exec_driver_sql("DROP INDEX uq_one_open_order_per_table")
                         conn.exec_driver_sql("CREATE UNIQUE INDEX uq_one_open_order_per_table ON orders (table_id) "
                                              "WHERE status IN ('open', 'partially_paid') AND part_of IS NULL")
+                    if col == "visit_of":
+                        conn.exec_driver_sql("CREATE INDEX ix_orders_visit_of ON orders (visit_of)")
+                        conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_orders_merged_into ON orders (merged_into)")
+                        conn.exec_driver_sql("UPDATE orders SET visit_of = part_of WHERE part_of IS NOT NULL")
             # 0055: groups made before it say nothing about VAT or station; new products then get the usual ones.
             have = {c["name"] for c in inspect(conn).get_columns("product_groups")}
             for col, size in (("default_tax", 32), ("default_station", 16)):

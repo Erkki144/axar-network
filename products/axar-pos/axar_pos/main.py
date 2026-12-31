@@ -5,6 +5,7 @@ Bind to 127.0.0.1 only; this slice has no authentication.
 
 import logging
 
+from . import private_log
 from .api import create_app
 
 
@@ -21,5 +22,6 @@ def show_log() -> None:
         log.addHandler(handler)
 
 
+private_log.install()
 show_log()
 app = create_app()
