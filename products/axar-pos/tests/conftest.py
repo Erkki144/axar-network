@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import json
 import os
 import uuid
@@ -180,6 +181,16 @@ class SalesOnlyTill(Api):
 
     def open_drawer(self, float_cents=5000, register="R1"):
         return {"id": open_shift_without_entry(self.app, float_cents, register, self.h["X-Cashier-ID"])}
+
+
+@pytest.fixture
+def no_gc_pause():
+    """For a test that measures how long somebody waits. Python stops the whole test process to look through its memory; after
+    hundreds of tests that is more than a second, and it looks just like a till that waited."""
+    gc.collect()
+    gc.disable()
+    yield
+    gc.enable()
 
 
 @pytest.fixture

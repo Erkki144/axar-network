@@ -72,6 +72,7 @@ def test_forty_requests_outwait_one_slow_write(tmp_path):
     assert (len(done), refused) == (40, [])
 
 
+@pytest.mark.usefixtures("no_gc_pause")
 def test_whoever_gives_up_does_not_stop_the_others(tmp_path, monkeypatch):
     e = engine_for(tmp_path / "x.db")
     monkeypatch.setattr(db, "SQLITE_WAIT_S", 0.4)

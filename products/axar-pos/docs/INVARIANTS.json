@@ -1847,7 +1847,7 @@
     },
     {
       "id": "I15",
-      "rule": "What a shift was for divides its approved paid time and cost and adds none: the parts never exceed the shift, the carriers add up to the day's result to the cent, an event's result takes the same sums, and a missing pay rate is unknown, never zero.",
+      "rule": "What a shift was for divides its approved paid time and cost and adds none: the parts never exceed the shift, the carriers add up to the day's result to the cent, an event's result takes the same sums, and a missing pay rate is unknown, never zero. Its other costs are written once with a source, are taken back by a row of their own, and a kind nobody wrote is unknown, never zero. Its goods leave the stock once, at average cost, as neither a sale nor a loss; what comes back returns the very cost it took, and goods without a known price leave the cost unknown.",
       "failure_catalog_ids": [
         "F205"
       ],
@@ -1873,7 +1873,55 @@
           "minimum_cases": 1
         },
         {
+          "node": "tests/test_event_costs.py::test_the_actual_result_takes_the_written_costs_and_the_work_once",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_costs.py::test_a_second_press_writes_nothing_and_the_same_cost_again_is_asked_about",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_costs.py::test_a_mistake_is_taken_back_and_both_stay",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_auth.py::test_only_who_runs_the_place_writes_an_events_costs",
+          "minimum_cases": 1
+        },
+        {
           "node": "tests/test_people_auth.py::test_an_events_work_shows_its_cost_to_the_owner_alone",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_goods.py::test_nothing_leaves_until_somebody_takes_it_and_then_once",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_goods.py::test_the_second_person_is_told_what_the_first_did",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_goods.py::test_what_is_left_comes_back_at_the_cost_it_left_with",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_goods.py::test_a_price_nobody_knows_is_not_nothing_and_a_pinch_is",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_goods.py::test_the_place_pays_for_it_once_and_not_as_a_loss",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_goods.py::test_goods_work_and_bills_give_the_result_once",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_goods.py::test_reconciliation_sees_a_row_that_does_not_match_its_goods",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_auth.py::test_only_who_runs_the_place_takes_goods_for_an_event",
           "minimum_cases": 1
         }
       ],
@@ -1888,6 +1936,18 @@
         },
         {
           "node": "tests_e2e/test_event_result_ui.py::test_a_failed_answer_can_be_asked_again_and_no_right_hides_it",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_event_result_ui.py::test_a_lost_answer_a_double_press_and_the_same_bill_twice",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_event_goods_ui.py::test_a_lost_answer_takes_once_and_a_colleague_is_seen",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_event_goods_ui.py::test_two_people_with_the_same_plan_open_take_it_once",
           "minimum_cases": 1
         }
       ]

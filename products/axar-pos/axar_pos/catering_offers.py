@@ -346,7 +346,8 @@ def of_events(s: Session, who, draft_ids: list[str], today: date) -> dict[str, d
         for o in _payload(r)["request"]["options"]:
             if o["draft_id"] in draft_ids:
                 chosen = mine[-1].draft_id if state == "accepted" else None
-                out[o["draft_id"]] = {"offer_id": r.offer_id, "number": r.number, "revision": r.revision, "state": state, "client": _payload(r)["request"]["client"]["name"],
+                out[o["draft_id"]] = {"offer_id": r.offer_id, "number": r.number, "revision": r.revision, "event_revision": o["revision"], "state": state,
+                                      "client": _payload(r)["request"]["client"]["name"],
                                       "valid_until": r.valid_until.isoformat(), "chosen": chosen in (None, o["draft_id"]),
                                       "expired": state in ("draft", "sent") and r.valid_until < today}
     return out

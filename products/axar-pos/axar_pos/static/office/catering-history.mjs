@@ -3,6 +3,7 @@
 import { formatEuro } from '../one/format.mjs';
 import { day, when } from '../one/dates.mjs';
 import { COSTS, showResult } from './catering-result.mjs';
+import { workWords } from './catering-work.mjs';
 
 /** ``current()`` → { id, revision } of the event in the editor, or null. */
 export function createHistory({ call, el, stateBox, button, field, errText, timezone, onScreen, current, back }) {
@@ -36,7 +37,8 @@ export function createHistory({ call, el, stateBox, button, field, errText, time
         el('p', 'muted', `Sündmuse kuupäev: ${day(d.event_date)} · külalisi: ${d.guests}`),
         el('p', 'muted', `Salvestatud ${when(d.created_at)} (${timezone})`));
       shown.append(el('h3', null, 'Salvestatud muud kulud (KM-ta)'),
-        el('p', null, COSTS.map(([k, label]) => `${label}: ${formatEuro(d.request.costs[k])}`).join(' · ')));
+        el('p', null, COSTS.map(([k, label]) => `${label}: ${formatEuro(d.estimate.other_costs_cents[k])}`).join(' · ')));
+      if (d.estimate.work) shown.append(el('p', null, `Töö: ${workWords(d.estimate.work)}`));
       mark(n); msg.textContent = `Kuvatud v${n} · ainult vaatamiseks.`;
     } catch (e) { if (still(id, mine)) msg.textContent = `Versiooni ei õnnestunud avada. ${errText(e)}`; }
   }

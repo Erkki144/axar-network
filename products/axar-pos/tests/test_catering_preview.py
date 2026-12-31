@@ -147,3 +147,64 @@ def test_catering_meta_and_exact_display_contract(inv):
     assert catering_preview._browser_int(2**53-1)==2**53-1
     with raises(InvalidInventory):
         catering_preview._browser_int(2**53)
+
+
+W = "/api/v1/inventory/catering"
+
+
+def stage(name, people, seconds, hourly):
+    return {"stage": name, "people": people, "seconds": seconds, "hourly_cents": hourly}
+
+
+def test_planned_hours_give_the_cost_of_work(inv):
+    """The owner's figure: 672 € of work, here from the hours. The server counts; an unknown hour leaves the result unknown."""
+    deliver(inv)
+    recipe(inv)
+    ask = lambda work, **costs: inv["m"].post(W + "/preview", body(inv, work=work, costs={  # noqa: E731
+        **{k: 0 for k in catering_preview.COST_CATEGORIES}, "labour": None, **costs}))
+    plan = [stage("cooking", 2, 6 * 3600, 1400), stage("serving", 4, 9 * 3600, 1400)]
+    got = ask(plan).json()
+    assert [x["cost_cents"] for x in got["work"]["lines"]] == [16800, 50400]
+    assert (got["work"]["seconds"], got["work"]["cost_cents"], got["other_costs_cents"]["labour"]) == (48 * 3600, 67200, 67200)
+    assert got["missing_costs"] == [] and got["total_cost_cents"] == got["food_cost_cents"] + 67200
+    assert ask([stage("driving", 1, 1, 1799)]).json()["work"]["cost_cents"] == 0                       # 0.4997 cents
+    assert ask([stage("driving", 1, 1, 1800)]).json()["work"]["cost_cents"] == 1                       # half away from zero
+    unknown = ask([*plan, stage("cleaning", 1, 3600, None)]).json()
+    assert unknown["work"]["cost_cents"] is None and unknown["missing_costs"] == ["labour"] and unknown["estimated_result_cents"] is None
+    assert ask([stage("cleaning", 1, 3600, 0)]).json()["missing_costs"] == []                          # a typed nothing is known
+    for amount in (0, 67200):
+        assert ask(plan, labour=amount).status_code == 409 or ask(plan, labour=amount).status_code == 422
+    for wrong in (stage("party", 1, 3600, 1), stage("cooking", 0, 3600, 1), stage("cooking", 1, 0, 1), stage("cooking", 1, 86401, 1),
+                  stage("cooking", 1, 3600, -1), stage("cooking", 1.5, 3600, 1), stage("cooking", True, 3600, 1)):
+        assert ask([wrong]).status_code == 422, wrong
+    assert ask([plan[0]] * 21).status_code == 422
+
+
+def test_an_event_without_planned_hours_is_written_as_before(inv):
+    """A saved request keeps its marks: neither the request nor the estimate names hours that nobody planned."""
+    recipe(inv)
+    plain = body(inv)
+    assert "work" not in catering_preview.PreviewIn(**plain).model_dump(mode="json")
+    assert "work" not in catering_preview.PreviewIn(**plain, work=[]).model_dump(mode="json")
+    first = inv["m"].post(W + "/preview", plain).json()
+    assert "work" not in first and first["estimate_hash"] == inv["m"].post(W + "/preview", {**plain, "work": []}).json()["estimate_hash"]
+
+
+def test_planned_hours_are_kept_with_the_version_and_not_shown_to_the_client_or_kitchen(inv):
+    from test_catering_drafts import request
+    from test_catering_offers import ask as offer
+    recipe(inv)
+    costs = {**{k: 0 for k in catering_preview.COST_CATEGORIES}, "labour": None}
+    said = inv["m"].post(W + "/drafts", request(inv, key="work-plan-001", costs=costs, event_date="2026-03-20", work=[stage("cooking", 2, 21600, 1457)])).json()
+    ident = said["draft_id"]
+    again = inv["m"].post(W + "/drafts", request(inv, key="work-plan-002", revision=1, ident=ident, costs=costs, event_date="2026-03-20", work=[stage("cooking", 3, 21600, 1457)]))
+    assert again.status_code == 201, again.text
+    old, new = (inv["m"].get(f"{W}/drafts/{ident}?revision={n}").json() for n in (1, 2))
+    assert [x["request"]["work"][0]["people"] for x in (old, new)] == [2, 3]
+    assert [x["estimate"]["work"]["cost_cents"] for x in (old, new)] == [17484, 26226]
+    made = inv["m"].post(W + "/offers", offer(again.json(), key="work-plan-offer"))
+    assert made.status_code == 201, made.text
+    kitchen = inv["m"].get(f"{W}/offers/{made.json()['offer_id']}/kitchen?draft_id={ident}")
+    assert kitchen.status_code == 200, kitchen.text
+    for text in (made.text, kitchen.text):
+        assert "hourly" not in text and "1457" not in text and "26226" not in text

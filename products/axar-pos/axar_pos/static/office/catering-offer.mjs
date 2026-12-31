@@ -17,6 +17,12 @@ const names = Object.fromEntries(SECTIONS);
 const plus = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const least = (a, b) => (a < b ? a : b);
 const pct = (bp) => `${displayScaledInteger(bp, 2)} %`;
+/** How far an event's offer is, as a coloured word. */
+export function offerPill(el, o) {
+  const pill = el('span', 'offer-state', offerWords(o));
+  pill.dataset.state = o.expired ? 'expired' : o.state === 'accepted' && !o.chosen ? 'declined' : o.state;
+  return pill;
+}
 export const offerWords = (o) => (o.state === 'accepted' && !o.chosen ? 'Klient valis teise variandi' : o.expired ? `${STATES[o.state]}, aegunud` : STATES[o.state]);
 const service = (key) => SERVICE.find(([k]) => k === (key || ''))[1];
 const hours = (s) => [s.starts, s.ends].filter(Boolean).join('–');

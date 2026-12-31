@@ -849,7 +849,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 147
+SAVES = 149
 PARTS = 5
 
 
@@ -1130,6 +1130,7 @@ def test_a_new_save_is_looked_at_here():
     shift or a day; receipt series; kitchen routes; many goods moved to a group and headings made into groups
     (test_groups_ui.py; a second press sets the same group again); a place leaves a
     shared price list (test_place_prices_ui.py; a second press finds it done).
+    What an event really cost, and taking it back, has its whole job, with a lost answer and a double press, in test_event_result_ui.py.
     An offer to a client has its whole job, with a lost answer and a double press, in test_catering_offer_ui.py; its
     sums while it is written are only asked, nothing is kept. Pictures of
     a dish (test_dish_cards_ui.py) and taking an extra away (test_extras_ui.py; a second press finds it done) are there.

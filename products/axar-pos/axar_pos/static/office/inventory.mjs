@@ -17,9 +17,10 @@ import { countBelow, groupMover, groupTree } from './group-tools.mjs';
 import { pressOver } from '../one/press.mjs';
 import { ALLERGENS, allergen } from '../ui-shared/allergen-words.mjs';
 import { printSheet } from './print.mjs';
+import { unitTools } from './qty-unit.mjs';
 
 const SCALE = 1_000_000n;
-const UOM_ET = { kg: 'kg', l: 'l', pcs: 'tk' };
+export const UOM_ET = { kg: 'kg', l: 'l', pcs: 'tk' };
 const KIND_ET = {
   receipt: 'Vastuvõtt', supplier_return: 'Tagastus tarnijale', sale_consumption: 'Müük',
   production_consumption: 'Tootmisse', production_output: 'Toodang',
@@ -28,6 +29,7 @@ const KIND_ET = {
   refund_restock: 'Tagastus lattu (müügikõlblik)',   // #48
   transfer_out: 'Liikumine välja', transfer_in: 'Liikumine sisse',   // #14
   opening_balance: 'Alginventuur', write_off: 'Mahakandmine', count_gain: 'Inventuuri ülejääk', count_loss: 'Inventuuri puudujääk',   // #60 S1
+  event_use: 'Sündmuse kaup',
 };
 const REASON_ET = { spoiled: 'Riknenud', damaged: 'Purunenud / kahjustatud', expired: 'Aegunud', staff: 'Töötaja toit',
   sample: 'Degusteerimine / näidis', other: 'Muu (kirjuta selgitus)' };
@@ -60,7 +62,7 @@ export function formatQty(micro, uom) {
 }
 
 /** Kitchen units: a thousandth of the stock unit. The stock itself is always kept in kg / l. */
-const SMALL_UNIT = { kg: 'g', l: 'ml' };
+export const SMALL_UNIT = { kg: 'g', l: 'ml' };
 
 /** Like parseQty, but ``small`` reads grams / millilitres ("7,5" -> 7500 micro kg). Exact; finer than
  * the ledger can hold (0,001 g) is refused, not rounded. */
@@ -174,27 +176,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
   function option(value, text, selected) { const o = el('option', null, text); o.value = String(value); if (selected) o.selected = true; return o; }
   /** "g / kg" (or "ml / l") beside a quantity. Changing it never rewrites the number a person typed.
    * It disappears for goods counted in pieces. ``set(uom, small)`` follows the chosen item. */
-  function unitPick(cls, startSmall) {
-    const sel = el('select', cls); sel.setAttribute('aria-label', 'Ühik'); let small = startSmall;
-    sel.addEventListener('change', () => { small = sel.value === 'small'; });
-    sel.set = (uom, want = small) => {
-      small = want; sel.hidden = !SMALL_UNIT[uom];
-      sel.replaceChildren(...(sel.hidden ? [] : [option('small', SMALL_UNIT[uom], small), option('base', UOM_ET[uom], !small)]));
-    };
-    sel.isSmall = () => !sel.hidden && sel.value === 'small';
-    sel.set(null);
-    return sel;
-  }
-  /** The same quantity in the other unit ("= 0,018 kg"), so a wrong g / kg is seen before saving. */
-  function unitEcho(input, unit, uomNow) {
-    const out = el('span', 'inv-qty-hint muted unit-echo'); out.setAttribute('aria-live', 'polite');
-    const show = () => {
-      const q = unit.hidden ? null : parseQtyIn(input.value, unit.isSmall());
-      out.textContent = q === null ? '' : unit.isSmall() ? `= ${inputQty(q)} ${UOM_ET[uomNow()]}` : `= ${inputQty(q, true)} ${SMALL_UNIT[uomNow()]}`;
-    };
-    input.addEventListener('input', show); unit.addEventListener('change', show);
-    return Object.assign(out, { show });
-  }
+  const { unitPick, unitEcho } = unitTools(el);
   /** Cost preview while a person types. Only the answer to the LATEST input is shown: a slower answer
    * to an earlier one (18 g after the unit became kg) is dropped, and the old sum goes away at once. */
   // F119: the server gives a place manager no cost of another place (null). Such a cell is a dash, never 0 €.
@@ -1994,6 +1976,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
   const VARIANCE_REASON = {
     mixed_stock: 'Kaup oli segatud vanema varuga ja läks mitmes suunas',
     supplier_return: 'Osa kaubast tagastati tarnijale',
+    event_use: 'Osa kaubast läks sündmusele',
     unexplained: 'Koguse vähenemine pole laoliikumistest jälitatav',
     too_deep: 'Liikumiste ahel on liiga pikk',
     production_output: 'Tootmise väljund pole üheselt määratud',
