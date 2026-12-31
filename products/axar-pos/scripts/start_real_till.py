@@ -48,10 +48,11 @@ def main() -> None:
     sys.path.insert(0, str(ROOT))
     from sqlalchemy import select
 
+    from axar_pos.config import Settings
     from axar_pos.db import init_db, make_engine, seed_demo
     from axar_pos.models import StaffRole
 
-    factory = init_db(make_engine(env["AXAR_POS_DATABASE_URL"]))
+    factory = init_db(make_engine(env["AXAR_POS_DATABASE_URL"], local_key=Settings.from_env().local_key))
     seed_demo(factory)
     with factory() as s:
         has_owner = s.scalar(select(StaffRole.id).where(StaffRole.tenant_id == "demo", StaffRole.role == "owner"))

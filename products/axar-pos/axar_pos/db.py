@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import QueuePool, StaticPool
 from sqlalchemy.util import queue as sqla_queue
 
+from . import local_key as keys
 from .models import Base, DiningTable, Location, Product, Register, TaxRate, Tenant, Warehouse
 
 # Estonian VAT. Standard rate rose 22 % -> 24 % on 2025-07-01.
@@ -127,10 +128,19 @@ class _FairPool(QueuePool):
     _queue_class = _FairQueue
 
 
-def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
+def make_engine(url: str, pool_timeout: float | None = None, local_key: bytes | None = None) -> Engine:
+    """``local_key``: the SQLite file is encrypted with it (F204, ``local_key.py``)."""
     kwargs: dict = {}
+    file = keys.database_file(url)
+    if local_key is not None and file is None:
+        raise ValueError("a local key is for a SQLite file; this database would stay unencrypted")
+    if file is not None:
+        keys.check(file, local_key)
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
+        if local_key is not None:
+            kwargs["module"] = keys.driver()
+            kwargs["connect_args"]["factory"] = keys.connection_class(local_key)
         if url in ("sqlite://", "sqlite:///:memory:"):
             kwargs["poolclass"] = StaticPool
         else:
@@ -180,7 +190,7 @@ def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
                     try:
                         cur.execute("BEGIN IMMEDIATE")
                         return
-                    except sqlite3.OperationalError as e:
+                    except engine.dialect.dbapi.OperationalError as e:      # SQLCipher has classes of its own
                         if (e.sqlite_errorcode & 0xFF) != sqlite3.SQLITE_BUSY:
                             raise
                         if left <= 0:
