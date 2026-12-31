@@ -1,6 +1,8 @@
 """One event from the call to the client's page: a menu, the price beside it, a saved menu for next time, an offer to print."""
+import re
 from datetime import date, timedelta
 import httpx
+import pytest
 from playwright.sync_api import expect
 from conftest import HEADERS
 from test_inventory_ui import page  # noqa:F401
@@ -10,8 +12,7 @@ P = "/api/v1/inventory"
 
 
 def dish(page, name, course=None):
-    if course:
-        page.locator(f'#catering-picker [data-key="{course}"]').click()
+    page.select_option("#catering-into", course or "")
     page.fill("#catering-search", name)
     page.locator("#catering-matches button").first.click()
 
@@ -45,13 +46,11 @@ def test_from_the_call_to_the_clients_page(page):
     expect(page.locator("#catering-menu-said")).to_contain_text("salvestatud")
     expect(page.locator("#catering-menu-save")).to_have_text("Uuenda malli")
 
-    # The offer is of the saved version: with changes on the screen it is not opened.
+    # The offer is of the saved version: with changes on the screen the same press saves them first.
     page.fill("#catering-guests", "96")
+    expect(page.locator("#catering-offer-open")).to_have_text("Salvesta ja tee pakkumine")
     page.click("#catering-offer-open")
-    expect(page.locator("#catering-msg")).to_contain_text("Salvesta enne")
-    page.click("#catering-draft-save")
-    expect(page.locator("#catering-result")).to_contain_text("v2 salvestatud")
-    page.click("#catering-offer-open")
+    expect(page.locator("#offer-draft")).to_contain_text("96 külalist")
     page.click("#offer-save")                                  # nobody is it for yet
     expect(page.locator("#offer-msg")).to_contain_text("Kirjuta kliendi nimi")
     page.fill("#offer-client-name", "Näidis OÜ")
@@ -81,8 +80,10 @@ def test_from_the_call_to_the_clients_page(page):
     row = page.locator(".catering-event", has_text="Kase pidu")
     expect(row).to_contain_text("96 külalist")
     expect(row).to_contain_text("8,40 € inimene")
-    expect(row).to_contain_text("Puudub:")
-    expect(row).to_contain_text("-0001 · Saatmata")
+    expect(row).to_contain_text("Tulemus arvutamata")          # what is missing is said in the event, not shouted in the list
+    expect(row.locator(".event-ours")).to_have_attribute("title", re.compile("Puudub:"))
+    expect(row).to_contain_text("Saatmata")
+    expect(row).to_contain_text("-0001")
     with httpx.Client(base_url=page.srv.base, headers=MGR) as c:
         assert [m["name"] for m in c.get(P + "/catering/menus").json()] == ["Kohv ja supp"]
 
@@ -99,6 +100,7 @@ def test_a_menu_starts_the_next_event_and_a_changed_menu_leaves_the_event_alone(
     page.get_by_role("button", name="Uus sündmus selle menüüga").click()
     expect(page.locator(".catering-line[data-product]")).to_have_count(2)
     page.fill("#catering-title", "Koolitus")
+    page.fill("#catering-day", (date.today() + timedelta(days=5)).isoformat())
     page.fill("#catering-guests", "10")
     page.click("#catering-draft-save")
     expect(page.locator("#catering-result")).to_contain_text("v1 salvestatud")
@@ -145,3 +147,35 @@ def test_somebody_else_saved_first_and_unsaved_work_is_not_lost_by_a_slip(page):
     expect(page.locator("#catering-guests")).to_have_value("30")
     page.click("#catering-back")
     expect(page.locator(".catering-event")).to_contain_text("25 külalist")
+
+
+@pytest.mark.parametrize("width", [1366, 820, 390])
+def test_the_list_says_for_whom_how_much_and_goes_straight_to_the_offer(page, width):
+    page.set_viewport_size({"width": width, "height": 844})
+    start(page)
+    new_event(page, "Kase pidu väga pika nimega terve pere jaoks", 80)
+    dish(page, "Kohv")
+    page.click("#catering-draft-save")
+    expect(page.locator("#catering-result")).to_contain_text("salvestatud")
+    page.click("#catering-back")
+    row = page.locator(".event-row")
+    expect(row).to_contain_text("200,00 €")
+    expect(row).to_contain_text("2,50 € inimene")
+    row.get_by_role("button", name="Tee pakkumine").click()    # one press, not through the event
+    page.fill("#offer-client-name", "Näidis OÜ")
+    page.click("#offer-save")
+    expect(page.locator("#offer-sheet")).to_contain_text("200,00 €")
+    page.click("#catering-offer-back")                         # back to where the person came from
+    expect(row).to_contain_text("Näidis OÜ · 80 külalist")
+    expect(row.locator(".offer-state")).to_have_text("Saatmata")
+    row.get_by_role("button", name="Ava pakkumine").click()
+    expect(page.locator("#offer-sheet")).to_contain_text("Näidis OÜ")
+    page.click("#catering-offer-back")
+    expect(row).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    # nothing of the row stands outside it or on top of its neighbour
+    boxes = row.evaluate("(r) => [...r.children].map((x) => x.getBoundingClientRect()).filter((b) => b.width).map((b) => [b.left, b.top, b.right, b.bottom])")
+    edge = row.bounding_box()
+    for i, a in enumerate(boxes):
+        assert a[0] >= edge["x"] - 1 and a[2] <= edge["x"] + edge["width"] + 1, boxes
+        assert not [b for b in boxes[i + 1:] if a[0] < b[2] - 1 and b[0] < a[2] - 1 and a[1] < b[3] - 1 and b[1] < a[3] - 1], boxes

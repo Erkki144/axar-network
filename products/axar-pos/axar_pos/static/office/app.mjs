@@ -101,9 +101,9 @@ async function api(path, { method = 'GET', body, headers = {}, binary = false } 
 // --------------------------------------------------------------- screens
 
 /** A view that loaded slowly may answer when the person is already elsewhere: only the area on screen says where they are. */
-function saidAt(area, tab, id, label) {
+function saidAt(area, tab, id, label, instead) {
   if (area !== S.area) return;
-  address.at(area, tab, id, label); menu.at(area === 'inventory' ? `inventory:${tab}` : tab, label);
+  address.at(area, tab, id, label, instead); menu.at(area === 'inventory' ? `inventory:${tab}` : tab, label);
 }
 const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, wholeCompany: () => S.me?.whole_company !== false,
   canRebalance: () => S.me?.demo === true || S.me?.roles?.includes('owner'),
@@ -113,7 +113,7 @@ const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, who
 const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
   openStock: (look) => { toInventory('stock', look); },
   recipePanel: (...a) => inventoryUi.recipePanel(...a),
-  at: (tab, id, label) => saidAt('office', tab, id, label),
+  at: (tab, id, label, instead) => saidAt('office', tab, id, label, instead),
   rendered: () => live.clear(),
   authMode: () => 'office-app',                                 // login is this app's job
   tenantId: () => S.me?.tenant_id, me: () => S.me });
@@ -125,7 +125,7 @@ function forgetPerson() { forgetLists(); inventoryUi.forget(); officeUi = newOff
 /** Back, Forward, a reload or a saved link: the view and the record its address names. */
 const address = createAddress({ ready: () => Boolean(S.me), open: ({ area, tab, id }) => {
   if (area === 'inventory') toInventory(INVENTORY_TABS.some(([k]) => k === tab) ? tab : 'stock', { exact: true, ...(typeof id === 'number' ? { card: id } : id ? { order: id } : {}) });
-  else toOffice(tab, tab === 'catalog' ? { product: typeof id === 'number' ? id : null } : {});
+  else toOffice(tab, tab === 'catalog' ? { product: typeof id === 'number' ? id : null } : tab === 'catering' ? { event: id } : {});
 } });
 const toOffice = (tab, at) => { officeUi.choose(tab, at); showArea('office'); };
 const toInventory = (tab, look) => { inventoryUi.show(tab, look); showArea('inventory'); };
@@ -144,7 +144,7 @@ const searchUi = createSearch({ box: $('office-search-box'), input: $('office-se
 
 const menu = createMenu({ box: $('office-menu'), opener: $('office-menu-open'), el,
   has: (key) => key.startsWith('inventory:') || officeUi.can(key),
-  unfinished: (key) => key.startsWith('inventory:') && inventoryUi.unfinished(key.slice(10)),
+  unfinished: (key) => (key.startsWith('inventory:') ? inventoryUi.unfinished(key.slice(10)) : officeUi.unfinished(key)),
   go: (key) => (key.startsWith('inventory:') ? toInventory(key.slice(10)) : toOffice(key, { list: true })) });
 
 setUpPrint({ button: $('office-print'), root: $('office-root'), me: () => S.me });

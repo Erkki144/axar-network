@@ -39,12 +39,14 @@ def test_catering_menu_builder_recalculates_ingredients_and_margin(page):
     page.click("#catering-draft-new")
     expect(page.locator("#catering-title")).to_be_focused()
     page.select_option("#catering-warehouse",str(wh))
+    page.fill("#catering-day",today)
     page.fill("#catering-search","Päevasupp")
     page.locator(f'#catering-matches [data-product-id="{prod["id"]}"]').click()
     expect(page.locator("#catering-calc")).to_contain_text("Kirjuta külaliste arv")
     page.fill("#catering-guests","20")
     row=page.locator(f'.catering-line[data-product="{prod["id"]}"]')
-    row.get_by_label("Ühiku hind KM-ga").fill("12,40")
+    row.get_by_label("Hind KM-ga").fill("12,40")
+    page.click("#catering-costs summary")
     page.click("#catering-zero-costs")
     page.fill("#catering-cost-labour","15")
     # Nobody presses "calculate": the figures follow what is typed.
@@ -52,7 +54,7 @@ def test_catering_menu_builder_recalculates_ingredients_and_margin(page):
     expect(out).to_contain_text("Vaja 4 kg")
     expect(out).to_contain_text("200,00 €")
     expect(out).to_contain_text("165,00 €")
-    expect(row).to_contain_text("20 portsjonit · 248,00 €")
+    expect(row.locator(".catering-sum")).to_have_text("248,00 €20 portsjonit")
     # An answer about 20 guests that comes after the one about 60 changes nothing.
     held=[]
     def slow(route):

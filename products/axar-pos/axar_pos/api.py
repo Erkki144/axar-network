@@ -43,7 +43,7 @@ class NoCacheStatic(StaticFiles):
 
 from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, combos, discounts, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, product_overview, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, time_prices, today as today_page
 from . import setup as first_run
-from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer, catering_offers
+from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer, catering_offers, open_bills
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .money import format_eur
@@ -2012,6 +2012,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                      "versions": {o.id: o.version for o in there},      # a till sees that ANY bill of the table changed
                      **at_a_glance(there), "opened_at": min(o.created_at for o in there).isoformat()}} for t, there in rows]
 
+    @app.get("/api/v1/open-bills")
+    def open_bills_here(who: Waiter, s: Db):
+        """Bills open in this place, oldest first, with what each still owes. Read-only."""
+        places = None if who.location_id is None else {who.location_id}
+        return open_bills.out([r for r in open_bills.rows(s, who.tenant_id, settings.clock(), settings, places) if not r["counter"]])
+
     @app.post("/api/v1/tables/{table_id}/order")
     def table_order(table_id: int, who: Waiter, s: Db):
         """Get-or-create the table's open order (idempotent by design)."""
@@ -2941,6 +2947,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         scope = _z_scope(who)
         return today_page.today(s, who.tenant_id, settings.clock(), settings, scope, who.staff_id)
 
+    @app.get("/api/v1/admin/open-bills")
+    def admin_open_bills(who: Who, s: Db):
+        """Every bill that is open now, counters too. A location manager sees only their own places. Read-only."""
+        return open_bills.out(open_bills.rows(s, who.tenant_id, settings.clock(), settings, _z_scope(who)))
+
     @app.get("/api/v1/admin/search")
     def admin_search(who: Who, s: Db, q: Annotated[str, Query(max_length=100)]):
         """Products, goods, people, places and tills by name or code, a few of each, for the office's search box.
@@ -3384,6 +3395,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         portal_enabled()
         people_owner(who)
         return people_week.approve_clock(s, who, body, settings.clock)
+
+    from . import event_result, people_work_shares
+
+    @app.get("/api/v1/admin/people/work-costs")
+    def people_work_costs(date_from: date, who: Who, s: Db, days: Annotated[int, Query(ge=1, le=31)] = 1):
+        """Working time and its cost by what it was for, and the shifts that can be divided. Read-only."""
+        people_owner(who)
+        if not 2000 <= date_from.year < 2099:
+            raise HTTPException(422, "date is outside the calendar in use")
+        return people_work_shares.report(s, who.tenant_id, date_from, days, settings.clock(), settings)
+
+    @app.get("/api/v1/admin/catering/drafts/{draft_id}/result")
+    def catering_event_result(draft_id: str, who: Who, s: Db):
+        """The saved estimate of an event beside the working time that was written for it. The hours are for whoever runs
+        the event's place, the cost of work for the owner alone: with one person at work it is that person's pay. Read-only."""
+        auth.require_admin(who, catering_drafts.draft(s, who, draft_id).location_id)
+        return event_result.result(s, who, draft_id, settings.clock(), settings, money=who.demo or "owner" in who.roles)
+
+    @app.post("/api/v1/admin/people/work-shares", status_code=201)
+    def people_work_share_save(body: people_work_shares.SharesIn, who: Who, s: Db):
+        people_owner(who)
+        row = people_save(s, lambda: people_work_shares.save(s, who.tenant_id, body, who.staff_id, settings.clock()))
+        return people_work_shares.out(s, row)
 
     @app.get("/api/v1/admin/people/week")
     def people_week_summary(monday: date, who: Who, s: Db):
@@ -5256,6 +5290,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         visible = who.visible_locations()
         places = s.execute(select(Location.id, Location.name).where(Location.tenant_id == who.tenant_id).order_by(Location.name)).all()
         return {"today": local.date().isoformat(), "timezone": settings.business_timezone, "whole_company": visible is None,
+                "sections": catering_drafts.used_sections(s, who),
                 "places": [{"id": i, "name": n} for i, n in places if visible is None or i in visible]}
 
     @app.post("/api/v1/inventory/catering/preview")
@@ -5306,6 +5341,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def catering_offer_start(draft_id: str, who: Stockkeeper, s: Db):
         today = settings.clock().astimezone(ZoneInfo(settings.business_timezone)).date()
         return catering_offers.start(s, who, draft_id, today)
+
+    @app.post("/api/v1/inventory/catering/offers/look")
+    def catering_offer_look(body: catering_offers.SumsIn, who: Stockkeeper, s: Db):
+        """Read-only: the sums of an offer that is still being written."""
+        return catering_offers.look(s, who, body)
 
     @app.post("/api/v1/inventory/catering/offers", status_code=201)
     def catering_offer_save(body: catering_offers.OfferIn, who: Stockkeeper, s: Db, response: Response):

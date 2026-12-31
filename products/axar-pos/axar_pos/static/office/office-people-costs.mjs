@@ -4,11 +4,12 @@ import { contractPanel } from './office-people-contracts.mjs';
 import { createShiftEditor } from './office-people-editor.mjs';
 import { API, eur, fullDay, hours, instant, jobNamed, mondayOf, money, plusDays, readable, refusal, shortDay, STATUS, tools, weekday } from './office-people-kit.mjs';
 import { createTimeView } from './office-people-time.mjs';
+import { createSharesView } from './office-people-shares.mjs';
 import { createWeekView } from './office-people-week.mjs';
 
-const VIEWS=[['week','Graafik'],['work','Tööaeg'],['pay','Palk ja lepingud'],['result','Päevatulemus'],['cost','Kulud'],['settings','Seadistused']];
+const VIEWS=[['week','Graafik'],['work','Tööaeg'],['share','Milleks kulus'],['pay','Palk ja lepingud'],['result','Päevatulemus'],['cost','Kulud'],['settings','Seadistused']];
 // Every section has one view; other pages open a section, not a place on a long page.
-const HOME={week:'week',work:'work',clock:'work',pay:'pay',portal:'pay',contracts:'pay',result:'result',close:'result',cost:'cost',shared:'cost',settings:'settings'};
+const HOME={week:'week',work:'work',share:'share',clock:'work',pay:'pay',portal:'pay',contracts:'pay',result:'result',close:'result',cost:'cost',shared:'cost',settings:'settings'};
 const LACKS={revenue:['müük ei ole tõendatud',null],cogs:['kaubakulu ei ole tõendatud',null],labour:['tööjõukulu','work'],rent:['rent','cost'],other:['muud kulud','cost']};
 
 export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,canClock,canContracts}) {
@@ -29,6 +30,9 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
   const editor=createShiftEditor({call,el,stateBox,button,field,errText,hold});
   const weekView=createWeekView({call,el,stateBox,button,field,errText,editor,hold});
   const timeView=createTimeView({call,el,stateBox,button,field,errText,editor,canClock,hold});
+  const sharesView=createSharesView({call,el,stateBox,button,field,errText,hold});
+  // Only one panel is open at a time, and none is left with unsaved work without a word.
+  const leave=()=>editor.close()&&sharesView.close();
   let day=null,weekDay=null,view='week',generation=0,afterSave=null,pendingOpen=null,target=null;
   const placeName=(locations,id)=>locations.find(x=>String(x.id)===String(id))?.name || id;
   const names=(people,id)=>people.find(x=>String(x.id)===String(id))?.display_name || id;
@@ -51,7 +55,7 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
     b.type='button';form.append(b,msg);return b;
   }
 
-  const DRAW={week:drawWeek,work:drawTime,pay:drawPay,result:drawResult,cost:drawCost,settings:drawSettings};
+  const DRAW={week:drawWeek,work:drawTime,share:drawShares,pay:drawPay,result:drawResult,cost:drawCost,settings:drawSettings};
 
   /** Draws the view that is chosen. A page already shown stays until the new one is ready, so nothing jumps under the hand. */
   async function render(body) {
@@ -69,7 +73,7 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
       if(shown===false||!alive())return;
       // A form that was open stays open: several costs or pay terms are entered one after another.
       if(wasView===view)for(const s of body.querySelectorAll('.people-more[open] > summary')){const again=box.querySelector('#'+s.id);if(again)again.parentElement.open=true;}
-      const kept=editor.isOpen();body.replaceChildren(header(body),box);if(kept)editor.move(box);
+      const kept=[editor,sharesView].find(p=>p.isOpen());body.replaceChildren(header(body),box);if(kept)kept.move(box);
       if(!base.people.length)box.prepend(stateBox('warning','Töötajaid pole registris. Lisa nad vaates „Töötajad“. Kulusid ja nulltööaega saab siiski kirja panna.'));
       if(afterSave){const h=box.querySelector('#people-section-'+afterSave);if(h){const n=el('p','people-saved','Salvestatud.');n.setAttribute('role','status');h.after(n);}afterSave=null;}
       if(target){const h=box.querySelector('#people-section-'+target);
@@ -82,7 +86,7 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
   }
   /** Opens a section in its own view: 'week', 'work', 'clock', 'pay', 'portal', 'contracts', 'result', 'close', 'cost', 'shared', 'settings'. */
   function show(section) {
-    if(!editor.close())return undefined;
+    if(!leave())return undefined;
     view=HOME[section]||'week';target=section===view?null:section;return root?.isConnected?hold(()=>render(root)):undefined;
   }
   function header(body) {
@@ -90,10 +94,11 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
     for(const [id,label] of VIEWS){const b=button(label,'people-view-btn','people-nav-'+id,()=>show(id));if(id===view)b.setAttribute('aria-current','page');nav.append(b);}
     head.append(nav);requestAnimationFrame(()=>{const b=nav.querySelector('[aria-current]');if(b)nav.scrollLeft=b.offsetLeft-(nav.clientWidth-b.offsetWidth)/2;});
     if(view!=='week'&&view!=='settings') {
-      const date=input('people-date','date',day);const go=d=>{if(!editor.close()){date.value=day;return undefined;}day=d;weekDay=d;return hold(()=>render(body));};
+      const date=input('people-date','date',day);const go=d=>{if(!leave()){date.value=day;return undefined;}day=d;weekDay=d;return hold(()=>render(body));};
       date.addEventListener('change',()=>{if(date.value)go(date.value);});
-      const back=button('‹','secondary-btn','people-day-prev',()=>go(plusDays(day,-1))),next=button('›','secondary-btn','people-day-next',()=>go(plusDays(day,1)));
-      back.setAttribute('aria-label','Eelmine päev');next.setAttribute('aria-label','Järgmine päev');
+      const step=n=>view==='share'?sharesView.step(day,n):plusDays(day,n);
+      const back=button('‹','secondary-btn','people-day-prev',()=>go(step(-1))),next=button('›','secondary-btn','people-day-next',()=>go(step(1)));
+      back.setAttribute('aria-label',view==='share'?'Eelmine periood':'Eelmine päev');next.setAttribute('aria-label',view==='share'?'Järgmine periood':'Järgmine päev');
       const bar=el('div','people-bar people-day-bar');bar.append(back,field('Äripäev',date),next,el('strong','people-week-label',weekday(day)+' '+shortDay(day)),
         button('Värskenda','secondary-btn','people-refresh',()=>hold(()=>render(body))));
       if(view==='pay')for(const [id,label,on] of [['portal','Telefoniligipääs',true],['contracts','Lepingud',canContracts?.()]])
@@ -109,12 +114,17 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
   async function drawWeek(box,base,alive,today) {
     if(noPlaces(box,base.locations)){box.prepend(heading('Nädalagraafik','week'));return true;}
     await weekView.render(box,{base,monday:mondayOf(weekDay),today,alive,show,refresh:()=>render(root),
-      go:d=>{if(!editor.close())return undefined;weekDay=d;return hold(()=>render(root));}});
+      go:d=>{if(!leave())return undefined;weekDay=d;return hold(()=>render(root));}});
     return true;
   }
   async function drawTime(box,base,alive) {
     if(noPlaces(box,base.locations)){box.prepend(heading('Tegelik tööaeg','work'));return true;}
     await timeView.render(box,{base,day,alive,refresh:()=>render(root)});return true;
+  }
+
+  async function drawShares(box,base,alive) {
+    if(noPlaces(box,base.locations)){box.prepend(heading('Milleks tööaeg kulus','share'));return true;}
+    await sharesView.render(box,{day,alive,refresh:()=>render(root)});return true;
   }
 
   function jobTools(box,positions) {
@@ -366,7 +376,7 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
   }
 
   return {render,show,
-    openSection:(body,section)=>{view=HOME[section]||'week';target=section;return render(body);},
+    openSection:(body,section,d=null)=>{if(d){day=d;weekDay=d;}view=HOME[section]||'week';target=section;return render(body);},
     openWork:(body,series,d)=>{day=d||day;weekDay=day;view='work';
       pendingOpen=async(box,base)=>{const {data}=await call(API+'/work?business_date='+day);const row=data.find(r=>r.series_id===series&&r.status!=='cancelled');
         if(row&&box.isConnected)editor.open({host:box,data:base,row,day,saved:()=>saved('work')});};
