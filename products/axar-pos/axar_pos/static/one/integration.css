@@ -244,8 +244,6 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .pay-hero .pay-hero-side{text-align:right;font-size:12px;color:var(--quiet);line-height:1.6}
 .method-tabs button{min-height:60px;font-size:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
 .method-tabs button span{font-size:18px}
-.change-big{display:flex;justify-content:space-between;align-items:center;background:var(--sand);border-radius:12px;padding:12px 14px;margin:0 0 6px;font-weight:800;color:var(--warn)}
-.change-big strong{font-size:26px}
 .demo-terminal{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--quiet);margin:4px 0 6px}
 .demo-terminal select{min-height:40px;border:1px solid var(--line);border-radius:12px;padding:0 8px;background:var(--white)}
 .summary-line[hidden]{display:none}
@@ -268,7 +266,6 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .people{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:0 0 14px}
 .people button{flex:none;width:48px;height:48px;border:0;border-radius:8px;background:var(--page);color:var(--brand);font-size:22px;font-weight:800}
 .people strong{min-width:96px;text-align:center;font-size:18px}
-.bill-steps{margin:0 0 10px}
 .kitchen-sent{background:var(--sand);border:1px solid var(--warn-line);border-radius:12px;padding:10px 14px;margin:10px 0;color:var(--warn);font-weight:800}
 .kitchen-sent strong{font-size:22px}
 /* Kitchen display: station filter + tags */
@@ -737,7 +734,6 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .quick-amounts button[data-note="50"]{background:var(--warn-soft);border-color:var(--warn-line)}
 .quick-amounts button[data-note="100"]{background:var(--ok-soft);border-color:var(--ok-line)}
 .quick-amounts button[data-note="200"]{background:var(--sand);border-color:var(--warn-strong)}
-.change-big{background:var(--night);color:var(--brand-soft)}.change-big strong{color:var(--mint)}
 #bill-confirm:has(small){display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;line-height:1.2}#bill-confirm small{font-size:14px;font-weight:600}
 .pay-hero{background:var(--night) linear-gradient(120deg,var(--brand),var(--night) 85%);align-items:center}.pay-hero small,.pay-hero .pay-hero-side{color:var(--brand-soft);letter-spacing:0;font-size:14px}.pay-hero>div:first-child strong,.pay-hero .pay-hero-side strong{color:var(--white)}
 #modal-content:has(>.sum-keys)>:is(.cash-hero,.bill-sums){grid-column:1/-1}
@@ -760,3 +756,22 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .product-grid:not([data-size=small]) .product.has-photo>.product-price{margin:0 -10px -7px;padding:2px 10px 7px;border-radius:0 0 12px 12px;background:#112c37e6;color:var(--mint);font-weight:800}
 .product-grid:not([data-size=small]) .product.has-photo.sold-out>.product-price{color:var(--bad-line)}
 .product.has-photo.sold-out .tile-photo{filter:grayscale(1)}
+
+/* A part of the bill: everything on one screen. Left what is still to pay, right what goes back; the two sums side by side. */
+.pay-hero .pay-hero-back{text-align:right}.pay-hero:has(.pay-hero-back) :is(.pay-hero-back strong,#bill-remaining){display:block;font-size:30px;line-height:1.15;letter-spacing:-.03em;font-variant-numeric:tabular-nums}.pay-hero .pay-hero-back strong{color:var(--mint)}
+.pay-hero:has(.pay-hero-back) .pay-hero-side{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:0 16px;text-align:left}
+.dialog:has(.bill-fields) .pay-hero{margin:0;gap:4px 12px;padding:12px 18px}.dialog:has(.bill-fields) .bill-sums{margin:8px 0}.dialog:has(.bill-fields) .split-how{margin:0 0 8px}
+.dialog:has(.bill-fields) .method-tabs{margin:0}.dialog:has(.bill-fields) .method-tabs button{min-height:52px;min-width:0;padding:4px;flex-direction:row;gap:6px}
+.dialog:has(.bill-fields) #dialog-title{font-size:22px;margin:0 0 4px}.dialog:has(.bill-fields) #dialog-title+p.muted{margin:0}
+.bill-fields .form-row{margin:8px 0;gap:4px}.bill-fields .form-row label{margin:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bill-fields input{width:100%;margin:0}
+.bill-fields .quick-amounts{margin:0;gap:6px}.bill-fields .quick-amounts .sum{white-space:nowrap}.bill-fields .quick-amounts button:first-child{grid-column:auto}
+.pay-hero .pay-hero-side[hidden]{display:none}
+.bill-fields.two{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px}.bill-fields.two>div,.bill-fields.two>div>.quick-amounts{display:contents}.bill-fields.two .form-row{grid-column:span 6;margin:8px 0 0}
+.bill-fields.two .quick-amounts button{order:1;grid-column:span 3;margin:0;padding:4px;white-space:nowrap}.bill-fields.two .quick-amounts button:first-child{grid-column:span 6}.bill-fields.two>div:first-child:not(:has(.quick-amounts))~div .quick-amounts button:first-child{grid-column:1/-1}
+.dialog:has(.bill-fields) .form-row label{font-size:14px;margin:0}
+.dialog:has(.bill-fields) .dialog-error{margin:6px 0}.dialog:has(.bill-fields) :is(.form-row,p.muted,.demo-terminal){margin:8px 0;gap:4px}.dialog:has(.bill-fields) #bill-customer{margin:0}
+.dialog:has(.bill-fields) .people{margin:8px 0 0;flex-wrap:nowrap}.dialog:has(.bill-fields) .people strong{white-space:nowrap}.dialog:has(.bill-fields) .people .muted{flex:1 1 0;min-width:0;margin:0;text-align:right}
+#modal-content:has(>.sum-keys)>#dialog-title,#modal-content:has(>.sum-keys)>#dialog-title+.muted{grid-column:1/-1}
+@media(max-width:640px){.dialog:has(.bill-fields) #dialog-title{font-size:18px}.pay-hero:has(.pay-hero-back) :is(.pay-hero-back strong,#bill-remaining){font-size:26px}#bill-confirm small{font-size:13px}#bill-confirm:has(small){padding-inline:4px}.bill-fields.two .form-row label{font-size:13px;letter-spacing:-.02em}.dialog:has(.bill-fields) .method-tabs button{flex-direction:column;gap:0;font-size:14px}.bill-fields.two .quick-amounts button{padding:2px;font-size:13px;letter-spacing:-.02em}}
+@media(max-width:640px) and (max-height:760px){.overlay:has(.bill-fields){padding:8px}.overlay:has(.bill-fields) .dialog{max-height:calc(100dvh - 16px);padding:14px 16px}.dialog:has(.bill-fields) #dialog-title{font-size:16px}.dialog:has(.bill-fields) .close-modal{top:6px;right:8px}.dialog:has(.bill-fields) .pay-hero{padding:8px 14px}.dialog:has(.bill-fields) .bill-sums{margin:6px 0}.dialog:has(.bill-fields) .split-how{margin:0 0 6px}.dialog:has(.bill-fields) .dialog-error{margin:2px 0}.dialog:has(.bill-fields) :is(.form-row,p.muted,.demo-terminal){margin-block:6px}}
+
