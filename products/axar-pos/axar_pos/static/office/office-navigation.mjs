@@ -11,6 +11,7 @@ const sections = [
     ['open-bills', 'Avatud arved', 'Maksmata arved; Avatud lauad'],
     ['receivables', 'Ülekandearved ja laekumised', 'Ülekanded; Ülekandega arved; Laekumised'],
     ['shifts', 'Kassavahetused', 'Vahetused'],
+    ['month', 'Raamatupidaja kuu', 'Kuu kokkuvõte; Käibemaks'],
     ['losses', 'Müügikaod', 'Kaod; Tagastused ja kaod'],
   ]],
   ['Catering', 'cloche', 'Peoteenindus', [

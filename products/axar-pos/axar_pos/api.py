@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, combos, discounts, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, product_overview, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, time_prices, today as today_page
+from . import __version__, accounting_month, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, combos, discounts, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, product_overview, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, time_prices, today as today_page
 from . import setup as first_run
 from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer, catering_offers, open_bills
 from .config import Settings
@@ -3509,6 +3509,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = settings.clock()
         day = business_date or services.business_date_for(now, settings)
         return people_admin.day_profit(s, who.tenant_id, day, now, settings)
+
+    @app.get("/api/v1/admin/accounting-month")
+    def admin_accounting_month(who: Who, s: Db, month: Annotated[str, Query(min_length=7, max_length=7)],
+                               fmt: Annotated[str | None, Query(alias="format")] = None):
+        """VAT of the sales and purchases of one month, the supplier papers behind it and what is still open.
+        ``format=csv`` gives the papers as a file. The whole company, so not for the manager of one place. Read-only."""
+        auth.require_admin(who)
+        if fmt is not None and fmt != "csv":
+            raise HTTPException(422, "format must be csv")
+        now = settings.clock()
+        try:
+            first, last = accounting_month.month_days(month)
+        except ValueError:
+            raise HTTPException(422, "month must be YYYY-MM") from None
+        if first > services.business_date_for(now, settings):
+            raise HTTPException(422, "the month has not begun")
+        if s.get_bind().dialect.name == "postgresql":          # one committed snapshot, as in the sales report
+            s.rollback()
+            s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        data = accounting_month.month(s, who.tenant_id, first, last, now, settings)
+        if fmt == "csv":
+            return Response(content=accounting_month.purchases_csv(data), media_type="text/csv; charset=utf-8",
+                            headers={"Content-Disposition": f'attachment; filename="ostuarved-{month}.csv"'})
+        return data
 
     @app.get("/api/v1/admin/sales-report")
     def admin_sales_report(who: Who, s: Db, date_from: date | None = None, date_to: date | None = None,

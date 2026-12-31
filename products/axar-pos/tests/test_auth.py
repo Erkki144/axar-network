@@ -826,6 +826,8 @@ def test_sales_report_is_back_office_only_and_a_place_manager_sees_only_their_pl
     assert {p["location_id"] for p in own["by_place"]} == {shop["loc"]}
     assert own["totals"]["sale_count"] == 1 and everything["totals"]["sale_count"] == 2
     assert mgr.get(f"{path}?location_id={l2}").status_code == 403
+    books = "/api/v1/admin/accounting-month?month=2026-03"                               # the month of the whole company
+    assert [who.get(books).status_code for who in (shop["adm"], mgr, till2)] == [200, 403, 403]
     assert "Liis" in [p["name"] for p in everything["by_person"]]                        # a name, not an id
 
 

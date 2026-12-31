@@ -112,6 +112,7 @@ const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, who
   at: (tab, id, label) => saidAt('inventory', tab, id, label) });
 const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
   openStock: (look) => { toInventory('stock', look); },
+  openPurchases: () => toInventory('invoices'),
   recipePanel: (...a) => inventoryUi.recipePanel(...a),
   at: (tab, id, label, instead) => saidAt('office', tab, id, label, instead),
   rendered: () => live.clear(),
