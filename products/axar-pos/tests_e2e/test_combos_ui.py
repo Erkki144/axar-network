@@ -193,6 +193,31 @@ def test_sold_out_soup_greys_the_combo_and_a_choice(browser, server, lunch, snac
     p.close()
 
 
+def test_an_open_window_of_choices_learns_that_something_ran_out(browser, server, snack):
+    """The answer to the mark comes after the window was opened; then somebody else marks at another till, and takes it back."""
+    p = start(browser, server)
+    p.evaluate("""() => { const f = window.fetch; window.fetch = async (...x) => { const r = await f(...x);
+        if (String(x[0]).includes('/sold-out')) await new Promise((k) => { window.letGo = k; }); return r; }; }""")
+    p.click("#sold-out-mode")
+    p.locator('#product-grid .product[data-product]', has_text="Mineraalvesi 0,5 l").click()
+    p.wait_for_function("Boolean(window.letGo)")
+    p.click("#sold-out-mode")
+    tap(p, "Amps")
+    water = p.locator("#modal .variant-option", has_text="Mineraalvesi")
+    expect(water).to_be_enabled()                                       # not known yet
+    p.evaluate("window.letGo()")
+    expect(water).to_be_disabled()
+    expect(water).to_contain_text("OTSAS")
+    till = next(x["id"] for x in second(server, "GET", "/api/v1/registers"))
+    coffee = p.locator("#modal .variant-option", has_text="Kohv")
+    for out in (True, False):
+        second(server, "PUT", f"/api/v1/registers/{till}/sold-out", {"product_id": dish(server, "Kohv")["id"], "sold_out": out})
+        expect(coffee).to_be_disabled(timeout=15000) if out else expect(coffee).to_be_enabled(timeout=15000)
+    coffee.click()
+    total(p, "5,99 €")
+    p.close()
+
+
 def test_a_table_bill_whole_way(browser, server, lunch, snack):
     """Two guests: the kitchen gets the soup, one combo is split off with all its parts, another ends by a void."""
     p = start(browser, server, (1024, 768))
