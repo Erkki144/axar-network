@@ -8,7 +8,7 @@
 // - Deactivating a product never changes stock.
 // This module only shows server answers and sends the manager's choices.
 import { createFileBox } from './file-box.mjs';
-import { codesOf, enterPresses, scanCodes, wrongField } from './fill.mjs';
+import { codesOf, createKeptForms, enterPresses, scanCodes, wrongField } from './fill.mjs';
 import { typedMoment, when } from '../one/dates.mjs';
 import { saveBar } from './save-bar.mjs';
 import { createProductLook } from './product-look.mjs';
@@ -120,6 +120,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
   const courseText = (n) => (n > 1 ? `${n}. käik` : 'kohe');
   const givenText = (f) => [f?.tax && taxText(f.tax), f?.station && stationText(f.station)].filter(Boolean).join(' · ');
 
+  const forms = createKeptForms(el);                 // a group being written waits for the person
   let drawn = 0; let page = null;                    // the newest redraw wins; ``page`` is where it goes
   async function render(body) {
     const turn = ++drawn; page = body;
@@ -312,7 +313,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     if (mayAct) {
       const det = el('details', 'new-item'); det.id = 'group-new'; det.open = !!st.groupNew;
       det.addEventListener('toggle', () => { st.groupNew = det.open; if (det.open) det.querySelector('#group-submit').scrollIntoView({ block: 'nearest' }); });
-      det.append(el('summary', null, 'Uus rühm'), groupForm(body, null)); left.append(det);
+      det.append(el('summary', null, 'Uus rühm'), forms.form('uus', () => groupForm(null), () => render(page))); left.append(det);
     }
     const wrap = el('div', 'grp-wrap'); wrap.append(left, pane); box.append(wrap);
     search();
@@ -346,9 +347,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
   /** Another group is drawn at once from what is known: a button of the group that was left can not be pressed.
    *  A new group half typed and an open product card stay. */
   function redraw(body) {
-    const old = body.querySelector('#cat-products'); const typing = old.querySelector('#group-new');
-    const box = productsBox(body); old.replaceWith(box);
-    if (typing) box.querySelector('#group-new').replaceWith(typing);
+    body.querySelector('#cat-products').replaceWith(productsBox(body));
     if (st.product) openProduct(body, st.product, { keep: true });
   }
 
@@ -384,7 +383,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     const up = button('↑ Ettepoole', 'secondary-btn', 'group-up', shift(-1)); const down = button('↓ Tahapoole', 'secondary-btn', 'group-down', shift(1));
     up.disabled = at < 1; down.disabled = at < 0 || at >= shown.length - 1;
     acts.append(edit, ...(shown.length > 1 ? [up, down] : []));
-    return [about, acts, ...(st.group === g.id ? [groupForm(body, g)] : [])];
+    return [about, acts, ...(st.group === g.id ? [forms.form(g.id, () => groupForm(g), () => render(page))] : [])];
   }
 
   /** Headings the till took from an older version: words on products, which cannot be ordered, renamed or filled. */
@@ -927,7 +926,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     return { box, groups, start };
   }
 
-  function groupForm(body, g) {
+  function groupForm(g) {
     const pre = g ? 'gedit' : 'group';
     const wrap = el('div'); wrap.id = `${pre}-form`;
     const name = el('input'); name.id = `${pre}-name`; name.maxLength = 100; name.value = g?.name || ''; name.autocomplete = 'off';
@@ -961,11 +960,11 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
       try {
         if (g) {
           await call(`/api/v1/catalog/groups/${g.id}`, { method: 'PUT', body: { ...values(), sort: g.sort, active: active.checked } });
-          st.group = null; announce(`Rühm ${name.value.trim()} salvestati`); await render(body);
+          forms.drop(g.id); st.group = null; announce(`Rühm ${name.value.trim()} salvestati`); await render(page);
         } else {
           await call('/api/v1/catalog/groups', { method: 'POST', body: values() });
-          st.groupNew = true; announce(`Rühm ${name.value.trim()} lisati`); await render(body);
-          body.querySelector('#group-name')?.focus();
+          forms.drop('uus'); st.groupNew = true; announce(`Rühm ${name.value.trim()} lisati`); await render(page);
+          page.querySelector('#group-name')?.focus();
         }
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
@@ -975,7 +974,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     wrap.append(form);
     if (g) { const l = el('label', 'cat-check'); l.append(active, el('span', null, 'Kasutusel')); wrap.append(l); }
     wrap.append(saveBar(go), msg);
-    return wrap;
+    return forms.watch(g?.id ?? 'uus', wrap, () => JSON.stringify([name.value, parent.value, tax.value, station.value, course.value, off.value, active.checked]));
   }
 
   function listsBox(body, outlets) {
@@ -1017,5 +1016,5 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
   /** A press in the menu: the list, unless the open card holds something typed and not saved. */
   function toList() { if (!st.card?.fields.some((f) => f.now() !== f.was)) show(null); }
 
-  return { render, show, toList, openId };
+  return { render, unfinished: forms.any, show, toList, openId };
 }

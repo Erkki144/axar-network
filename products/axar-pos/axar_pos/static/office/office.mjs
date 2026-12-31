@@ -744,8 +744,9 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   }
 
   // What others change (office-live.mjs): a view that is only read can read itself again.
+  const waiting = { catering: cateringUi, combos: combosUi, discounts: discountsUi };      // a form there waits by itself
   const reading = { today: todayUi, sales: salesUi, 'open-bills': openBillsUi };
   const live = { tab: () => st.tab, reads: () => Boolean(reading[st.tab]) && !needsLogin(), redraw: () => render(root),
     reread: () => { const body = root?.querySelector('#office-body'); return body ? reading[st.tab]?.reread(body) : null; } };
-  return { render, views, can, unfinished: (tab) => tab === 'catering' && cateringUi.unfinished(), choose, forget, ...live, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
+  return { render, views, can, unfinished: (tab) => Boolean((tab === 'catalog' ? catalogUi : waiting[tab])?.unfinished()), keeps: () => st.tab in waiting, choose, forget, ...live, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
 }
