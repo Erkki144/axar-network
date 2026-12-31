@@ -9,8 +9,8 @@ import { DOING } from './office-people-shares.mjs';
 
 const P = '/api/v1/admin/catering/drafts';
 
-export function createWorkDone({ call, el, stateBox, button, field, errText, ownsPay }, { today, openShares }) {
-  const box = el('section', 'catering-done'); box.id = 'catering-done'; box.hidden = true; box.setAttribute('aria-label', 'Tegelik töö ja kulud');
+export function createWorkDone({ call, el, stateBox, button, field, errText, ownsPay }, { today, openShares, place }) {
+  const box = el('section', 'catering-card catering-done'); box.id = 'catering-done'; box.hidden = true; box.setAttribute('aria-label', 'Tegelik töö ja kulud');
   let turn = 0; let shown = null; const tools = { call, el, stateBox, button, field, errText };
   const saved = (r) => { if (box.isConnected) { turn += 1; draw(r); } };
   const costs = createCosts(tools, { today, saved });
@@ -36,6 +36,7 @@ export function createWorkDone({ call, el, stateBox, button, field, errText, own
 
   function draw(r) {
     const any = r.paid_seconds != null; const told = r.goods.took || r.costs.some((c) => c.done_cents != null); const over = r.event_date <= today;
+    place(over);
     costs.draw(r); goods.draw(r); box.hidden = false;
     if (!any && !told && !r.to_review.length && !over) { box.replaceChildren(goods.box, costs.box); return; }        // ahead of the day only goods and a bill can come
     box.replaceChildren(el('h2', 'today-title', any ? `Tegelik töö · ${hours(r.paid_seconds)}` : 'Tegelik töö ja kulud'));
@@ -44,7 +45,7 @@ export function createWorkDone({ call, el, stateBox, button, field, errText, own
       const crew = el('ul', 'catering-crew');
       for (const c of r.crew) { const li = el('li'); li.append(el('span', null, c.staff || '—'), el('span', 'num', hours(c.seconds))); crew.append(li); }
       box.append(crew);
-    } else if (!r.to_review.length) box.append(el('p', 'muted', 'Kellegi tööaega ei ole selle sündmuse alla kirjutatud.'));
+    } else if (!r.to_review.length) box.append(el('p', 'muted', `Kellegi tööaega ei ole selle sündmuse alla kirjutatud.${ownsPay?.() ? '' : ' Selle kirjutab omanik.'}`));
     if (r.to_review.length) box.append(stateBox('warning', `Tööaega parandati pärast jaotamist, seda siin ei arvestata: ${
       r.to_review.map((x) => `${x.staff || '—'} ${shortDay(x.business_date)}`).join(', ')}. Jaga see tööaeg uuesti.`));
     if (r.pay_missing) box.append(stateBox('warning', 'Tegelikku tööjõukulu ei saa öelda: mõnel töötajal puudub palgatingimus.'));

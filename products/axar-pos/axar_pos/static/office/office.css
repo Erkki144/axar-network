@@ -911,9 +911,9 @@ td > .cnt-at { margin-left: 8px; }
 .catering-figures { margin: 0; }
 .catering-figures > div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid var(--line); }
 .catering-figures dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
-.catering-done { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.catering-done { display: grid; gap: 10px; }
 .catering-done h2, .catering-done p { margin: 0; }
-.catering-compare { width: 100%; border-collapse: collapse; }
+.catering-compare { width: 100%; max-width: 560px; border-collapse: collapse; }
 .catering-compare th, .catering-compare td { padding: 5px 0; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
 .catering-compare th { font-weight: 400; }
 .catering-compare td { font-weight: 700; }

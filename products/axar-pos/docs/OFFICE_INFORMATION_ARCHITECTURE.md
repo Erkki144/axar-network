@@ -36,3 +36,9 @@ The actual Office menu previously put people beside physical equipment and both 
 - A combo, a discount and a product group half written wait as they are, one per record (`createKeptForms` in `fill.mjs`); the menu says "pooleli", the form says that it is not saved, "Alusta uuesti" gives it up. A new form of this kind takes the same helper.
 - Signing out, or another person signing in, starts a new office: nothing unsaved is carried over.
 - Not covered yet: a reload loses unsaved work; the AI paper-receiving wizard loses what was typed when its view is left.
+
+## The day of an event, and who signs in next (#415, 31.12)
+
+- From its day on, what an event really took (hours, goods, bills) stands right under its name; before it, after the menu and the planned costs. It used to be the last thing inside the price panel, which scrolls by itself on a computer: nobody saw it without looking for it.
+- Whoever runs the place writes goods and bills; working time is written by the owner, and the event says so.
+- After signing out the next person starts from the first view, not from the last person's.
