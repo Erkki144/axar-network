@@ -58,7 +58,7 @@ def test_a_tap_while_the_price_is_on_its_way_opens_the_payment(tablet, server):
     expect(tablet.locator("#tender-input")).to_have_count(0)  # nothing opens on a stale price
     release()
     expect(tablet.locator("#tender-input")).to_be_visible()   # was: the tap was lost
-    expect(tablet.locator("#modal .amount").first).to_contain_text("6,30")   # 2,50 + 3,80 from the server
+    expect(tablet.locator("#payment-due")).to_contain_text("6,30")   # 2,50 + 3,80 from the server
     expect(tablet.locator("#pay-button")).to_have_attribute("aria-busy", "false")
 
 
