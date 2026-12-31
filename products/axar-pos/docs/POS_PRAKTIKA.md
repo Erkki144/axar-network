@@ -567,3 +567,10 @@ Eeskuju: [Odoo restoran](https://www.odoo.com/documentation/20.0/applications/sa
 - **Kes ei näe:** telefon (seal on süsteemi numbrid) ja hiirega arvuti. Kes sisestab PIN-i ekraanil, saab klahvid ka siis, kui arvuti puuteekraanist ei teata.
 - **Skanner** ei muuda ka siin ühtegi summat.
 - **Piir:** kitsas osamakse aknas tuleb lahtrini „Kliendilt saadud“ kerida.
+
+### 4.21 Makse aken: mis võtta ja mis tagasi anda (31.12)
+
+- **Kõige suuremalt** on „Tasuda“ ja „Tagasi“, kõrvuti ühel tumedal ribal. Enne oli tagastusraha akna kõige väiksem rida.
+- **Osamakse:** tagastus on ka nupul („Võta sularaha 5,00 € · tagasi 15,00 €“), sest pikas aknas võib rida olla keritud.
+- **Kupüürid:** pakutud summa, mis on üks rahatäht, on selle tähe värvi (5, 10, 20, 50, 100, 200 €). 15 € ei ole.
+- **Makse kinnitatud:** tagastus suurelt, linnuke, tellimuse number nagu pilet, tšekk nagu paber. „Järgmine klient“ ei liigu.
