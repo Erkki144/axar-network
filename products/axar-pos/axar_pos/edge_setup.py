@@ -31,17 +31,18 @@ import logging
 import os
 import secrets
 import threading
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 from typing import Callable
 from zoneinfo import ZoneInfo
 
+from cryptography.exceptions import InvalidTag
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from . import auth, authority, combos, discounts, edge_sync, journal, sync, time_prices
+from . import auth, authority, combos, discounts, edge_sync, journal, local_key, sync, time_prices
 from .models import (Device, DeviceInbox, Location, PosSettings, PriceList, PriceVersion, Product, ProductBarcode, ProductExtra,
                      ProductGroup, Register, Sale, TaxRate, Tenant)
 from .services import Conflict, DomainError
@@ -186,6 +187,14 @@ def package(s: Session, device: Device, settings) -> dict:
 # ------------------------------------------------------------- edge: the file
 
 
+_NOT_IN_FILE = ("path", "local_key")
+_SEAL = "axar till identity v1"
+
+
+def _box(key: bytes) -> auth.SecretBox:
+    return auth.SecretBox(base64.urlsafe_b64encode(local_key.derived(key, "identity")).decode())
+
+
 @dataclass
 class State:
     """The node's own secrets and what the centre told it (AXAR_POS_EDGE_STATE)."""
@@ -196,6 +205,7 @@ class State:
     device_id: str | None = None
     central_public_key: str | None = None
     rules: dict | None = None
+    local_key: bytes | None = field(default=None, repr=False)     # with it the file is written only encrypted (F204)
 
     def save(self) -> None:
         """All or nothing, readable only by the till's own user."""
@@ -204,32 +214,46 @@ class State:
         tmp.unlink(missing_ok=True)
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({k: v for k, v in asdict(self).items() if k != "path"}, f)
+            said = json.dumps({k: v for k, v in asdict(self).items() if k not in _NOT_IN_FILE})
+            f.write(said if self.local_key is None
+                    else json.dumps({"sealed": _box(self.local_key).seal(said, _SEAL)}))
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
 
 
-def _new_state(path: str) -> State:
-    st = State(path=path, secret_key=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
+def _new_state(path: str, key: bytes | None = None) -> State:
+    st = State(path=path, local_key=key, secret_key=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
                device_token=auth.token())
     st.save()
     return st
 
 
-def load(path: str) -> State:
+def load(path: str, key: bytes | None = None) -> State:
     """The node's file; made on the first start. A damaged one is never replaced:
     the till's identity is in it."""
     if not Path(path).exists():
-        return _new_state(path)
+        return _new_state(path, key)
     try:
-        st = State(path=path, **json.loads(Path(path).read_text(encoding="utf-8")))
+        said = json.loads(Path(path).read_text(encoding="utf-8"))
+        sealed = "sealed" in said
+        if sealed:
+            if key is None:
+                raise local_key.LocalKeyError(f"AXAR_POS_EDGE_STATE ({path}) is encrypted; set {local_key.ENV} to its key file")
+            try:
+                said = json.loads(_box(key).open(said["sealed"], _SEAL))
+            except InvalidTag:
+                raise local_key.LocalKeyError(f"the key in {local_key.ENV} does not open AXAR_POS_EDGE_STATE ({path}): it "
+                                              "is another till's key, or the file is damaged. Do not delete it") from None
+        st = State(path=path, local_key=key, **said)
         if not isinstance(st.secret_key, str) or not isinstance(st.device_token, str):
             raise ValueError("no identity in it")
         auth.SecretBox(st.secret_key)
     except (ValueError, TypeError) as e:
         raise RuntimeError(f"AXAR_POS_EDGE_STATE ({path}) is damaged; restore it from a backup. It holds this "
                            "till's identity, so it is not made again by itself") from e
+    if key is not None and not sealed:
+        st.save()                                   # from before the key
     return st
 
 
@@ -256,7 +280,7 @@ def restore(settings, factory) -> None:
         os.replace(st.path, kept)
         log.error("this till's database is gone; it must be set up again as a new device. The old identity is kept "
                   "in %s: put it back if the database is found", kept)
-        fresh = _new_state(st.path)
+        fresh = _new_state(st.path, st.local_key)
         settings.edge_state = fresh
         settings.secret_key = fresh.secret_key
         settings.central_sync = settings.central_sync_for(fresh.device_token) if settings.central_sync_for else None

@@ -18,12 +18,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
     AXAR_POS_PG_BIN=/opt/pg16/bin AXAR_POS_PROFILE=pilot
 COPY --from=pgclient /opt/pg16 /opt/pg16
 WORKDIR /app
-COPY requirements.txt .
+# Only the exact files of the lock (F206); --only-binary: no build step that would fetch unlisted tools.
+COPY requirements.lock .
 # Optional: behind a TLS-inspecting company proxy pass its CA as a build secret
 #   docker build --secret id=pip_ca,src=/path/ca.crt ...   (never stored in the image)
 RUN --mount=type=secret,id=pip_ca,required=false \
     if [ -f /run/secrets/pip_ca ]; then export PIP_CERT=/run/secrets/pip_ca; fi; \
-    pip install --no-compile -r requirements.txt
+    pip install --no-compile --require-hashes --only-binary :all: -r requirements.lock
 COPY alembic.ini ./
 COPY axar_pos ./axar_pos
 COPY scripts ./scripts

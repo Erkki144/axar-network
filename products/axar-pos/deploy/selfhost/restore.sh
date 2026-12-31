@@ -3,6 +3,7 @@
 # Puts one backup in place of the current data and starts AXAR again. The current database is not
 # deleted: it stays on the server as axar_before_<time>. If the backup cannot be restored, or is not
 # table by table what was backed up, the current database is put back.
+#   AXAR_PLAIN_BACKUP=1 ./restore.sh ...   takes a backup from before AXAR_BACKUP_KEY was set
 set -eu
 cd "$(dirname "$0")"
 dc() { docker compose ${AXAR_COMPOSE_ARGS:-} --profile tools "$@"; }
@@ -19,7 +20,8 @@ dc up -d --no-build --wait --wait-timeout "${AXAR_WAIT:-120}" db
 dc stop app
 leave
 admin -c "ALTER DATABASE axar RENAME TO $kept" -c "CREATE DATABASE axar" -c "GRANT CONNECT ON DATABASE axar TO axar_app"
-if dc run --rm backup restore --dump "/backups/$name" && dc run --rm backup verify --dump "/backups/$name"; then
+plain=${AXAR_PLAIN_BACKUP:+--allow-plain}
+if dc run --rm backup restore --dump "/backups/$name" $plain && dc run --rm backup verify --dump "/backups/$name" $plain; then
   start
   echo "restored: $name. The data of before is kept as the database $kept."
   exit 0

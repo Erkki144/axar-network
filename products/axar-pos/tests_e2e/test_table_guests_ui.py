@@ -113,4 +113,5 @@ def test_many_tables_open_by_number(browser, server):
     expect(nr).to_have_value("")
     nr.fill("terrass 02"); nr.press("Enter")                                           # only one: straight there
     expect(p.locator("#basket-title")).to_have_text("Terrass 02 · arve")
+    p.unroute_all(behavior="wait")      # a refresh still inside ``many`` would fail in the next test (#429 CI, 30.12)
     p.close()

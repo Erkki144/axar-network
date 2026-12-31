@@ -7,4 +7,5 @@ psycopg[binary]==3.2.3
 alembic==1.14.0
 argon2-cffi==23.1.0
 cryptography==50.0.2
+sqlcipher3==0.7.0      # a till's own database, encrypted (AXAR_POS_LOCAL_KEY_FILE)
 httpx==0.28.1
