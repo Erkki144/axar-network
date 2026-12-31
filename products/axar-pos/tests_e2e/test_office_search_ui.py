@@ -29,12 +29,18 @@ def test_a_view_is_found_by_its_name_and_by_what_is_done_there(page):
     expect(hit(page, "Vaated", "Retseptid")).to_be_visible()
     page.keyboard.press("ArrowDown")
     page.keyboard.press("Enter")
-    expect(page.locator('[data-tab="recipes"]')).to_have_attribute("aria-selected", "true")
+    expect(page.locator('[data-tab="recipes"]')).to_have_attribute("aria-current", "page")
     expect(page.locator("#office-search")).to_have_value("")
     expect(page.locator("#office-search-hits")).to_be_hidden()
     page.fill("#office-search", "köögid")
     hit(page, "Vaated", "Köögid").click()
-    expect(page.locator("#office-tab-kitchens")).to_have_attribute("aria-selected", "true")
+    expect(page.locator("#office-tab-kitchens")).to_have_attribute("aria-current", "page")
+    # Generic cost lookup stays on recipe costing, while event work is discoverable.
+    for term in ("sündmus", "kalkulatsioon", "menüümeister", "Sündmused ja kalkulatsioonid"):
+        page.fill("#office-search", term)
+        expect(hit(page, "Vaated", "Sündmused ja kalkulatsioonid")).to_be_visible()
+        hit(page, "Vaated", "Sündmused ja kalkulatsioonid").click()
+        expect(page.locator("#office-tab-catering")).to_have_attribute("aria-current", "page")
 
 
 def test_a_product_goods_a_till_and_an_invoice_open_where_they_are(page):
@@ -42,25 +48,25 @@ def test_a_product_goods_a_till_and_an_invoice_open_where_they_are(page):
     sold(srv)
     product, till = srv.api("/api/v1/products")[0], srv.api("/api/v1/registers")[0]
     start(page)
-    page.click("#area-inventory")
+    page.click('[data-tab="invoices"]')
     add_goods(page, "Jahu", "Kartul")
     page.fill("#office-search", product["name"])
     hit(page, "Tooted", product["name"]).first.click()
-    expect(page.locator("#office-tab-catalog")).to_have_attribute("aria-selected", "true")
+    expect(page.locator("#office-tab-catalog")).to_have_attribute("aria-current", "page")
     expect(page.locator("#card-name")).to_have_value(product["name"])
     page.fill("#office-search", "kartul")
     hit(page, "Laokaubad", "Kartul").click()
     expect(page.locator("tr[data-item]")).to_have_count(1)
     expect(page.locator("tr[data-item]")).to_contain_text("Kartul")
     page.fill("#office-search", till["code"])
-    hit(page, "Kohad ja kassad", till["name"]).first.click()
+    hit(page, "Müügikohad ja kassad", till["name"]).first.click()
     expect(page.locator(f'[data-register="{till["code"]}"]')).to_be_focused()
     page.fill("#office-search", "1")
     expect(page.locator("#office-search-hits")).to_be_hidden()               # one sign is not a question yet
     page.fill("#office-search", "#1")
-    hit(page, "Arved", "#1").click()
+    hit(page, "Müügiarved", "#1").click()
     expect(page.locator("#invoices-search")).to_have_value("1")
-    expect(page.locator("#office-tab-invoices")).to_have_attribute("aria-selected", "true")
+    expect(page.locator("#office-tab-invoices")).to_have_attribute("aria-current", "page")
 
 
 def test_only_the_last_question_is_answered_and_a_lost_one_is_said(page):
@@ -96,3 +102,23 @@ def test_the_answers_fit_the_screen(page, width):
     import os
     if os.environ.get("AXAR_SHOTS"):
         page.screenshot(path=f"{os.environ['AXAR_SHOTS']}/search-{width}.png")
+
+
+def test_personnel_is_a_distinct_domain_and_workflows_are_searchable(page):
+    start(page)
+    expect(page.locator(".menu-group strong")).to_have_text(
+        ["Müük ja finantsid", "Tooted ja retseptid", "Ladu", "Personal", "Müügikohad ja seadmed", "Süsteem ja seadistused"]
+    )
+    for term, label, tab in [
+        ("graafik", "Meeskond ja graafikud", "team-board"),
+        ("päevatulemus", "Tööaeg ja töötasu", "people-costs"),
+        ("müügiarve", "Müügiarved", "invoices"),
+        ("kassavahetus", "Kassavahetused", "shifts"),
+    ]:
+        page.fill("#office-search", term)
+        page.locator(".search-hit").filter(has=page.get_by_text(label,exact=True).and_(page.locator("strong"))).click()
+        expect(page.locator("#office-tab-" + tab)).to_have_attribute("aria-current", "page")
+    page.fill("#office-search", "ostuarve")
+    hit(page, "Vaated", "Ostuarved").click()
+    expect(page.locator('[data-tab="invoices"]')).to_have_attribute("aria-current", "page")
+    expect(page.locator('[data-tab="invoices"]')).to_have_text("Ostuarved")

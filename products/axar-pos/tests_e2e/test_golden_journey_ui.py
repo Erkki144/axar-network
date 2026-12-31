@@ -179,6 +179,7 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         # ---------------------------------------------------------------- 4. products and prices
         _new_product(office, "SUPP", "Päevasupp", "5,90", "kitchen")
         _new_product(office, "KOHV", "Kohv", "2,50", "bar")
+        office.click("#office-tab-catalog")                                          # the new product's card gives way to the list
         office.fill("#cat-search", "Kohv")
         office.locator(".cat-open", has_text="Kohv").first.click()
         for label, price in (("tavaline", "2,50"), ("kaerapiim", "3,00")):
@@ -215,7 +216,7 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         mart_office.context.close()
 
         # ---------------------------------------------------------------- 5. stock and recipes
-        office.click("#area-inventory")
+        office.click('[data-tab="invoices"]')
         _invoice(office, "A-1", "Kartul", "kg", "10", "50,00", new_supplier=True)
         _invoice(office, "A-2", "Kaerajook", "l", "4", "10,00")
         office.click('[data-tab="production"]')
@@ -293,7 +294,7 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         # ---------------------------------------------------------------- 10. blind count and accounting CSV
         # The production batch yielded 10 portions; three were sold (the
         # refunded serving was written off). Only six are physically left.
-        office.click("#area-inventory")
+        office.click('[data-tab="invoices"]')
         office.click('[data-tab="counts"]')
         office.fill("#cnt-note", "Vahetuse lõpu inventuur")
         office.click("#cnt-new")
@@ -316,7 +317,7 @@ def test_owner_runs_a_whole_day_from_an_empty_install(browser, tmp_path):
         expect(heading).to_contain_text("Kinnitatud")
         expect(summary).to_contain_text("puudujääk 1,00")
 
-        office.click("#area-office")
+        office.click("#office-tab-today")
         office.click("#office-tab-invoices")
         expect(office.locator("#invoice-log > li")).to_have_count(2)
         refunded = office.locator("#invoice-log > li", has_text="Osaliselt tagastatud")

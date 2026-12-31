@@ -1,3 +1,4 @@
+import { officeLabel } from './office-navigation.mjs';
 // AXAR ONE — office: losses of a period (button audit G9).
 //
 // Two kinds of loss are recorded at the till with a reason and an approver:
@@ -11,7 +12,7 @@ import { formatEuro } from '../one/format.mjs';
 
 const VOID_ET = { CUSTOMER_CHANGED: 'Klient loobus', KITCHEN_ERROR: 'Köök tegi vea', WRONG_ITEM: 'Vale toode', OTHER: 'Muu põhjus' };
 
-export function createLossesOffice({ call, el, stateBox, button, field, errText }) {
+export function createLossesOffice({ call, el, stateBox, button, field, errText, openInvoice }) {
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
   const st = { from: null, to: null };
 
@@ -29,7 +30,7 @@ export function createLossesOffice({ call, el, stateBox, button, field, errText 
       button('Eile', 'secondary-btn', 'losses-yesterday', () => set(shift(today, -1), shift(today, -1))),
       button('7 päeva', 'secondary-btn', 'losses-week', () => set(shift(today, -6), today)),
       button('See kuu', 'secondary-btn', 'losses-month', () => set(`${today.slice(0, 8)}01`, today)));
-    body.replaceChildren(el('div', 'section-label', 'Kaod'),
+    body.replaceChildren(el('div', 'section-label', officeLabel('losses')),
       el('p', 'muted', 'Maha kantud tagastused (kaup ei läinud lattu tagasi) ja köögile saadetud, hiljem tühistatud road – ' +
         'põhjuse, kassapidaja ja kinnitanud juhatajaga. Tühistusel hinda ei salvestata, seepärast on see kogusena.'),
       quick, el('p', 'muted-p', 'Laadin…'));
@@ -82,7 +83,8 @@ export function createLossesOffice({ call, el, stateBox, button, field, errText 
         el('small', null, `${day(w.business_date)} · tagastus nr ${w.refund_label || w.refund_no} · ${w.location} · ${w.register} · ` +
           `põhjus: ${w.reason}${w.refund_reason ? ` (tagastus: ${w.refund_reason})` : ''} · ` +
           `kassas ${w.cashier || '—'}, kinnitas ${w.approved_by || '—'}`));
-      li.append(top); list.append(li);
+      li.append(top); if (w.receipt_no) li.append(button('Ava arve', 'secondary-btn', null, () => openInvoice(String(w.receipt_no))));
+      list.append(li);
     }
     wrap.append(list);
     return wrap;

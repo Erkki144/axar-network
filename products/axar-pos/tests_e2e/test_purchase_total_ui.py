@@ -188,7 +188,7 @@ def test_location_manager_receives_only_in_own_warehouse(browser,auth_server):
         p.fill("#login-tenant","demo");p.fill("#login-user","kohajuht")
         p.fill("#login-password","test-local-manager-123")
         p.fill("#login-totp",auth.totp_at(secret,int(time.time())//30))
-        p.click("#login-submit");p.click("#area-inventory")
+        p.click("#login-submit");p.click('[data-tab="invoices"]')
         expect(p.locator("tr[data-doc='OWN-NOTE']")).to_be_visible()
         expect(p.locator("tr[data-doc='OTHER-NOTE']")).to_have_count(0)
         expect(p.locator("tr[data-doc='OTHER-INVOICE']")).to_have_count(0)
@@ -255,7 +255,7 @@ def test_the_stock_forms_offer_a_manager_their_own_warehouse(browser, auth_serve
         p.fill("#login-password", "test-local-manager-123")
         p.fill("#login-totp", auth.totp_at(secret, int(time.time()) // 30))
         p.click("#login-submit")
-        p.click("#area-inventory")
+        p.click('[data-tab="invoices"]')
 
         def choices(box):
             expect(p.locator(box)).to_have_value(str(own))

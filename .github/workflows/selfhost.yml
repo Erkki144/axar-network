@@ -4,14 +4,14 @@ on:
     paths:
       - "products/axar-pos/deploy/selfhost/**"
       - "products/axar-pos/axar_pos/**"
-      - "products/axar-pos/requirements.txt"
+      - "products/axar-pos/requirements.lock"
       - ".github/workflows/selfhost.yml"
   push:
     branches: [main]
     paths:
       - "products/axar-pos/deploy/selfhost/**"
       - "products/axar-pos/axar_pos/**"
-      - "products/axar-pos/requirements.txt"
+      - "products/axar-pos/requirements.lock"
 permissions:
   contents: read
 jobs:

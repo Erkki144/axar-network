@@ -1,5 +1,6 @@
 """F73: a till's database made by an older release becomes exactly what a new one is, or the start is refused."""
 import hashlib
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -8,7 +9,7 @@ import pytest
 from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
-from axar_pos import db
+from axar_pos import db, local_key
 from axar_pos.models import SalesWarehouseSetting
 
 OLDEST = Path(__file__).parent / "data" / "sqlite_schema_0042.sql"
@@ -44,8 +45,26 @@ def test_the_oldest_supported_database_becomes_exactly_a_new_one(tmp_path):
     assert {t: got.get(t) for t in want if got.get(t) != want[t]} == {}
     db.migrate(old)                                 # every start runs it again
     assert shape(old) == want
+    for e in (new, old):                            # what the rule is about, not only its name
+        with e.connect() as c:
+            assert "part_of IS NULL" in c.exec_driver_sql(
+                "SELECT sql FROM sqlite_master WHERE name = 'uq_one_open_order_per_table'").scalar_one()
     with old.connect() as c:
         assert c.exec_driver_sql("SELECT name FROM tenants").scalar_one() == "Vana kohvik"
+
+
+def test_an_encrypted_database_upgrades_exactly_like_a_plain_one(tmp_path):
+    """F204: an encrypted till gets the next release too; what it is made of and holds is the same."""
+    key = b"k" * 32
+    database(tmp_path / "old.db").dispose()
+    assert local_key.encrypt(tmp_path / "old.db", key) is True
+    old, new = db.make_engine(f"sqlite:///{tmp_path / 'old.db'}", local_key=key), db.make_engine(f"sqlite:///{tmp_path / 'new.db'}")
+    for e in (old, new, old):
+        db.migrate(e)
+    assert shape(old) == shape(new)
+    with old.connect() as c:
+        assert c.exec_driver_sql("SELECT name FROM tenants").scalar_one() == "Vana kohvik"
+    assert "Vana kohvik".encode() not in (tmp_path / "old.db").read_bytes()
 
 
 def test_a_database_it_cannot_upgrade_is_refused_and_left_as_it_was(tmp_path):
@@ -135,3 +154,55 @@ def test_the_log_is_kept_row_by_row_when_its_table_is_made_again(tmp_path):
         assert c.exec_driver_sql(q).all() == before and len(before) == 2
         c.exec_driver_sql("INSERT INTO auth_events (at, event, outcome, detail) VALUES ('2026-03-11 10:00:00.000000', 'x', 'ok', ?)", ("x" * 5000,))
         assert c.exec_driver_sql("SELECT id, length(detail) FROM auth_events ORDER BY id DESC LIMIT 1").one() == (9, 5000)
+
+
+def test_a_till_of_last_week_gets_the_new_columns_too(tmp_path):
+    """The oldest database has some tables made again whole; one that already passed that needs each step itself."""
+    new = db.make_engine(f"sqlite:///{tmp_path / 'week.db'}")
+    db.migrate(new)
+    want = shape(new)
+    with new.begin() as c:
+        c.exec_driver_sql("DROP INDEX uq_one_open_order_per_table")
+        c.exec_driver_sql("CREATE UNIQUE INDEX uq_one_open_order_per_table ON orders (table_id) WHERE status IN ('open', 'partially_paid')")
+        for table, col in (("order_lines", "extras"), ("kitchen_ticket_lines", "extras"), ("kitchen_ticket_lines", "crossed_at"), ("sale_lines", "extra_of"),
+                           ("orders", "away"), ("orders", "guests"), ("sales", "away"), ("kitchen_tickets", "away"), ("product_groups", "course"),
+                           ("products", "discount_max_pct"), ("product_groups", "discount_max_pct"),
+                           ("order_lines", "discount_name"), ("sale_lines", "discount_name"),
+                           ("order_lines", "combo_no"), ("order_lines", "combo_version_id"), ("order_lines", "combo_name"),
+                           ("order_lines", "combo_off_cents"), ("sale_lines", "combo_no"), ("sale_lines", "combo_version_id"),
+                           ("sale_lines", "combo_name"), ("sale_lines", "combo_off_cents"), ("kitchen_ticket_lines", "combo_name")):
+            c.exec_driver_sql(f"ALTER TABLE {table} DROP COLUMN {col}")
+    assert shape(new) != want
+    db.migrate(new)
+    assert {t: v for t, v in shape(new).items() if v != want[t]} == {}
+
+
+def test_a_guests_bill_from_before_the_upgrade_belongs_to_its_table(tmp_path):
+    """0118: a till that already has guests' bills learns whose company each was; the bill it was split from is known."""
+    new = db.make_engine(f"sqlite:///{tmp_path / 'yesterday.db'}")
+    db.migrate(new)
+    want = shape(new)
+    with new.begin() as c:                          # SQLite cannot drop a column that points at its own table
+        c.exec_driver_sql("DROP INDEX ix_orders_visit_of")
+        c.exec_driver_sql("DROP INDEX ix_orders_merged_into")
+        made = c.exec_driver_sql("SELECT sql FROM sqlite_master WHERE name = 'orders'").scalar_one()
+        before = "\n".join(ln for ln in made.splitlines() if "visit_of" not in ln)
+        before = re.sub(r",\s*\)$", "\n)", before.rstrip())
+        assert before != made
+        rest = [r[0] for r in c.exec_driver_sql("SELECT sql FROM sqlite_master WHERE tbl_name = 'orders' AND type = 'index' AND sql IS NOT NULL")]
+        c.exec_driver_sql("DROP TABLE orders")
+        c.exec_driver_sql(before)
+        for one in rest:
+            c.exec_driver_sql(one)
+        c.exec_driver_sql("INSERT INTO tenants (id, name) VALUES ('t', 'Kohvik')")
+        c.exec_driver_sql("INSERT INTO locations (id, tenant_id, code, name) VALUES (1, 't', 'L1', 'Saal')")
+        c.exec_driver_sql("INSERT INTO dining_tables (id, tenant_id, location_id, code, name, active) VALUES (1, 't', 1, 'A1', 'Laud 1', 1)")
+        for one, of in (("table", None), ("guest", "table")):
+            c.exec_driver_sql("INSERT INTO orders (id, tenant_id, location_id, table_id, status, version, opened_by, created_at, updated_at, part_of) "
+                              "VALUES (?, 't', 1, 1, 'open', 1, 'anna', '2026-03-10 10:00:00.000000', '2026-03-10 10:00:00.000000', ?)", (one, of))
+    assert shape(new) != want
+    db.migrate(new)
+    db.migrate(new)
+    assert shape(new)["orders"] == want["orders"]
+    with new.connect() as c:
+        assert c.exec_driver_sql("SELECT id, visit_of FROM orders ORDER BY id").all() == [("guest", "table"), ("table", None)]

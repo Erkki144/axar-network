@@ -6,6 +6,8 @@ import json
 import re
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+
 E2E = Path(__file__).resolve().parents[1] / "tests_e2e"
 MAP = json.loads((E2E / "modules.json").read_text(encoding="utf-8"))
 REQUIRED = {"kassa", "kontor", "ladu", "retseptuur", "finantsid", "tootajad", "oigused", "kook", "offline"}
@@ -37,8 +39,31 @@ def test_no_browser_test_leaves_the_till_before_the_payment_is_answered():
 def test_the_self_scan_opens_every_view_of_the_office_menu():
     """27.12 (#379): a new view was missing from the list, and only the 24-minute browser job said so."""
     import ast
-    menu = (E2E.parent / "axar_pos/static/office/office.mjs").read_text(encoding="utf-8")
-    views = re.findall(r"\['\w+', '([^']+)'\]", menu[menu.index("const GROUPS = ["):menu.index("const TABS =")])
+    menu = (E2E.parent / "axar_pos/static/office/office-navigation.mjs").read_text(encoding="utf-8")
+    menu = menu[:menu.index("export const MENU")]
+    views = re.findall(r"\['(?!inventory:)[a-z-]+', '([^']+)', '", menu)
     scan = ast.parse((E2E / "test_scout_self_scan.py").read_text(encoding="utf-8"))
     listed = next(ast.literal_eval(n.value) for n in scan.body if isinstance(n, ast.Assign) and n.targets[0].id == "OFFICE_TABS")
-    assert [v for v in views if v != "Tegevuste logi"] == listed          # the log needs a real login: not in the demo
+    assert [v for v in views if v not in ("Tegevuslogi", "Enesekontroll")] == listed          # these need a real login: not in the demo
+
+
+def test_the_parts_of_the_postgres_suite_are_together_every_test_once():
+    """CI runs the server tests in two parts, on SQLite and on PostgreSQL (30.12): together they are the whole suite, and both are read."""
+    import subprocess
+    import sys
+    from concurrent.futures import ThreadPoolExecutor
+
+    def collected(*args):
+        r = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-o", "addopts=", *args],
+                           cwd=ROOT, capture_output=True, text=True, timeout=100)
+        assert r.returncode == 0, r.stdout[-500:] + r.stderr[-500:]
+        return [x for x in r.stdout.splitlines() if "::" in x]
+
+    with ThreadPoolExecutor(2) as pool:
+        whole, *parts = pool.map(lambda a: collected(*a), [(), *((f"--axar-server-part={k}/2",) for k in (1, 2))])
+    assert sorted(parts[0] + parts[1]) == sorted(whole) and abs(len(parts[0]) - len(parts[1])) <= 1 and len(whole) > 2000
+    flow = (ROOT.parents[1] / ".github/workflows/axar-pos.yml").read_text(encoding="utf-8")
+    assert flow.count("part: [1, 2]\n") == flow.count("--axar-server-part=${{ matrix.part }}/2") == 2
+    assert all(f"/axar-{db}-{k}.xml" in flow for db in ("postgres", "sqlite") for k in (1, 2))
+    # What only a full run can check is checked from what the parts saw.
+    assert "AXAR_INPUT_COVERAGE_REPORT" in flow and "check_input_paths.py" in flow and all(f"/axar-inputs-{k}.json" in flow for k in (1, 2))

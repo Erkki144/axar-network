@@ -68,7 +68,7 @@ def test_every_recipe_with_its_quantity(u):
     assert soup["yield_micro"] > 0 and len(got["recipes"]) == 3 and got["offers"] == []
     first, = [x for x in got["recipes"] if x["product_id"] == u["a"]["id"]]
     assert first["others"] == [{"item_id": u["onion"], "qty_micro": 50_000}]
-    assert used(u, "sweet") == {"item_id": u["sweet"], "recipes": [], "offers": []}
+    assert used(u, "sweet") == {"item_id": u["sweet"], "recipes": [], "offers": [], "sold_as": []}
 
 
 def test_an_older_version_is_not_a_use_and_a_later_one_is(u):
@@ -148,7 +148,7 @@ def test_a_recipe_the_sales_do_not_follow_is_shown_but_not_switched_on(u):
     b, = [x for x in used(u)["recipes"] if x["product_id"] == u["b"]["id"]]
     assert b["in_use"] is False
     assert change(u, [swap(b, u["sweet"])]).status_code == 409
-    assert u["adm"].get(f"{INV}/items/{bottle}/used-in").json()["offers"] == [u["b"]["name"]]
+    assert u["adm"].get(f"{INV}/items/{bottle}/used-in").json()["sold_as"] == [{"product_id": u["b"]["id"], "name": u["b"]["name"]}]
 
 
 def test_goods_of_nobody_are_not_found(u):

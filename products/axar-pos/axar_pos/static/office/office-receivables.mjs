@@ -1,3 +1,4 @@
+import { officeLabel } from './office-navigation.mjs';
 // AXAR ONE — office: bank-transfer invoices and the bank statement (button audit G3).
 //
 // A bill paid "Ülekandega" at the till becomes an invoice with a reference
@@ -56,7 +57,7 @@ export function parseStatement(text) {
   return { lines };
 }
 
-export function createReceivablesOffice({ call, el, stateBox, announce, button, field, errText }) {
+export function createReceivablesOffice({ call, el, stateBox, announce, button, field, errText, openInvoice }) {
   const st = { invoices: [], lines: [], totals: null, result: null, showPaid: false, draft: '', moreLines: false, onlyReview: false };
   const keys = new Map();   // the same choice sent again after a lost answer is the same request
   const invoicePath = () => `/api/v1/receivables/invoices?view=${st.showPaid ? 'all' : 'open'}&limit=${PAGE_SIZE}`;
@@ -74,7 +75,7 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
       if (body.contains(loading)) body.replaceChildren(stateBox('error', errText(e)));
       return;
     }
-    body.replaceChildren(el('div', 'section-label', 'Ülekandega arved'),
+    body.replaceChildren(el('div', 'section-label', officeLabel('receivables')),
       el('p', 'muted', 'Kassas „Ülekandega“ tasutud arve on laekumata, kuni pangaväljavõttes tuleb sama viitenumbriga makse. ' +
         'Osamakse jätab ülejäänu võlgu; ülemakset ega viiteta makset ei arvestata vaikselt – need jäävad üle vaatamiseks.'));
     body.append(summary(), button('Värskenda', 'secondary-btn', 'receivables-refresh', () => render(body)), invoiceList(body), importBox(body));
@@ -113,7 +114,7 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
         ...(i.credited_cents ? [['credited', 'Krediteeritud', i.credited_cents]] : []), ['due', 'Võlgu', i.outstanding_cents]]) {
         const w = el('div', 'fig'); w.dataset.fig = k; w.append(el('dt', null, label), el('dd', null, formatEuro(v))); dl.append(w);
       }
-      li.append(top, dl);
+      li.append(top, dl, button('Ava arve', 'secondary-btn', null, () => openInvoice(String(i.reference_no))));
       list.append(li);
     }
     if (shown.length) wrap.append(list);
@@ -222,6 +223,7 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
               () => send({ invoice_id: i.id, amount_cents: fits }, `${formatEuro(fits)} kantud arvele ${i.invoice_no}.`)));
             return row;
           }));
+          if (mine === 1) li.scrollIntoView({ block: 'nearest' });       // the invoices make the form longer than the window
           if (!data.length) list.append(el('li', 'muted', find.value.trim() ? 'Sellist tasumata arvet ei leitud.' : 'Tasumata arveid ei ole.'));
         } catch (e) { if (mine === asked) list.replaceChildren(el('li', null, said(e) || errText(e))); }
       };
@@ -246,6 +248,24 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
 
   function lineList(body) {
     const wrap = el('div');
+    const list = el('ul', 'recon-list'); list.id = 'bank-line-list';
+    // Replacement can detach the old rows and a just-opened decision.
+    // Keep filters/paging independent, but never act on disappearing rows.
+    let pending = 0;
+    const restore = new Set();
+    function lockRows() {
+      pending++;
+      list.inert = true;
+      list.setAttribute('aria-busy', 'true');
+      for (const control of list.querySelectorAll('button,input,textarea,select')) {
+        if (!control.disabled) { restore.add(control); control.disabled = true; }
+      }
+      return () => {
+        if (--pending) return;
+        for (const control of restore) if (list.contains(control)) control.disabled = false;
+        restore.clear(); list.inert = false; list.removeAttribute('aria-busy');
+      };
+    }
     wrap.append(el('div', 'section-label', 'Pangaread'));
     if (!st.lines.length && !st.onlyReview) { wrap.append(stateBox('none', 'Ühtegi pangarida pole veel imporditud.')); return wrap; }
     if (st.totals.bank_review_count || st.onlyReview) {
@@ -254,6 +274,7 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
       const only = button(st.onlyReview ? 'Näita kõiki pangaridu' : `Näita ainult üle vaadatavaid (${st.totals.bank_review_count})`,
         'secondary-btn', 'bank-line-review', async () => {
           only.disabled = true; said.replaceChildren();
+          const releaseRows = lockRows();
           const next = !st.onlyReview;                 // takes effect with its own list, never before it
           try {
             const { data } = await call(linePath(next));
@@ -263,11 +284,10 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
           } catch (e) {
             if (!body.contains(wrap)) return;
             said.replaceChildren(stateBox('error', errText(e))); only.disabled = false;
-          }
+          } finally { releaseRows(); }
         });
       wrap.append(only, said);
     }
-    const list = el('ul', 'recon-list'); list.id = 'bank-line-list';
     for (const l of st.lines) {
       const review = l.needs_review;
       const li = el('li', `recon-row ${review ? 'fail' : 'ok'}`); li.dataset.bankTx = l.bank_tx_id; li.dataset.status = l.status;
@@ -281,7 +301,7 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
         li.append(el('p', 'muted', d.kind === 'invoice' ? `${formatEuro(d.amount_cents)} kantud arvele ${d.invoice_no} · ${day(d.created_at)}`
           : `Üle vaadatud: ${d.note} · ${day(d.created_at)}`));
       }
-      if (review) { const open = button('Lahenda', 'secondary-btn', null, () => decide(body, l, li, open)); li.append(open); }
+      if (review) { const open = button('Lahenda', 'secondary-btn', null, () => { decide(body, l, li, open); li.scrollIntoView({ block: 'nearest' }); }); li.append(open); }
       list.append(li);
     }
     if (st.onlyReview && !st.lines.length) wrap.append(stateBox('ok', 'Kõik pangaread on üle vaadatud.'));
@@ -290,12 +310,14 @@ export function createReceivablesOffice({ call, el, stateBox, announce, button, 
       const failed = el('div');
       const more = button('Näita vanemaid pangaridu', 'secondary-btn', 'bank-line-more', async () => {
         more.disabled = true; failed.replaceChildren();
+        const releaseRows = lockRows();
         try {
           const { data } = await call(`${linePath()}&before=${st.lines.at(-1).id}`);
           if (!body.contains(wrap)) return;
           st.lines = [...st.lines, ...data]; st.moreLines = data.length === PAGE_SIZE;
           wrap.replaceWith(lineList(body));
         } catch (e) { if (body.contains(wrap)) { failed.replaceChildren(stateBox('error', errText(e))); more.disabled = false; } }
+        finally { releaseRows(); }
       });
       wrap.append(more, failed);
     }

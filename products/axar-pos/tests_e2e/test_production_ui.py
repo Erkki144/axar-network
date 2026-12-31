@@ -71,7 +71,7 @@ def test_batch_recipe_and_produce(page):  # noqa: F811
     assert qty(p.srv, "Supp portsjon") == (20.0, 2000)
 
     p.reload()                                                       # stored, not just shown
-    p.click("#area-inventory")
+    p.click('[data-tab="invoices"]')
     p.locator('[data-tab="production"]').click()
     batch = p.locator("table.inv-batches tbody tr")
     expect(batch).to_have_count(1)

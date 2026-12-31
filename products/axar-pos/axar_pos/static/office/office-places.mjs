@@ -1,3 +1,4 @@
+import { officeLabel } from './office-navigation.mjs';
 // AXAR ONE — office: places (outlets) and their tills (#27, first slice).
 //
 // A new company is set up in the browser, no SQL: the owner adds a place and its tills,
@@ -11,7 +12,7 @@ import { createDrafts, enterSteps, onEnter, wrongField } from './fill.mjs';
 
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 
-export function createPlacesOffice({ call, el, stateBox, announce, button, field, errText }) {
+export function createPlacesOffice({ call, el, stateBox, announce, button, field, errText, go }) {
   const st = { locations: [], canAdd: false, edit: null, flash: null, next: null };
   const drafts = createDrafts(el);
   /** The reason beside the button; the field it is about is marked and gets the cursor. */
@@ -35,10 +36,15 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
 
   /** From what was read last: opening and closing a form asks nothing of the server and takes no time. */
   function draw(body) {
-    body.replaceChildren(el('div', 'section-label', 'Kohad ja kassad'),
+    body.replaceChildren(el('div', 'section-label', officeLabel('places')),
       el('p', 'muted', `${st.canAdd ? 'Lisa müügikohad ja nende kassad. Uus koht saab kohe oma lao.' : 'Siin on sinu koht ja selle kassad.'} ` +
         'Kood on püsiv (aruanded, import); nime saab muuta. Kassat ei kustutata, see lülitatakse välja – tšekid ja päevik jäävad alles. ' +
         `Uus kassa müüb, kui ${READY()}.`));
+    if (st.canAdd) {
+      const next = el('div', 'inv-head'); next.append(button('Seadmed', 'secondary-btn', 'places-devices', () => go('devices')),
+        button('Töötajad', 'secondary-btn', 'places-staff', () => go('staff')));
+      body.append(next);
+    }
     if (st.flash) { body.append(stateBox('ok', st.flash)); st.flash = null; }
     if (st.canAdd) body.append(addPlaceForm(body));
     if (!st.locations.length) { body.append(stateBox('none', 'Ühtegi kohta pole veel lisatud.')); return; }

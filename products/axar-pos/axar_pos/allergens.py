@@ -42,6 +42,27 @@ def mark(s: Session, tenant_id: str, item_id: int, *, was: list[str] | None, now
     return it, {"allergens": [before, after]}
 
 
+def _inside(goods: dict, batch: dict, first: list[int]) -> tuple[list[Item], list[dict], list[str]]:
+    """These goods and all that goes into the batches they come from, with their allergens and what nobody has checked."""
+    seen, todo = set(), list(first)
+    while todo:                                    # a circle of batches ends too
+        i = todo.pop()
+        if i not in seen:
+            seen.add(i)
+            todo += [ln.item_id for ln in batch[i].lines] if i in batch else []
+    parts = sorted((goods[i] for i in seen), key=lambda i: (i.name.casefold(), i.id))
+    return (parts, [{"code": c, "from": names} for c in CODES if (names := [i.name for i in parts if c in (marked(i) or [])])],
+            # what is made here is known by what goes into it; a box is not eaten
+            [i.name for i in parts if i.allergens is None and i.id not in batch and i.kind != "packaging"])
+
+
+def of_batch(s: Session, tenant_id: str, item_id: int, today: date) -> tuple[list[dict], list[str]]:
+    """What a batch product contains, and its goods nobody has checked yet."""
+    goods = {i.id: i for i in s.scalars(select(Item).where(Item.tenant_id == tenant_id))}
+    batch = {r.output_item_id: r for r in inventory._recipes_ahead(s, tenant_id, today) if r.valid_from <= today and r.output_item_id is not None}
+    return _inside(goods, batch, [item_id])[1:]
+
+
 def overview(s: Session, tenant_id: str, today: date) -> dict:
     """Every offer on sale with what it contains, from which goods, and the goods nobody has checked yet."""
     goods = {i.id: i for i in s.scalars(select(Item).where(Item.tenant_id == tenant_id))}
@@ -49,16 +70,6 @@ def overview(s: Session, tenant_id: str, today: date) -> dict:
     of_offer = {r.product_id: r for r in valid if r.product_id is not None}
     batch = {r.output_item_id: r for r in valid if r.output_item_id is not None}
     offers = {p.id: p for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id))}
-
-    def all_goods(first: list[int]) -> set[int]:
-        """These goods and all that goes into the batches they come from; a circle of batches ends too."""
-        seen, todo = set(), list(first)
-        while todo:
-            i = todo.pop()
-            if i not in seen:
-                seen.add(i)
-                todo += [ln.item_id for ln in batch[i].lines] if i in batch else []
-        return seen
 
     def takes(p: Product) -> list[int] | None:
         """What a sale takes from stock now; a variant with nothing of its own follows its base."""
@@ -73,13 +84,11 @@ def overview(s: Session, tenant_id: str, today: date) -> dict:
         if not p.active or p.kind == "open_price":
             continue
         first = takes(p)
-        parts = sorted((goods[i] for i in all_goods(first or [])), key=lambda i: (i.name.casefold(), i.id))
+        parts, contains, unchecked = _inside(goods, batch, first or [])
         used |= {i.id for i in parts}
         products.append({
             "product_id": p.id, "sku": p.sku, "name": p.name, "linked": first is not None,
-            "contains": [{"code": c, "from": names} for c in CODES if (names := [i.name for i in parts if c in (marked(i) or [])])],
-            # what is made here is known by what goes into it; a box is not eaten
-            "unchecked": [i.name for i in parts if i.allergens is None and i.id not in batch and i.kind != "packaging"]})
+            "contains": contains, "unchecked": unchecked})
     return {"products": products,
             "goods": [{"item_id": i.id, "sku": i.sku, "name": i.name, "allergens": marked(i), "used": i.id in used, "made": i.id in batch}
                       for i in sorted(goods.values(), key=lambda i: (i.name.casefold(), i.id)) if i.active and i.kind != "packaging"]}

@@ -94,7 +94,7 @@ def test_every_form_of_the_office_is_filled_the_same_way(page):  # noqa: F811
             p.click("tr[data-item='1001'] .item-edit-open")
             look("ladu-kaup")
             p.click("#item-edit-cancel")
-    p.click("#area-office")
+    p.click("#office-tab-today")
     names = [b.get_attribute("id") for b in p.locator("[id^=office-tab-]").all()]
     assert len(names) >= 14
     for name in names:

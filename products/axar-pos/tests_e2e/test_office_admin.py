@@ -65,7 +65,7 @@ def registers(srv):
 def open_office(p):
     """#76: the office is its own application at /office/ (demo identity here)."""
     p.goto(f"{p.srv.base}/office/")
-    p.wait_for_selector("#office-tab-recon")
+    p.wait_for_selector("#office-tab-recon", state="attached")
 
 
 def test_reconciliation_screen_names_a_tampered_register_and_traces_a_sale(office):
@@ -201,7 +201,7 @@ def test_a_shift_that_waits_is_named_and_opened_after_the_old_one_is_closed(offi
     rows = p.locator("#quarantine-list .recon-row")
     expect(rows).to_have_count(2)
     expect(rows.nth(0)).to_contain_text("Vahetuse avamine · väidetud kassa KASSA1 · algraha 50,00 € (kassa väide)")
-    expect(rows.nth(1)).to_contain_text("Sularaha välja · väidetud kassa KASSA1 · summa 7,00 € (kassa väide)")
+    expect(rows.nth(1)).to_contain_text("Sularaha väljamakse · väidetud kassa KASSA1 · summa 7,00 € (kassa väide)")
     post(srv, f"/api/v1/drawer/{old['id']}/close", {"counted_cents": 100}, key=False)
     rows.first.locator(".q-retry").click()
     expect(rows).to_have_count(1)

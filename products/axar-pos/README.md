@@ -31,7 +31,7 @@ evidence: [`docs/SLICE_3_UI_INTEGRATION.md`](docs/SLICE_3_UI_INTEGRATION.md).
 Browser tests (headless Chromium, fresh server per test):
 
 ```bash
-pip install -r requirements-e2e.txt && python -m playwright install chromium
+pip install --require-hashes -r requirements-test.lock && python -m playwright install chromium
 python -m pytest tests_e2e
 ```
 
@@ -40,7 +40,7 @@ python -m pytest tests_e2e
 ```bash
 cd products/axar-pos
 python -m venv .venv && . .venv/bin/activate
-pip install -r requirements-dev.txt
+pip install --require-hashes -r requirements-test.lock   # after a change in requirements*.txt: scripts/update_locks.sh
 python -m pytest
 
 # Whole suite on PostgreSQL (each test gets its own database; the app runs as
@@ -89,6 +89,9 @@ AXAR_POS_DEMO_IDENTITY=1 AXAR_POS_SEED_DEMO=1 uvicorn axar_pos.main:app --host 1
 
 The server writes its log to standard error: one line per request (`request_id`, route, status, ms; no bodies, tokens
 or PINs) and the program's own messages. `--log-level` applies to it too. To send it elsewhere use uvicorn's `--log-config`; the logger is `axar`.
+Nobody's data is in it (F208): addresses are written without what was searched for, and an error as its kind, place and
+causes, without its own text. PostgreSQL keeps a log of its own: run it with `log_error_verbosity=terse`, as
+`deploy/selfhost/compose.yaml` does.
 
 ## API (v1)
 

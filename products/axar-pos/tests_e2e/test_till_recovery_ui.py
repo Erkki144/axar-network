@@ -57,7 +57,7 @@ def test_till_that_could_not_load_keeps_the_reason_and_loads_on_its_own(till, se
     assert time.monotonic() - t0 < 9
     names = sorted(p.locator("#product-grid .product .product-name").all_inner_texts())
     assert names == sorted(x["name"] for x in server.api("/api/v1/products") if not x.get("variant_of_id"))
-    expect(p.locator("#net-status")).to_contain_text("Server ühendatud")
+    expect(p.locator("#net-status")).to_contain_text("Ühendatud")
     expect(p.locator("#register-name")).not_to_have_text("Serveriga ühendus puudub")
 
     open_drawer(p)                                             # and it sells normally
@@ -94,7 +94,7 @@ def test_lost_quote_comes_back_without_changing_the_basket(till, server):
     expect(p.locator("#pay-button")).to_be_enabled()
     expect(p.locator("#basket-count")).to_have_text("3")      # basket untouched
     expect(p.locator("#total")).to_have_text("7,00 €")         # 2 x 2,50 + 2,00, from the server
-    expect(p.locator("#net-status")).to_contain_text("Server ühendatud")
+    expect(p.locator("#net-status")).to_contain_text("Ühendatud")
 
     pay(p, "10,00")
     expect(p.locator("#change-due")).to_have_text("Tagasi 3,00 €")

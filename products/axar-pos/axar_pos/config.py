@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable
 
 
@@ -58,10 +59,14 @@ class Settings:
     # ``edge_setup``): its own file, and how it asks the centre. The four edge/central
     # settings above are then filled in from that file and from the centre's answer.
     edge_state: Any = None
+    # The key of the till's own SQLite file and identity file (AXAR_POS_LOCAL_KEY_FILE, ``local_key``).
+    local_key: bytes | None = field(default=None, repr=False)
     central_enroll: Callable[[str, str], tuple[int, dict | None]] | None = None
     central_sync_for: Callable[[str], Callable[[dict], tuple[int, dict | None]]] | None = None
     # ... and how it asks whether products and prices have changed since (``edge_catalog``).
     central_catalog: Callable[[str, str | None], tuple[int, dict | None]] | None = None
+    central_menu_ack: Callable[[str, dict], tuple[int, dict | None]] | None = None
+    central_group_proof: Callable[[str, dict], tuple[int, dict | None]] | None = None
     till_idle_minutes: int = 15
     session_absolute_hours: int = 12
     admin_idle_minutes: int = 15
@@ -73,6 +78,11 @@ class Settings:
     # Realtime feed: DB poll interval per open stream and session re-check.
     stream_poll_s: float = 0.5
     stream_auth_recheck_s: float = 15.0
+    # AXAR Intelligence: explicit opt-in, credentials secret-store/environment only.
+    ai_external_enabled: bool = False
+    ai_model: str | None = None
+    ai_api_key: str | None = field(default=None,repr=False)
+    ai_daily_attempt_limit: int = 0
     clock: Callable[[], datetime] = field(default=utc_now)
 
     def pilot_problems(self) -> list[str]:
@@ -90,14 +100,22 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        from . import edge_login, edge_sync
+        from . import edge_login, edge_sync, local_key
 
         central_url = os.environ.get("AXAR_POS_CENTRAL_URL")
         edge_device_id = os.environ.get("AXAR_POS_EDGE_DEVICE_ID") or None
         device_token = os.environ.get("AXAR_POS_EDGE_DEVICE_TOKEN")
         state, own = None, {}
+        database_url = os.environ.get("AXAR_POS_DATABASE_URL", cls.database_url)
+        key = None
+        if os.environ.get(local_key.ENV):
+            db_file, state_file = local_key.database_file(database_url), os.environ.get("AXAR_POS_EDGE_STATE")
+            if db_file is None or os.environ.get("AXAR_POS_ADMIN_DATABASE_URL"):
+                raise ValueError(f"{local_key.ENV} is for a till with its own SQLite file; a PostgreSQL server needs an "
+                                 "encrypted disk")
+            key = local_key.read(os.environ[local_key.ENV], db_file, Path(state_file) if state_file else None)
         if os.environ.get("AXAR_POS_EDGE_STATE"):
-            from . import edge_catalog, edge_setup
+            from . import edge_catalog, edge_setup, group_proof
 
             clash = [v for v in ("AXAR_POS_SECRET_KEY", "AXAR_POS_EDGE_DEVICE_ID", "AXAR_POS_EDGE_DEVICE_TOKEN",
                                  "AXAR_POS_CENTRAL_PUBLIC_KEY", "AXAR_POS_DEMO_IDENTITY", "AXAR_POS_SEED_DEMO")
@@ -108,17 +126,19 @@ class Settings:
                 raise ValueError("a till with AXAR_POS_EDGE_STATE needs AXAR_POS_CENTRAL_URL")
             own = {"central_enroll": edge_setup.over_http(central_url),
                    "central_catalog": edge_catalog.over_http(central_url),
+                   "central_menu_ack": edge_catalog.ack_over_http(central_url),
+                   "central_group_proof": group_proof.send_over_http(central_url),
                    "central_sync_for": lambda token: edge_sync.over_http(central_url, token)}
-            state = edge_setup.load(os.environ["AXAR_POS_EDGE_STATE"])
+            state = edge_setup.load(os.environ["AXAR_POS_EDGE_STATE"], key)
             device_token = state.device_token
         if central_url and edge_device_id and not device_token:
             # PIN logins would keep renewing the offline limit while no sale ever leaves the till
             raise ValueError("a till with AXAR_POS_CENTRAL_URL needs AXAR_POS_EDGE_DEVICE_TOKEN to send its sales")
         return cls(
-            edge_state=state, **own,
+            edge_state=state, local_key=key, **own,
             central_pin_login=edge_login.over_http(central_url) if central_url else None,
             central_sync=edge_sync.over_http(central_url, device_token) if central_url and (edge_device_id or state) else None,
-            database_url=os.environ.get("AXAR_POS_DATABASE_URL", cls.database_url),
+            database_url=database_url,
             admin_database_url=os.environ.get("AXAR_POS_ADMIN_DATABASE_URL") or None,
             business_timezone=os.environ.get("AXAR_POS_TIMEZONE", cls.business_timezone),
             business_day_cutoff_hour=int(os.environ.get("AXAR_POS_DAY_CUTOFF_HOUR", "0")),
@@ -133,4 +153,9 @@ class Settings:
             central_public_key=os.environ.get("AXAR_POS_CENTRAL_PUBLIC_KEY") or None,
             till_idle_minutes=int(os.environ.get("AXAR_POS_TILL_IDLE_MINUTES", "15")),
             db_pool_timeout_s=float(os.environ.get("AXAR_POS_DB_POOL_TIMEOUT", "5")),
+            ai_external_enabled=os.environ.get("AXAR_AI_EXTERNAL_ENABLED") == "1",
+            ai_model=os.environ.get("AXAR_AI_MODEL") or None,
+            ai_api_key=os.environ.get("AXAR_AI_API_KEY") or None,
+            ai_daily_attempt_limit=int(os.environ.get("AXAR_AI_DAILY_ATTEMPT_LIMIT", "0")),
+
         )

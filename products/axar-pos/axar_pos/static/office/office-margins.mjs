@@ -1,3 +1,4 @@
+import { officeLabel } from './office-navigation.mjs';
 // AXAR ONE — office: how much of the price the ingredients cost, and which offers cost too much (margin_guard.py).
 //
 // The server does the sums and names the reason and the lowest price that is enough; here the person agrees or types
@@ -12,7 +13,7 @@ const UOM_ET = { kg: 'kg', l: 'l', pcs: 'tk' };
 const pct = (bp) => (bp == null ? '—' : `${(bp / 100).toLocaleString('et-EE', { maximumFractionDigits: 1 })} %`);
 const unitPrice = (micro) => formatEuro(Math.round(micro / 1_000_000));
 
-export function createMarginsOffice({ call, el, stateBox, announce, button, field, errText }) {
+export function createMarginsOffice({ call, el, stateBox, announce, button, field, errText, openProduct }) {
   const drafts = createDrafts(el);
   const st = { msg: null };
   const refuse = (msg, text, input) => { msg.replaceChildren(stateBox('error', text)); if (input) wrongField(input); };
@@ -21,14 +22,14 @@ export function createMarginsOffice({ call, el, stateBox, announce, button, fiel
     if (!body.querySelector('#margins')) body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
     let data;
     try { ({ data } = await call('/api/v1/pricing/margins')); } catch (e) {
-      body.replaceChildren(el('div', 'section-label', 'Toorainekulu'), stateBox('error', errText(e)),
+      body.replaceChildren(el('div', 'section-label', officeLabel('margins')), stateBox('error', errText(e)),
         button('Proovi uuesti', 'secondary-btn', 'margins-refresh', () => render(body)));
       return;
     }
     if (!body.isConnected) return;
     const box = el('div'); box.id = 'margins';
     const head = el('div', 'inv-head');
-    head.append(el('div', 'section-label', 'Toorainekulu'), button('Värskenda', 'secondary-btn', 'margins-refresh', () => render(body)));
+    head.append(el('div', 'section-label', officeLabel('margins')), button('Värskenda', 'secondary-btn', 'margins-refresh', () => render(body)));
     box.append(head, el('p', 'muted', 'Kui suure osa müügihinnast võtab tooraine. Hind on arvestatud ilma käibemaksuta, kulu on sama mis retsepti lehel.'));
     if (st.msg) { box.append(stateBox('ok', st.msg)); st.msg = null; }
     box.append(...limitForms(data, body));
@@ -116,7 +117,7 @@ export function createMarginsOffice({ call, el, stateBox, announce, button, fiel
   function card(r, data, body) {
     const li = el('li', 'margin-card'); li.dataset.product = String(r.product_id); li.dataset.list = r.price_list_id ?? 'base';
     const say = (cls, text) => { const p = el('p', cls, text); li.append(p); return p; };
-    li.append(el('strong', null, nameOf(r)));
+    const name = el('strong'); name.append(button(nameOf(r), 'link-btn row-link', null, () => openProduct(r.product_id))); li.append(name);
     say('margin-now', `Hind ${formatEuro(r.price_cents)}, tooraine ${formatEuro(r.cost_cents)} ehk ${pct(r.cost_bp)}. Piir ${limitText(r.limit)}.`);
     if (r.next_cost_cents != null) say('margin-next', `Viimase ostuhinnaga läheb tooraine maksma ${formatEuro(r.next_cost_cents)} ehk ${pct(r.next_bp)}.`);
     for (const w of r.why) {
@@ -165,6 +166,7 @@ export function createMarginsOffice({ call, el, stateBox, announce, button, fiel
       const tr = el('tr'); tr.dataset.product = String(r.product_id); tr.dataset.group = r.group || 'Rühmata';
       const cells = [nameOf(r), formatEuro(r.price_cents), formatEuro(r.cost_cents), pct(r.cost_bp), limitText(r.limit)];
       cells.forEach((text, i) => { const td = el('td', i ? 'num' : null, text); td.dataset.label = heads[i][0]; tr.append(td); });
+      tr.firstChild.replaceChildren(button(nameOf(r), 'link-btn row-link', null, () => openProduct(r.product_id)));
       if (r.limit?.from === 'product' && data.can_change) {
         const msg = el('div'); msg.setAttribute('role', 'alert');
         tr.lastChild.append(button('Võta oma piir ära', 'secondary-btn margin-own-off', null, async () => {

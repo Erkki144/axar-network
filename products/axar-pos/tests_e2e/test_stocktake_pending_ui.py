@@ -76,7 +76,7 @@ def counting(browser, tmp_path):
     expect(p.locator("#change-due")).to_have_text("Tagasi 40,10 €")
 
     p.goto(f"{srv.base}/office/")
-    p.click("#area-inventory")
+    p.click('[data-tab="invoices"]')
     p.click('[data-tab="counts"]')
     p.select_option("#cnt-wh", label=wh["name"])
     p.click("#cnt-new")

@@ -59,22 +59,28 @@ def test_numbers_follow_the_order_of_asking_and_nobody_goes_past(app):
 
 
 def test_no_till_is_passed_again_and_again(app):
-    """While one till waits, another may go past once (it asked earlier), never again and again.
-    Counting turns alone would depend on how busy the computer is."""
+    """Once a till stands in the queue, each other one goes past it at most once, because it asked earlier.
+    The database says who stands there: a till's own word that it is about to ask comes before it really does,
+    and on a busy computer the others could take several turns in between."""
     factory, tills = app.state.session_factory, 10
-    stop, passed, lock = time.monotonic() + 3.0, [[0] * tills for _ in range(tills)], threading.Lock()
-    turns, most = [0] * tills, [0] * tills
+    stop, lock = time.monotonic() + 3.0, threading.Lock()
+    turns, passed, most, seen = [0] * tills, {}, [0], [0]
 
     def till(i: int) -> None:
         with factory() as s:
             while time.monotonic() < stop:
+                _receipt(s)                         # from here to the commit this till is alone
+                me = s.scalar(text("SELECT pg_backend_pid()"))
+                queue = set(s.scalars(text("SELECT pid FROM pg_stat_activity WHERE datname = current_database() "
+                                           "AND wait_event_type = 'Lock'")))
                 with lock:
-                    passed[i] = [0] * tills
-                _receipt(s)
-                with lock:
-                    most[i] = max(most[i], *passed[i])
-                    for waiting in passed:
-                        waiting[i] += 1
+                    passed.pop(me, None)
+                    for by in passed.values():
+                        by[me] = by.get(me, 0) + 1
+                        most[0] = max(most[0], by[me])
+                    for pid in queue:
+                        passed.setdefault(pid, {})
+                    seen[0] = max(seen[0], len(queue))
                 time.sleep(0.01)
                 s.commit()
                 turns[i] += 1
@@ -84,7 +90,8 @@ def test_no_till_is_passed_again_and_again(app):
         th.start()
     for th in threads:
         th.join(15)
-    assert min(turns) > 3 and max(most) <= 2, (turns, most)       # 2: the ask is noted just before it is sent
+    assert min(turns) > 3 and seen[0] > 3, (turns, seen)          # they did queue
+    assert most[0] == 1, (turns, most)
 
 
 def test_a_cancelled_sale_gives_its_turn_and_its_number_back(app):

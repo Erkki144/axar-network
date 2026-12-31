@@ -11,7 +11,7 @@
     "sku": {"type": "string", "minLength": 1, "maxLength": 64},
     "name": {"type": "string", "minLength": 1, "maxLength": 200},
     "group_id": {"type": ["integer", "null"], "minimum": 1},
-    "kind": {"enum": ["standard", "system", "gift_card"]},
+    "kind": {"enum": ["standard", "system", "gift_card", "open_price", "extra"]},
     "active": {"type": "boolean"},
     "hidden_at_till": {"type": "boolean"},
     "tax_category": {"enum": ["standard", "reduced", "zero"]},

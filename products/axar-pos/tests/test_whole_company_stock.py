@@ -7,6 +7,7 @@ from __future__ import annotations
 import inspect
 import re
 
+from axar_pos import catering_drafts, catering_menus, catering_offers
 from test_auth import settings, shop, world  # noqa: F401  (fixtures)
 from test_office_places import manager_office
 from test_own_place_costs import KG, I, ok, three  # noqa: F401  (fixture)
@@ -17,6 +18,10 @@ OWN_PLACE = re.compile(r"_own_(warehouse|count|purchase_document|credit)\(|who\.
 NEW = {"POST /items", "POST /item-groups", "POST /items/{item_id}/packs", "POST /suppliers"}
 # and these only ask.
 ASKS = {"POST /receiving/match", "POST /recipes/preview", "POST /items/{item_id}/used-in/preview"}
+# Catering asks the same in its own files: the place of the event, or the whole company.
+IN_FILE = {"POST /catering/menus": catering_menus.save, "POST /catering/offers": catering_offers.save,
+           "POST /catering/offers/look": catering_drafts._scope,           # only asks, about events of the own place
+           "POST /catering/offers/{offer_id}/marks": catering_offers.mark}
 
 
 def writes(app):
@@ -28,7 +33,9 @@ def writes(app):
 
 def test_every_stock_write_is_sorted(world):  # noqa: F811
     left = {name for name, code in writes(world.app) if "tenant_wide(who)" not in code and not OWN_PLACE.search(code)}
-    assert left == NEW | ASKS, "is it for one place or for all? all: tenant_wide(who); else add it above"
+    for path, work in IN_FILE.items():
+        assert re.search(r"visible_locations\(\)|_seen\(s, who", inspect.getsource(work)), path
+    assert left == NEW | ASKS | set(IN_FILE), "is it for one place or for all? all: tenant_wide(who); else add it above"
 
 
 def shared(k):

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "axar://events/catalog.combo.changed/1",
+  "title": "catalog.combo.changed v1 payload",
+  "description": "A combo got new approved words, or was taken out of use or back into it. Tills re-read their catalog.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["combo_id", "active"],
+  "properties": {
+    "combo_id": {"type": "integer", "minimum": 1},
+    "active": {"type": "boolean"}
+  }
+}

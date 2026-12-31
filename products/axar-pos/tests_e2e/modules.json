@@ -13,6 +13,46 @@
   "offline": "Offline: piirang, krahh, korduskatse, karantiin, sünkroon"
  },
  "files": {
+  "test_accounting_month_ui.py": ["kontor", "finantsid", "ladu"],
+  "test_browser_parts.py": ["kassa"],
+  "test_catering_address_ui.py": ["kontor"],
+  "test_way_back_ui.py": ["kontor"],
+  "test_paper_receiving_kept_ui.py": ["kontor","ladu"],
+  "test_catering_kept_ui.py": ["kontor","ladu"],
+  "test_catering_offer_ui.py": ["kontor","ladu","retseptuur","finantsid"],
+  "test_print_ui.py": ["kontor","ladu"],
+  "test_print_views_ui.py": ["kontor","ladu"],
+  "test_office_laptop_ui.py": ["kontor", "ladu"],
+  "test_office_menu_ui.py": [
+   "kontor"
+  ],
+  "test_office_live_ui.py": ["kontor", "finantsid"],
+  "test_office_ways_ui.py": ["kontor", "ladu", "retseptuur"],
+  "test_one_clock_ui.py": ["tootajad", "kassa"],
+  "test_till_places_ui.py": ["kassa"],
+  "test_shared_day_ui.py": ["kassa","kontor","ladu","retseptuur","finantsid","tootajad","oigused","kook"],
+  "test_catering_drafts_ui.py": ["kontor","ladu","retseptuur","finantsid"],
+  "test_catering_preview_ui.py": ["kontor","ladu","retseptuur","finantsid"],
+  "test_catering_whole_job_ui.py": ["kontor","ladu","retseptuur","finantsid"],
+  "test_safe_registers_ui.py": ["kontor","oigused","tootajad"],
+  "test_safe_documents_ui.py": ["kontor","oigused","tootajad"],
+  "test_parked_sale_ui.py": ["kassa"],
+  "test_people_access_template_ui.py": ["kontor","tootajad","oigused"],
+  "test_people_delegated_time_ui.py": ["kassa","kontor","tootajad","oigused"],
+  "test_people_access_ui.py": ["kontor","tootajad","oigused"],
+  "test_opening_stock_ui.py": ["kontor","ladu","finantsid","oigused"],
+  "test_people_clock_ui.py": ["kassa","kontor","tootajad","oigused"],
+  "test_people_team_ui.py": ["kontor","tootajad","oigused"],
+  "test_transfer_advice_ui.py": ["kontor","ladu","finantsid","oigused","offline"],
+  "test_ai_intelligence_ui.py": ["kontor","ladu","finantsid","oigused","tootajad"],
+  "test_people_portal_ui.py": ["kontor","tootajad","oigused"],
+  "test_people_ux_quality.py": ["kontor","tootajad","oigused","finantsid"],
+  "test_people_costs_ui.py": ["kontor","tootajad","finantsid","oigused"],
+  "test_catering_work_plan_ui.py": ["kontor"],
+  "test_event_goods_ui.py": ["kontor","ladu","tootajad","finantsid"],
+  "test_event_result_ui.py": ["kontor","tootajad","finantsid"],
+  "test_people_shares_ui.py": ["kontor","tootajad","finantsid"],
+  "test_people_week_ui.py": ["kassa","kontor","tootajad","finantsid","oigused"],
   "test_bill_payments_ui.py": [
    "kassa",
    "finantsid"
@@ -42,7 +82,9 @@
   "test_correct_draft_ui.py": ["ladu"],
   "test_delivery_note_ui.py": ["ladu"],
   "test_station_screen_ui.py": ["kook"],
+  "test_kitchen_cross_off_ui.py": ["kook"],
   "test_recovery_note_disposition_ui.py": ["kassa", "ladu", "offline"],
+  "test_count_say_ui.py": ["ladu"],
   "test_easy_count_ui.py": ["ladu"],
   "test_stock_time_ui.py": ["ladu"],
   "test_move_many_ui.py": ["ladu"],
@@ -121,6 +163,12 @@
    "oigused",
    "kontor"
   ],
+  "test_discount_report_ui.py": ["kontor", "finantsid"],
+  "test_open_bills_ui.py": ["kassa", "kontor", "finantsid"],
+  "test_vat_month_ui.py": ["kontor", "finantsid"],
+  "test_price_history_ui.py": ["kontor", "ladu"],
+  "test_till_looks_ui.py": ["kassa"],
+  "test_till_pilot_ui.py": ["kassa"],
   "test_discount_ui.py": [
    "kassa",
    "oigused"
@@ -173,6 +221,9 @@
   "test_recipe_loss_ui.py": [
    "ladu"
   ],
+  "test_dish_cards_ui.py": [
+   "ladu"
+  ],
   "test_supplier_credit_ui.py": [
    "ladu"
   ],
@@ -210,6 +261,12 @@
    "kook",
    "kontor"
   ],
+  "test_bill_discount_ui.py": ["kassa"],
+  "test_named_discounts_ui.py": ["kassa"],
+  "test_till_buttons_ui.py": ["kassa"],
+  "test_product_card_ui.py": ["kassa"],
+  "test_eat_in_or_away_ui.py": ["kassa", "kontor", "kook"],
+  "test_extras_ui.py": ["kassa", "kontor", "kook"],
   "test_line_notes_ui.py": [
    "kook"
   ],
@@ -268,6 +325,7 @@
    "finantsid"
   ],
   "test_edge_login_ui.py": ["offline", "tootajad"],
+  "test_edge_encryption_ui.py": ["offline", "tootajad"],
   "test_edge_setup_ui.py": ["offline", "tootajad"],
   "test_offline_banner.py": [
    "offline"
@@ -282,6 +340,7 @@
    "kontor",
    "kassa"
   ],
+  "test_role_journeys_ui.py": ["oigused", "kassa", "retseptuur"],
   "test_server_auth.py": [
    "tootajad",
    "oigused",
@@ -297,6 +356,20 @@
    "ladu"
   ],
   "test_release_table_ui.py": ["kassa"],
+  "test_counter_line_discount_ui.py": ["kassa"],
+  "test_cash_then_card_ui.py": ["kassa"],
+  "test_counter_items_ui.py": ["kassa"],
+  "test_time_prices_ui.py": ["kontor", "kassa"],
+  "test_combos_ui.py": ["kassa", "kook", "kontor"],
+  "test_combos_office_ui.py": ["kontor", "kassa"],
+  "test_table_guests_ui.py": [
+   "kassa",
+   "kook"
+  ],
+  "test_bills_of_a_table_ui.py": [
+   "kassa",
+   "kook"
+  ],
   "test_table_transfer_ui.py": [
    "kassa",
    "kook"

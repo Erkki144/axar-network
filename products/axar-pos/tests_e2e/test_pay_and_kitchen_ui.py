@@ -121,14 +121,14 @@ def test_unchanged_live_bill_refresh_preserves_cashier_input(phone, server):
     assert sales(server) == []
 
 
-def test_even_split_buttons_share_the_bill(phone, server):
+def test_an_even_split_shares_the_bill(phone, server):
     open_drawer(phone)
     phone.click('[data-mode="tables"]')
     phone.locator("#table-grid .table-card", has_text="Laud 02").click()
     add(phone, "Kohv", 4); wait_quote(phone)                                         # 10,00
     phone.click("#split-button")
     phone.click("#method-card")
-    phone.click('[data-split="2"]')
+    phone.click('[data-how="even"]')                                                  # two people by default
     expect(phone.locator("#bill-amount")).to_have_value("5,00")
     phone.click("#bill-confirm")
     expect(phone.locator("#bill-remaining")).to_have_text("5,00 €")

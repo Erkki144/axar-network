@@ -1,6 +1,7 @@
 """Server-side identity (issue #2, RFC-0002 §3 threat model): every row of the
 threat table has a negative test here."""
 
+import re
 import base64
 import json
 import uuid
@@ -132,8 +133,8 @@ class Client:
     def post(self, path, body=None, headers=None):
         return self.c.post(path, json=body, headers={**self.h, **(headers or {})})
 
-    def put(self, path, body=None):
-        return self.c.put(path, json=body, headers=self.h)
+    def put(self, path, body=None, headers=None):
+        return self.c.put(path, json=body, headers={**self.h, **(headers or {})})
 
     def sell(self, register_id, qty=1, tendered=1000, key=None):
         pid = next(p["id"] for p in self.get("/api/v1/products").json())
@@ -336,6 +337,30 @@ def test_session_tokens_are_stored_hashed(shop):
 
 
 # ------------------------------------------------------ roles and scope
+
+
+def test_no_address_tells_a_cook_what_is_in_the_drawer(shop, world):
+    """Owner 29.12: the cash of a till is for those who sell or see sales. Every address that reads is asked as a cook,
+    so a new one that carries the drawer is caught here too."""
+    did = open_drawer(shop["till"], shop["reg"], 12345)["id"]
+    cook = world.till(shop["dev"], shop["cook"], "9164")
+    assert cook.get(f"/api/v1/registers/{shop['reg']}/drawer").status_code == 403
+    mine = next(r for r in cook.get("/api/v1/registers").json() if r["id"] == shop["reg"])
+    assert "open_drawer" not in mine and mine["code"]                       # the till itself is still known
+    ids = {"register_id": shop["reg"], "drawer_id": did, "location_id": shop["loc"], "staff_id": shop["cook"]}
+    seen = 0
+    for route in shop["w"].app.routes:
+        if "GET" not in getattr(route, "methods", ()) or not route.path.startswith("/api/") or "stream" in route.path:
+            continue
+        r = cook.get(re.sub(r"{(\w+)(:\w+)?}", lambda m: str(ids.get(m[1], 1)), route.path))
+        seen += r.status_code == 200
+        assert not re.search(r"expected_cents|opening_float|cash_sales_cents|12345", r.text), route.path
+    assert seen >= 5                                                        # the cook was really let in somewhere
+    waiter = world.staff(shop["adm"], "Toomas", [("waiter", shop["loc"])], "2864")
+    for who, pin in ((shop["cashier"], "4829"), (waiter, "2864"), (shop["manager"], "7351")):
+        till = world.till(shop["dev"], who, pin)
+        assert till.get(f"/api/v1/registers/{shop['reg']}/drawer").json()["drawer"]["expected_cents"] == 12345
+        assert till.get("/api/v1/registers").json()[0]["open_drawer"]["expected_cents"] == 12345
 
 
 def test_role_matrix(shop, world):
@@ -801,6 +826,8 @@ def test_sales_report_is_back_office_only_and_a_place_manager_sees_only_their_pl
     assert {p["location_id"] for p in own["by_place"]} == {shop["loc"]}
     assert own["totals"]["sale_count"] == 1 and everything["totals"]["sale_count"] == 2
     assert mgr.get(f"{path}?location_id={l2}").status_code == 403
+    books = "/api/v1/admin/accounting-month?month=2026-03"                               # the month of the whole company
+    assert [who.get(books).status_code for who in (shop["adm"], mgr, till2)] == [200, 403, 403]
     assert "Liis" in [p["name"] for p in everything["by_person"]]                        # a name, not an id
 
 

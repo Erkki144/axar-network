@@ -16,7 +16,7 @@ def test_every_refusal_the_product_form_translates_is_one_the_server_says():
     assert len(said) >= 8
     source = (ROOT / "catalog.py").read_text(encoding="utf-8")
     words = [re.sub(r"\{[^}]*\}", "7", "".join(re.findall(r'"([^"]*)"', m)))
-             for m in re.findall(r"raise (?:Conflict|Forbidden|InvalidCatalog)\((.+?)\)\n", source, re.S)]
+             for m in re.findall(r"raise (?:Conflict|Forbidden|InvalidCatalog|NotFound)\((.+?)\)\n", source, re.S)]
     lost = [r for r in said if not any(re.search(r, w) for w in words)]
     assert not lost, f"catalog.py no longer says: {lost}"
 
@@ -26,7 +26,7 @@ def test_a_redraw_never_starts_the_forms_over():
     assert "newForm ??= newProductBox();" in FORM and FORM.count("newProductBox()") == 2
     calls = re.findall(r"openProduct\(body, [\w.]+(.*?)\);", FORM)
     redraws = [c for c in calls if "keep: true" in c]
-    assert len(redraws) == 4, "render() (for the whole company and for one place), another group and a new variant only redraw the card"
+    assert len(redraws) == 6, "render() (for the whole company and for one place), another group, a new variant and an extra added or removed only redraw the card"
 
 
 def _refusals(name):
@@ -37,7 +37,7 @@ def _refusals(name):
         if not (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call) and node.exc.args):
             continue
         a = node.exc.args[0]
-        if node.exc.func.id == "ValueError":
+        if getattr(node.exc.func, "id", None) == "ValueError":
             continue
         parts = a.values if isinstance(a, ast.JoinedStr) else [a]
         out.append((node.lineno, "".join(p.value if isinstance(p, ast.Constant) else "7" for p in parts)))
@@ -54,7 +54,7 @@ def test_every_refusal_of_the_stock_is_said_in_estonian():
     words = (ROOT / "static/office/stock-words.mjs").read_text(encoding="utf-8")
     said = re.findall(r"^  \[/(.+?)/, \(", words, re.M)
     assert len(said) > 60
-    server = _refusals("inventory.py") + _refusals("item_groups.py") + _refusals("stock_order.py") + _refusals("recipe_use.py") + _refusals("allergens.py") + _refusals("supplier_credits.py")
+    server = _refusals("inventory.py") + _refusals("item_groups.py") + _refusals("stock_order.py") + _refusals("recipe_use.py") + _refusals("allergens.py") + _refusals("supplier_credits.py") + _refusals("opening_stock.py") + _refusals("dishes.py")
     english = [(n, w) for n, w in server if not w.startswith(WORKER + ESTONIAN) and not any(re.search(r, w) for r in said)]
     assert not english, english
     lost = [r for r in said if r != "^Viga 422$" and not any(re.search(r, w) for _, w in server)]
@@ -86,7 +86,8 @@ def _said_in(name, functions):
                 continue
             kind = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
             if kind not in ("Conflict", "NotFound", "Forbidden", "InvalidGrant", "InvalidCredentials", "Locked", "WeakSecret",
-                            "BadMapCell", "InvalidRoute", "TableBusy", "BankLineChanged", "InvalidPayment", "IdempotencyConflict"):
+                            "BadMapCell", "InvalidRoute", "TableBusy", "BankLineChanged", "InvalidPayment", "IdempotencyConflict",
+                            "InvalidInventory", "VariantRequired"):
                 continue
             arms = [node.args[0].body, node.args[0].orelse] if isinstance(node.args[0], ast.IfExp) else [node.args[0]]
             for a in arms:
@@ -106,6 +107,13 @@ SETUP = {
                "admin_table_update", "admin_kitchen_timers", "admin_kitchen_routes", "pos_settings_put"],
     "orders.py": ["set_table_active"],
     "payments.py": ["decide_bank_line", "bank_line"],
+    "catering_drafts.py": ["_scope", "draft", "_verified_payload", "_replay", "save", "detail"],
+    "catering_preview.py": ["_browser_int", "preview"],
+    "catering_menus.py": ["save"],
+    "event_costs.py": ["_text", "_replay", "add", "event_of", "void"],
+    "event_goods.py": ["_replay", "_next", "take", "entry_of", "bring_back"],
+    "catering_offer.py": ["offer"],
+    "catering_offers.py": ["_seen", "_payload", "_sums", "_sheet", "_replay", "save", "mark"],
 }
 
 

@@ -24,12 +24,29 @@ session and is allowed in both realms.
 
 from __future__ import annotations
 
-POS, OFFICE, READ, AUTH = "pos", "office", "read", "auth"
+POS, OFFICE, READ, AUTH, PEOPLE = "pos", "office", "read", "auth", "people"
 
 # (path template) -> realm. Methods share a realm per path.
 ROUTE_REALMS: dict[str, str] = {
+    "/api/v1/admin/safe/deviations": OFFICE,
+    "/api/v1/admin/safe/deviations/{observation_id}": OFFICE,
+    "/api/v1/people/safe/deviations": PEOPLE,
+    "/api/v1/people/safe/deviations/{observation_id}": PEOPLE,
+    "/api/v1/admin/safe/publications": OFFICE,
+    "/api/v1/admin/safe/daily": OFFICE,
+    "/api/v1/admin/safe/observations": OFFICE,
+    "/api/v1/people/safe/daily": PEOPLE,
+    "/api/v1/people/safe/observations": PEOPLE,
+    "/api/v1/admin/safe/documents": OFFICE,
+    "/api/v1/admin/safe/documents/{document_id}": OFFICE,
+    "/api/v1/admin/safe/documents/{document_id}/original": OFFICE,
+    "/api/v1/admin/safe/documents/{document_id}/history": OFFICE,
+    "/api/v1/admin/safe/documents/{document_id}/draft": OFFICE,
     # --- till: selling, tables, kitchen, drawer, payments, sync from edge tills
     "/api/v1/products": POS,
+    "/api/v1/discounts": POS,
+    "/api/v1/combos": POS,
+    "/api/v1/menu": POS,
     "/api/v1/registers": POS,
     "/api/v1/registers/{register_id}/drawer": POS,
     "/api/v1/registers/{register_id}/express-order": POS,
@@ -43,6 +60,7 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/sales/quote": POS,
     "/api/v1/sales/cash": POS,
     "/api/v1/tables": POS,
+    "/api/v1/open-bills": POS,
     "/api/v1/tables/{table_id}/order": POS,
     "/api/v1/orders/{order_id}": POS,
     "/api/v1/orders/{order_id}/lines": POS,
@@ -50,9 +68,13 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/orders/{order_id}/void": POS,
     "/api/v1/orders/{order_id}/move": POS,
     "/api/v1/orders/{order_id}/release": POS,
+    "/api/v1/orders/{order_id}/guests": POS,
     "/api/v1/orders/{order_id}/delivered": POS,
     "/api/v1/orders/{order_id}/merge": POS,
     "/api/v1/orders/{order_id}/split": POS,
+    "/api/v1/orders/{order_id}/split/preview": POS,
+    "/api/v1/orders/{order_id}/bill.txt": POS,
+    "/api/v1/orders/{order_id}/discount": POS,
     "/api/v1/orders/{order_id}/lines/{product_id}/discount": POS,
     "/api/v1/sales/{sale_id}/kitchen": POS,      # counter sale: paid first, then made (owner 07.12)
     "/api/v1/orders/{order_id}/pay-cash": POS,
@@ -64,13 +86,20 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/kitchen/kitchens": POS,             # owner 08.12: which kitchen this screen is
     "/api/v1/kitchen/tickets/{ticket_id}/ready": POS,
     "/api/v1/kitchen/tickets/{ticket_id}/start": POS,   # owner 08.12: "töös"
+    "/api/v1/kitchen/tickets/{ticket_id}/lines/{line_id}/done": POS,   # one item is made, the rest still cooks
     "/api/v1/kitchen/timers": POS,
+    "/api/v1/kitchen/dishes": POS,               # owner 30.12: the cook sees how a dish is made
+    "/api/v1/kitchen/dish": POS,
+    "/api/v1/kitchen/pictures/{picture_id}": POS,
+    "/api/v1/kitchen/events": POS,
     "/api/v1/kitchen/tickets/{ticket_id}/recall": POS,
     "/api/v1/kitchen/tickets/{ticket_id}/served": POS,
     "/api/v1/kitchen/pickup": POS,
     "/api/v1/operations/{idempotency_key}": POS,
     "/api/v1/sync/push": POS,
     "/api/v1/sync/catalog": POS,
+    "/api/v1/sync/menu-applied": POS,
+    "/api/v1/sync/group-proof": POS,
     "/api/v1/sync/status": POS,
     "/api/v1/auth/approvals": POS,               # manager PIN step-up ON the till
     # --- both may read (handlers still apply location / register scope)
@@ -82,6 +111,14 @@ ROUTE_REALMS: dict[str, str] = {
     "/api/v1/sales/{sale_id}/receipt.txt": READ,
     "/api/v1/reports/daily": READ,
     "/api/v1/events/stream": READ,
+    "/api/v1/people/punches": POS,  # central authenticated enrolled till only
+    "/api/v1/people/activate": PEOPLE,
+    "/api/v1/people/login": PEOPLE,
+    "/api/v1/people/schedule": PEOPLE,
+    "/api/v1/people/contracts": PEOPLE,
+    "/api/v1/people/contracts/{series_id}": PEOPLE,
+    "/api/v1/people/contracts/acknowledge": PEOPLE,
+    "/api/v1/people/acknowledge": PEOPLE,
     # --- sign-in plumbing
     "/api/v1/auth/config": AUTH,
     "/api/v1/setup": AUTH,          # first run only; closed once a company exists
@@ -102,7 +139,7 @@ WRITE_OVERRIDES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/sales/{sale_id}/refunds"): POS,
 }
 
-ALLOWED_KINDS = {POS: {"till"}, OFFICE: {"admin"}, READ: {"till", "admin"}}
+ALLOWED_KINDS = {POS: {"till"}, OFFICE: {"admin"}, READ: {"till", "admin"}, PEOPLE: {"people"}}
 
 
 def realm_of(method: str, path: str) -> str | None:
@@ -128,6 +165,8 @@ def check(method: str, path: str, kind: str, demo: bool) -> None:
     realm = realm_of(method, path)
     if realm is None:
         raise WrongRealm(None, kind)       # a route without a realm is never reachable
+    if realm == PEOPLE and (demo or kind != "people"):
+        raise WrongRealm(realm, kind)
     if realm == AUTH or demo:
         return
     if kind not in ALLOWED_KINDS[realm]:

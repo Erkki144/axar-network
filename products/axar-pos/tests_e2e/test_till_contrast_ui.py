@@ -17,7 +17,8 @@ from test_cashier_ui import open_drawer
 LOW_CONTRAST = r"""() => {
   const vis = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e);
     return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none'
-      && !e.closest('[hidden]') && !e.closest('[aria-hidden=true]'); };
+      && !e.closest('[hidden]') && !e.closest('[aria-hidden=true]')
+      && !e.closest('.office-said:not(.shown)'); };      // the office's last word stays for a screen reader, seen by nobody
   const rgb = (s) => { const m = s.match(/[\d.]+/g); return m ? m.map(Number) : [0, 0, 0, 0]; };
   const lum = ([r, g, b]) => { const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
     return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };

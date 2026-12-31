@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import QueuePool, StaticPool
 from sqlalchemy.util import queue as sqla_queue
 
+from . import local_key as keys
 from .models import Base, DiningTable, Location, Product, Register, TaxRate, Tenant, Warehouse
 
 # Estonian VAT. Standard rate rose 22 % -> 24 % on 2025-07-01.
@@ -127,10 +128,19 @@ class _FairPool(QueuePool):
     _queue_class = _FairQueue
 
 
-def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
+def make_engine(url: str, pool_timeout: float | None = None, local_key: bytes | None = None) -> Engine:
+    """``local_key``: the SQLite file is encrypted with it (F204, ``local_key.py``)."""
     kwargs: dict = {}
+    file = keys.database_file(url)
+    if local_key is not None and file is None:
+        raise ValueError("a local key is for a SQLite file; this database would stay unencrypted")
+    if file is not None:
+        keys.check(file, local_key)
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
+        if local_key is not None:
+            kwargs["module"] = keys.driver()
+            kwargs["connect_args"]["factory"] = keys.connection_class(local_key)
         if url in ("sqlite://", "sqlite:///:memory:"):
             kwargs["poolclass"] = StaticPool
         else:
@@ -180,7 +190,7 @@ def make_engine(url: str, pool_timeout: float | None = None) -> Engine:
                     try:
                         cur.execute("BEGIN IMMEDIATE")
                         return
-                    except sqlite3.OperationalError as e:
+                    except engine.dialect.dbapi.OperationalError as e:      # SQLCipher has classes of its own
                         if (e.sqlite_errorcode & 0xFF) != sqlite3.SQLITE_BUSY:
                             raise
                         if left <= 0:
@@ -257,6 +267,22 @@ def migrate(engine: Engine) -> None:
         with engine.begin() as conn:
             had = set(inspect(conn).get_table_names())
             Base.metadata.create_all(conn)
+            # New PEOPLE references include tenant_id AND identity; existing SQLite
+            # parents need the composite unique indexes, not a row rewrite.
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_staff_tenant_id ON staff (tenant_id, id)")
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_location_tenant_id ON locations (tenant_id, id)")
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_warehouse_tenant_id ON warehouses (tenant_id, id)")
+            # SAFE deviation uses the immutable original observation in the same tenant.
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_safe_observation_scope ON safe_observations (tenant_id, id)")
+            # 0080: source archive composite FK needs the same parent key on upgraded SQLite.
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_supplier_document_tenant_id ON supplier_documents (tenant_id, id)")
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_people_work_staff_id ON people_work_revisions (tenant_id, staff_id, id)")
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS uq_devices_tenant_location_id ON devices (tenant_id, location_id, id)")
+            if "credential_kind" not in {c["name"] for c in inspect(conn).get_columns("staff")}:
+                conn.exec_driver_sql("ALTER TABLE staff ADD COLUMN credential_kind VARCHAR(8) NOT NULL DEFAULT 'admin'")
+            if "people_positions" not in had and "people_work_revisions" in had:
+                import importlib
+                importlib.import_module("axar_pos.migrations.versions.0070_people_positions").backfill(conn)
             # 0063: what stands now is known from now on; how it was before the upgrade is not claimed.
             if "products" in had and "product_stock_settings" not in had:
                 conn.exec_driver_sql("""INSERT INTO product_stock_settings (tenant_id, product_id, mode, item_id, since)
@@ -285,11 +311,43 @@ def migrate(engine: Engine) -> None:
             for col, kind in (("held_price_cents", "BIGINT"), ("priced_at", "DATETIME")):
                 if col not in have:
                     conn.exec_driver_sql(f"ALTER TABLE order_lines ADD COLUMN {col} {kind}")
+            # 0105-0107, 0110, 0112: nothing sold before them had extras, was takeaway, was a guest's own bill or had its guests counted.
+            for table, col, kind in (("order_lines", "extras", "TEXT"), ("kitchen_ticket_lines", "extras", "TEXT"),
+                                     ("kitchen_ticket_lines", "crossed_at", "DATETIME"),
+                                     ("sale_lines", "extra_of", "INTEGER"), ("orders", "away", "BOOLEAN NOT NULL DEFAULT 0"),
+                                     ("sales", "away", "BOOLEAN NOT NULL DEFAULT 0"), ("kitchen_tickets", "away", "BOOLEAN NOT NULL DEFAULT 0"),
+                                     ("orders", "part_of", "VARCHAR(36) REFERENCES orders(id)"), ("orders", "guests", "INTEGER"),
+                                     ("orders", "visit_of", "VARCHAR(36) REFERENCES orders(id)")):
+                if col not in {c["name"] for c in inspect(conn).get_columns(table)}:
+                    conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
+                    if col == "part_of":                # from now on one bill per table BESIDE its parts
+                        conn.exec_driver_sql("CREATE INDEX ix_orders_part_of ON orders (part_of)")
+                        conn.exec_driver_sql("DROP INDEX uq_one_open_order_per_table")
+                        conn.exec_driver_sql("CREATE UNIQUE INDEX uq_one_open_order_per_table ON orders (table_id) "
+                                             "WHERE status IN ('open', 'partially_paid') AND part_of IS NULL")
+                    if col == "visit_of":
+                        conn.exec_driver_sql("CREATE INDEX ix_orders_visit_of ON orders (visit_of)")
+                        conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_orders_merged_into ON orders (merged_into)")
+                        conn.exec_driver_sql("UPDATE orders SET visit_of = part_of WHERE part_of IS NOT NULL")
             # 0055: groups made before it say nothing about VAT or station; new products then get the usual ones.
             have = {c["name"] for c in inspect(conn).get_columns("product_groups")}
             for col, size in (("default_tax", 32), ("default_station", 16)):
                 if col not in have:
                     conn.exec_driver_sql(f"ALTER TABLE product_groups ADD COLUMN {col} VARCHAR({size})")
+            if "course" not in have:                                # 0109: nobody gave a group a course before it
+                conn.exec_driver_sql("ALTER TABLE product_groups ADD COLUMN course INTEGER")
+            # 0111: before it nobody limited a product's discounts and no discount had a name.
+            for table, col, kind in (("products", "discount_max_pct", "INTEGER"), ("product_groups", "discount_max_pct", "INTEGER"),
+                                     ("order_lines", "discount_name", "VARCHAR(40)"), ("sale_lines", "discount_name", "VARCHAR(40)")):
+                if col not in {c["name"] for c in inspect(conn).get_columns(table)}:
+                    conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
+            # 0113: nothing was sold as a combo before it.
+            for table in ("order_lines", "sale_lines", "kitchen_ticket_lines"):
+                have = {c["name"] for c in inspect(conn).get_columns(table)}
+                for col, kind in (("combo_no", "INTEGER"), ("combo_version_id", "VARCHAR(36)"), ("combo_name", "VARCHAR(60)"),
+                                  ("combo_off_cents", "BIGINT")):
+                    if col not in have and (col == "combo_name" or table != "kitchen_ticket_lines"):
+                        conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
             _allow_a_product_on_several_lines(conn)
             # 0074: nobody has checked the goods made before it.
             if "allergens" not in {c["name"] for c in inspect(conn).get_columns("items")}:
@@ -317,6 +375,22 @@ def migrate(engine: Engine) -> None:
             if "order_id" not in {c["name"] for c in inspect(conn).get_columns("supplier_documents")}:
                 conn.exec_driver_sql("ALTER TABLE supplier_documents ADD COLUMN order_id VARCHAR(36)")
                 conn.exec_driver_sql("CREATE INDEX ix_supplier_documents_order_id ON supplier_documents (order_id)")
+
+            # 0058: historic receipts without a recorded group remain NULL.
+            have = {c["name"] for c in inspect(conn).get_columns("sale_lines")}
+            for col, kind in (("reporting_group_path", "TEXT"), ("reporting_group_source", "VARCHAR(8)")):
+                if col not in have:
+                    conn.exec_driver_sql(f"ALTER TABLE sale_lines ADD COLUMN {col} {kind}")
+            # 0059: analytical proof delivery is separate from monetary acknowledgement.
+            have = {c["name"] for c in inspect(conn).get_columns("sync_outbox")}
+            for col, kind in (("group_proof_status", "VARCHAR(16)"), ("group_proof_next_at", "DATETIME")):
+                if col not in have:
+                    conn.exec_driver_sql(f"ALTER TABLE sync_outbox ADD COLUMN {col} {kind}")
+            conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_sync_outbox_group_proof ON sync_outbox "
+                                 "(tenant_id, device_id, group_proof_status, entry_type, seq)")
+            # 0060: existing drafts have no proven common source.
+            if "source_publication_id" not in {c["name"] for c in inspect(conn).get_columns("menu_drafts")}:
+                conn.exec_driver_sql("ALTER TABLE menu_drafts ADD COLUMN source_publication_id INTEGER REFERENCES menu_publications(id)")
             name = "uq_supplier_document_note_link"
             index = next((i for i in inspect(conn).get_indexes("supplier_documents")
                           if i["name"] == name), None)

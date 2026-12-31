@@ -29,7 +29,12 @@ from .models import FormAnswer
 KEEP = timedelta(days=2)
 # These give a new secret each time and the old one dies: doing them again is right, keeping the answer is not.
 AGAIN = {"/api/v1/admin/staff/{staff_id}/credentials", "/api/v1/admin/staff/{staff_id}/pin/generate",
-         "/api/v1/admin/enrollment-codes"}
+         "/api/v1/admin/enrollment-codes", "/api/v1/admin/people/portal-invites"}
+# Domain-idempotent but state-bound: repeat must recheck the currently published revision.
+# Every row commits on its own with its own key: a repeat goes through the rows again and finishes what was left.
+ROWS = {"/api/v1/admin/people/work-batch", "/api/v1/admin/people/clock-approve"}
+LIVE_CHECK = {"/api/v1/inventory/catering/preview","/api/v1/inventory/catering/drafts","/api/v1/admin/people/access-templates","/api/v1/admin/people/team-clock/review","/api/v1/admin/people/team-clock/approve","/api/v1/admin/staff/{staff_id}/people-access", "/api/v1/admin/people/team-plan", "/api/v1/people/acknowledge", "/api/v1/admin/ai/read",
+              "/api/v1/admin/ai/receiving/preview", "/api/v1/admin/ai/receiving/prepare", "/api/v1/admin/ai/receiving/parse-text", "/api/v1/admin/ai/transfers/parse-text", "/api/v1/admin/ai/transfers/preview", "/api/v1/admin/ai/transfers/prepare-intent", "/api/v1/admin/ai/transfers/confirm-intent", "/api/v1/admin/ai/transfers/confirm"}  # fresh evidence, never cached read
 # Shown once and never stored: the repeated answer comes without it.
 SECRET = {"/api/v1/admin/staff": ("pin",), "/api/v1/admin/staff/{staff_id}/return": ("pin",)}
 
@@ -49,6 +54,10 @@ class Form:
 
 async def form_key(request: Request) -> tuple[str, str] | None:
     """The key and what was asked with it; the body is part of it, so a key never answers for another work."""
+    # Archive uses its own source digest/domain idempotency. Do not read the
+    # large body before its streaming limit, even with a form key.
+    if request.url.path == "/api/v1/admin/ai/receiving/archive":
+        return None
     key = request.headers.get("x-form-key", "")
     if not key or request.method == "GET":
         return None
@@ -62,7 +71,7 @@ def begin(s: Session, request: Request, form: tuple[str, str] | None, *, tenant_
           now: datetime) -> None:
     """Claim the key before the work. A second request with it waits here until the first has ended."""
     route = getattr(request.scope.get("route"), "path", "")
-    if form is None or route in AGAIN or not isinstance(request.scope.get("route"), OnceRoute):
+    if form is None or route in AGAIN or route in LIVE_CHECK or route in ROWS or not isinstance(request.scope.get("route"), OnceRoute):
         return
     key, asked = form
     f = Form({"tenant_id": tenant_id, "key": key, "staff_id": staff_id, "asked": asked, "created_at": now}, route)

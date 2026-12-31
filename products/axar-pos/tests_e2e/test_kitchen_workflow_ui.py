@@ -27,6 +27,7 @@ import sys
 import time
 
 import httpx
+import pytest
 from playwright.sync_api import expect
 
 from axar_pos import auth
@@ -248,8 +249,9 @@ def test_kitchen_workflow_end_to_end_within_tap_budget(browser, auth_server):  #
     op.step("table_ready_offline")
     kitchen.context.set_offline(True)
     op.tap(table_card.locator(".ticket-ready"))
-    err = kitchen.locator("#kds-grid .pay-state.error")
-    expect(err).to_contain_text("Pilet #2")                       # says WHICH ticket failed …
+    alerts = kitchen.locator("#kds-grid .pay-state.error")        # the list may say too that it can not be loaded: also true
+    err = alerts.filter(has_text="Pilet #2")
+    expect(err).to_have_count(1)                                  # says WHICH ticket failed …
     expect(err).to_contain_text("ei märgitud valmis")             # … and that it is NOT ready
     expect(table_card).to_have_attribute("data-status", "new")
     expect(table_card.locator(".ticket-ready")).to_be_enabled()   # the retry is the same button
@@ -257,7 +259,7 @@ def test_kitchen_workflow_end_to_end_within_tap_budget(browser, auth_server):  #
     kitchen.context.set_offline(False)
     op.tap(table_card.locator(".ticket-ready"))
     expect(table_card).to_have_attribute("data-status", "ready")
-    expect(err).to_have_count(0)                                  # no stale error after success
+    expect(alerts).to_have_count(0, timeout=10_000)               # no stale error after success
     op.done()
 
     # The waiter's till sees the food is ready without asking anyone.
@@ -304,8 +306,83 @@ def test_waiter_sees_no_drawer_button_and_is_told_who_opens_the_till(browser, au
     pin_login(page, "2864")
     expect(page.locator("#product-grid .product").first).to_be_visible()     # a seller starts on the sale view
     expect(page.locator("#open-drawer")).to_have_count(0)
-    expect(page.locator("#quote-state")).to_have_text("Kassa on suletud – kassa avab kassapidaja või juhataja.")
+    expect(page.locator("#quote-state")).to_have_text("Vahetus on suletud. Selle avab kassapidaja või juhataja.")
     for mode in ("express", "tables", "kitchen", "pickup", "manager"):       # manager view: sales list (sales.read)
         expect(page.locator(f'.nav-item[data-mode="{mode}"]')).to_be_visible()
     assert errors == [], errors
     page.context.close()
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (390, 844)], ids=["screen", "phone"])
+def test_a_cook_starts_and_ends_work_on_the_kitchen_screen(browser, auth_server, size):  # noqa: F811
+    """F184: the clock is in "Vahetus", which was offered only to those who sell. A cook gets it with nothing else in it."""
+    add_cook(auth_server)
+    errors: list[str] = []
+    page = device(browser, auth_server, "KASSA2", "Köögiekraan", {"width": size[0], "height": size[1]}, errors)
+    asked: list[str] = []
+    page.on("request", lambda r: asked.append(f"{r.method} {httpx.URL(r.url).path}"))
+    pin_login(page, LIIS)
+    expect(page.locator('[data-mode="kitchen"]')).to_have_attribute("aria-current", "page")
+    expect(page.locator("#announcer")).not_to_contain_text("role")        # nothing was asked that a cook is refused
+    page.click("#guide-button")
+    expect(page.locator("#guide-panel").get_by_text("Lukusta kassa")).to_be_visible()
+    expect(page.locator("#guide-panel").get_by_text("Tagastus")).to_have_count(0)     # nothing to refund for a cook
+    page.reload()                                                         # the guide is gone, the cook is still signed in
+    expect(page.locator("#kds-grid")).to_be_visible()
+
+    page.click('[data-mode="manager"]')
+    start = page.locator("#clock-start")
+    expect(start).to_be_visible()
+    for other in ("#report", "#close-drawer", "#sales-list", "#receipt-lookup"):
+        expect(page.locator(other)).to_have_count(0)
+    asked.clear()
+    start.dblclick()
+    expect(page.locator("#clock-end")).to_be_visible()
+    expect(page.locator("#people-clock")).to_contain_text("Tööl")
+    assert asked.count("POST /api/v1/people/punches") == 1, asked
+    assert not [a for a in asked if "/reports/" in a or a.endswith(("/sales", "/drawer"))], asked
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    pause, end = (page.locator(f"#clock-{k}").bounding_box() for k in ("break_start", "end"))
+    assert end["x"] - pause["x"] - pause["width"] >= 8 or end["y"] - pause["y"] - pause["height"] >= 8, (pause, end)
+    shot(page, f"cook-clock-{size[0]}")
+
+    # the clock does not become the cook's first screen: the tickets are there after the next sign-in
+    page.locator("#lock-button:visible, #lock-top:visible").first.click()
+    pin_login(page, LIIS)
+    expect(page.locator('[data-mode="kitchen"]')).to_have_attribute("aria-current", "page")
+    page.click('[data-mode="manager"]')
+    page.wait_for_timeout(1200)                          # the clock counts whole seconds; a shift is longer than one
+    page.click("#clock-end")
+    expect(page.locator("#clock-start")).to_be_visible()
+    assert errors == []
+
+
+def test_a_clock_press_without_an_answer_is_the_first_thing_after_the_next_sign_in(browser, auth_server):  # noqa: F811
+    """The kitchen screen says nothing about it, so a cook could work a whole day off the clock."""
+    add_cook(auth_server)
+    page = device(browser, auth_server, "KASSA2", "Köögiekraan", {"width": 1280, "height": 800}, [])
+    pin_login(page, LIIS)
+    page.click('[data-mode="manager"]')
+    expect(page.locator("#clock-start")).to_be_visible()
+
+    def lose(route):
+        if route.request.method != "POST":
+            return route.fallback()
+        route.fetch()                                          # the server has it, the till never hears
+        return route.abort()
+    page.route("**/api/v1/people/punches", lose)
+    page.click("#clock-start")
+    expect(page.locator("#clock-refresh")).to_be_visible()
+    page.unroute("**/api/v1/people/punches")
+    page.click("#lock-button")
+    pin_login(page, LIIS)
+    expect(page.locator("#people-clock")).to_contain_text("Eelmise toimingu vastus on kontrollimata.")
+    page.click("#clock-retry")
+    expect(page.locator("#clock-end")).to_be_visible()
+    page.click("#lock-button")
+    pin_login(page, LIIS)
+    expect(page.locator('[data-mode="kitchen"]')).to_have_attribute("aria-current", "page")
+    punches = page.evaluate("""async () => (await (await fetch('/api/v1/people/punches', { headers: {
+        'X-Device-Token': localStorage.getItem('axar.one.device.v1'),
+        Authorization: 'Bearer ' + sessionStorage.getItem('axar.one.session.v1') } })).json()).status""")
+    assert punches == "working"

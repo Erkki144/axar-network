@@ -10,6 +10,7 @@
 // manager sees only their own places), status and totals. The only writes are
 // the per-register series settings (prefix + next number, audited by the
 // server) and the journal check, which recomputes the hash-chained log.
+import { printPart } from './print.mjs';
 import { day, today as localDay, when as stamp } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 
@@ -80,14 +81,14 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     } catch (e) {
       if (!current()) return;
       // Do not trap the operator on an error screen or present old totals as current.
-      body.replaceChildren(el('div', 'section-label', 'Arved'), tools(body, placesLoaded, false));
+      body.replaceChildren(el('div', 'section-label', 'Müügiarved'), tools(body, placesLoaded, false));
       body.append(stateBox('error', errText(e)),
         button('Proovi uuesti', 'primary-btn', 'invoices-retry', () => render(body)));
       return;
     }
     const d = st.data;
     body.replaceChildren(
-      el('div', 'section-label', 'Arved'),
+      el('div', 'section-label', 'Müügiarved'),
       el('p', 'muted', 'Kõik kassaarved ühes logis: arve number, kassa, kassapidaja, makseviis, käibemaks, ' +
         'olek ja kreeditarved. Arvet ei muudeta – tagastus on uus kreeditarve, mis viitab algsele arvele.'),
       tools(body),
@@ -276,6 +277,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
         `tähtaeg ${day(inv.due_date)}`));
     }
     const open = st.expanded === x.id;
+    if (open) li.append(button('Prindi arve', 'secondary-btn', `invoice-print-${x.receipt_no}`, () => printPart(li, number)));
     li.append(button(open ? 'Peida detailid' : 'Ava arve', 'secondary-btn', `invoice-open-${x.receipt_no}`, () => {
       st.expanded = open ? null : x.id;
       const list = li.parentElement;
@@ -534,5 +536,10 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
   /** Look for one number from every day, as if it was typed into this view's own search. */
   function find(body, number) { st.receipt = number.replace(/^#/, ''); st.expanded = null; st.limit = 200; return render(body, true); }
 
-  return { render, find };
+  /** Another view asks for these days (and one till): the filters left here before give way. */
+  function look({ from, to = from, register = '' }) {
+    Object.assign(st, { from, to, register: String(register), receipt: '', location: '', method: '', status: '', expanded: null, limit: 200 });
+  }
+
+  return { render, find, look };
 }

@@ -69,7 +69,7 @@ def test_supplier_wording_is_learned_only_when_confirmed(page):
     line.locator(".inv-net").fill("40,00")
     save_and_post(p, "N-2")
     p.locator('[data-tab="stock"]').click()
-    expect(p.locator("tr[data-item]:has(td:text-is('Kartul'))")).to_contain_text("75 kg")     # 2 + 1 bags x 25 kg
+    expect(p.locator("tr[data-item]:has(:text-is('Kartul'))")).to_contain_text("75 kg")     # 2 + 1 bags x 25 kg
 
     # 3) a typo is a suggestion, never a fill
     new_invoice(p, "N-3")

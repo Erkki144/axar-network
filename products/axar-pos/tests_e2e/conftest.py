@@ -10,6 +10,7 @@ import fcntl
 import itertools
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -21,9 +22,10 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
-from playwright.sync_api import Error, Page, TimeoutError, sync_playwright
+from playwright.sync_api import Error, Locator, Page, TimeoutError, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
+os.environ.setdefault("FONTCONFIG_FILE", str(Path(__file__).with_name("fonts.conf")))      # one width of letters everywhere
 MODULES = json.loads((Path(__file__).with_name("modules.json")).read_text(encoding="utf-8"))
 
 
@@ -32,6 +34,7 @@ MODULES = json.loads((Path(__file__).with_name("modules.json")).read_text(encodi
 def pytest_addoption(parser):
     parser.addoption("--axar-module", action="append", default=[],
                      help=f"run only browser tests of these modules: {', '.join(MODULES['modules'])}")
+    parser.addoption("--axar-part", default="", metavar="K/N", help="run part K of N: every Nth file, so the parts together are all tests")
 
 
 def pytest_configure(config):
@@ -51,9 +54,24 @@ def pytest_collection_modifyitems(config, items):
         for m in mods:
             it.add_marker(getattr(pytest.mark, m))
         (keep if not wanted or wanted & set(mods) else drop).append(it)
+    if part := config.getoption("--axar-part"):
+        k, n = map(int, part.split("/"))
+        if not 1 <= k <= n:
+            raise pytest.UsageError(f"--axar-part {part}: 1 to {n}")
+        files = sorted(MODULES["files"])                    # all of them (test_e2e_module_map.py), whatever is asked for
+        mine = set(files[k - 1::n])
+        drop += [it for it in keep if Path(str(it.fspath)).name not in mine]
+        keep = [it for it in keep if Path(str(it.fspath)).name in mine]
     if drop:
         config.hook.pytest_deselected(items=drop)
         items[:] = keep
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_logreport(report):
+    """Why a test failed is written at once: a job stopped by its time limit never comes to the summary (30.12)."""
+    if report.failed and "PYTEST_XDIST_WORKER" not in os.environ:
+        print(f"\n--- {report.nodeid}\n{report.longreprtext[-3000:]}\n---", file=sys.__stdout__, flush=True)
 
 
 def _wait_for_function(self, expression, *, arg=None, timeout=30_000, polling=None):
@@ -73,6 +91,58 @@ def _wait_for_function(self, expression, *, arg=None, timeout=30_000, polling=No
 
 
 Page.wait_for_function = _wait_for_function
+
+
+# ------------------------------------------------- the office menu (menu.mjs)
+# A view stands inside its group, and on a phone the menu itself is opened first. A test presses the view it wants;
+# the way there is walked with real presses, as a person does.
+
+_IN_MENU = re.compile(r"^#office-tab-|^\[id\^=.?office-tab-|^\[data-tab[\]=]")
+
+
+def _way_in_the_menu(target) -> None:
+    target.wait_for(state="attached")
+    page = target.page
+    if target.is_visible() or not target.evaluate("(b) => !!b.closest('#office-menu')"):
+        return
+    opener = page.locator("#office-menu-open")
+    if opener.is_visible() and opener.get_attribute("aria-expanded") == "false":
+        _press(opener)
+    if not target.is_visible():
+        _press(target.locator("xpath=ancestor::div[contains(@class, 'menu-part')]").locator(".menu-group"))
+
+
+_press, _tap, _page_click = Locator.click, Locator.tap, Page.click
+
+
+def _locator_click(self, **kw):
+    if any(_IN_MENU.search(x) for x in str(self).split("selector='")[-1].split(" >> ")):
+        _way_in_the_menu(self)
+    return _press(self, **kw)
+
+
+def _locator_tap(self, **kw):
+    if any(_IN_MENU.search(x) for x in str(self).split("selector='")[-1].split(" >> ")):
+        _way_in_the_menu(self)
+    return _tap(self, **kw)
+
+
+def _click(self, selector, **kw):
+    if _IN_MENU.search(selector):
+        _way_in_the_menu(self.locator(selector))
+    return _page_click(self, selector, **kw)
+
+
+Locator.click, Locator.tap, Page.click = _locator_click, _locator_tap, _click
+
+
+def office_views(page) -> list[str]:
+    """Every view in this person's office menu, as something to press."""
+    page.wait_for_selector("#office-menu [aria-current]", state="attached")
+    found = page.evaluate("""[...document.querySelectorAll('#office-menu [id^=office-tab-], #office-menu [data-tab]')]
+        .map((b) => b.id ? '#' + b.id : `[data-tab="${b.dataset.tab}"]`)""")
+    assert len(found) > 25, found
+    return found
 
 
 HEADERS = {"X-Tenant-ID": "demo", "X-Cashier-ID": "kassa1"}
@@ -190,6 +260,14 @@ def _page(browser, server, width, height):
 @pytest.fixture
 def phone(browser, server):
     page = _page(browser, server, 390, 844)
+    yield page
+    assert page.errors == [], page.errors
+    page.context.close()
+
+
+@pytest.fixture
+def laptop(browser, server):
+    page = _page(browser, server, 1366, 768)
     yield page
     assert page.errors == [], page.errors
     page.context.close()

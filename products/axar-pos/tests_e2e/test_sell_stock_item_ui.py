@@ -38,7 +38,7 @@ def buy(p, no, name, qty, net, kind=None, uom=None):
 
 def stock_row(p, name):
     p.locator('[data-tab="stock"]').click()
-    return p.locator(f"tr[data-item]:has(td:text-is('{name}'))")
+    return p.locator(f"tr[data-item]:has(:text-is('{name}'))")
 
 
 def test_bottle_is_linked_sold_refunded_to_stock_and_unlinked(page):  # noqa: F811
@@ -57,7 +57,7 @@ def test_bottle_is_linked_sold_refunded_to_stock_and_unlinked(page):  # noqa: F8
     offer = p.locator(".inv-offer[data-offer='Mineraalvesi 0,5 l']")
     expect(offer).to_contain_text("laokaup")
     p.reload()                                                         # kept on the server
-    p.click("#area-inventory")
+    p.click('[data-tab="invoices"]')
     p.locator('[data-tab="recipes"]').click()
     offer.click()
     expect(p.locator("#stock-link")).to_contain_text("Iga müük võtab laost 1 tk: Veepudel")

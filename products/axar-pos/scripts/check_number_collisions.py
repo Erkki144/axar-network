@@ -1,7 +1,7 @@
 """Guard (release / merge manager): numbered artefacts must be unique.
 
 Checks, in this branch:
-- Alembic migrations: one file per revision id, a single linear chain;
+- Alembic migrations: one file per revision id, a connected acyclic graph with one head;
 - ADRs: one file per ADR number;
 - architecture documents: one file per two-digit number.
 
@@ -21,6 +21,7 @@ Usage (CI sets GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_HEAD_REF):
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -66,21 +67,63 @@ def duplicates(paths: list[str]) -> list[str]:
     return problems
 
 
-def migration_chain() -> list[str]:
-    """Every migration names an existing down_revision; exactly one head."""
+def migration_chain(directory: Path | None = None) -> list[str]:
+    """Validate literal Alembic parents, including explicit merge revisions.
+
+    This is stricter than counting heads: a disconnected cycle can otherwise
+    masquerade as a valid single-head lineage. Never import migration code.
+    """
     revs, downs = {}, {}
-    for f in sorted((ROOT / MIGRATIONS).glob("*.py")):
-        text = f.read_text(encoding="utf-8")
-        r = re.search(r"^revision\s*=\s*['\"](\w+)['\"]", text, re.M)
-        d = re.search(r"^down_revision\s*=\s*(None|['\"](\w+)['\"])", text, re.M)
-        if not r:
+    problems = []
+    for f in sorted((directory or ROOT / MIGRATIONS).glob("*.py")):
+        if f.name == "__init__.py":
             continue
-        revs[r.group(1)] = f.name
-        downs[r.group(1)] = d.group(2) if d and d.group(2) else None
-    problems = [f"{revs[r]} points to missing down_revision {d}" for r, d in downs.items() if d and d not in revs]
-    heads = set(revs) - {d for d in downs.values() if d}
-    if len(heads) != 1:
-        problems.append(f"migration heads: {sorted(heads)} (must be exactly one)")
+        values = {}
+        try:
+            for n in ast.parse(f.read_text(encoding="utf-8"), filename=f.name).body:
+                if isinstance(n, ast.Assign):
+                    for target in n.targets:
+                        if isinstance(target, ast.Name) and target.id in ("revision", "down_revision"):
+                            if target.id in values: raise ValueError(f"duplicate {target.id}")
+                            values[target.id] = ast.literal_eval(n.value)
+                elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.target.id in ("revision", "down_revision"):
+                    if n.target.id in values: raise ValueError(f"duplicate {n.target.id}")
+                    values[n.target.id] = ast.literal_eval(n.value)
+            rev, parent = values["revision"], values["down_revision"]
+            if not isinstance(rev, str) or not re.fullmatch(r"\d{4}", rev) or not f.name.startswith(rev + "_"):
+                raise ValueError("revision must match the numbered filename")
+            if parent is None:
+                parents = ()
+            elif isinstance(parent, str):
+                parents = (parent,)
+            elif isinstance(parent, (tuple, list)) and len(parent) >= 2 and all(isinstance(x, str) for x in parent):
+                parents = tuple(parent)
+            else:
+                raise ValueError("down_revision must be None, a revision, or explicit merge parents")
+            if len(set(parents)) != len(parents):
+                raise ValueError("duplicate merge parent")
+            if rev in revs:
+                raise ValueError(f"duplicate revision also in {revs[rev]}")
+            revs[rev], downs[rev] = f.name, parents
+        except (SyntaxError, ValueError, TypeError, KeyError) as exc:
+            problems.append(f"{f.name}: invalid migration declaration: {exc}")
+    for r, parents in downs.items():
+        for d in parents:
+            if d not in revs: problems.append(f"{revs[r]} points to missing down_revision {d}")
+    roots = [r for r,p in downs.items() if not p]
+    heads = set(revs) - {d for parents in downs.values() for d in parents}
+    if len(roots) != 1: problems.append(f"migration roots: {sorted(roots)} (must be exactly one)")
+    if len(heads) != 1: problems.append(f"migration heads: {sorted(heads)} (must be exactly one)")
+    done, visiting = set(), set()
+    def visit(r):
+        if r in done or r not in revs:return
+        if r in visiting:
+            problems.append(f"migration cycle involving {r}")
+            return
+        visiting.add(r)
+        for d in downs[r]: visit(d)
+        visiting.remove(r);done.add(r)
+    for r in revs:visit(r)
     return problems
 
 

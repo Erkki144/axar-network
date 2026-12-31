@@ -2,11 +2,12 @@
 SQLite and PostgreSQL (RLS)."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 
 import pytest
 from sqlalchemy import select, update
 
-from axar_pos.models import AppendOnlyViolation, KitchenLineDelivery, OutboxEvent
+from axar_pos.models import AppendOnlyViolation, KitchenLineDelivery, KitchenTicket, OutboxEvent
 from test_kitchen_follows_bill import bill_at, done, sent, state, ticket
 from test_kitchen_routes import ready, setup_zoo
 from test_orders import send, set_lines
@@ -115,3 +116,40 @@ def test_two_waiters_at_once_take_the_food_once(a, app):
     with app.state.admin_engine.begin() as c:                                            # a row nobody could have made
         c.execute(update(KitchenLineDelivery).values(quantity=4))
     assert "more units taken to a table" in str(r11(app))
+
+
+def test_when_food_was_ordered_ready_and_taken_stays_what_was_seen(a, app, clock):
+    """PRIME 29.12: ordered 12:02, ready 12:10, taken 12:25. A repeated tap at 12:40 and the payment move none of them,
+    and food nobody marked as taken has no such moment: it is not guessed from the payment."""
+    noon = clock.at.replace(hour=12, minute=0, second=0, microsecond=0)
+
+    def at(minute):
+        clock.at = noon + timedelta(minutes=minute)
+    a.open_drawer()
+    at(2)
+    _o, seen = sent(a, "A1", [("SAI", 1)])
+    _o2, unseen = sent(a, "A2", [("SAI", 1)])
+    at(10)
+    done(a, seen)
+    done(a, unseen)
+    at(25)
+    assert deliver(a, "A1").json()["delivered"] == 1
+    at(40)
+    assert deliver(a, "A1").json()["delivered"] == 0
+    assert a.post(f"/api/v1/kitchen/tickets/{seen['id']}/ready").status_code in (200, 409)
+    at(50)
+    for code in ("A1", "A2"):
+        o = bill_at(a, code)
+        total = bill(a, o["id"])["remaining_cents"]
+        r = pay(a, o["id"], "cash", total, total, tendered_cents=500)
+        assert r.status_code in (200, 201), r.text
+    with app.state.session_factory() as s:
+        def moments(tk):
+            row = s.get(KitchenTicket, tk["id"])
+            taken = [e.occurred_at for e in s.scalars(select(OutboxEvent).where(OutboxEvent.type == "kitchen.ticket.served",
+                                                                               OutboxEvent.aggregate_id == tk["id"]))]
+            return [round((x - noon).total_seconds() / 60) for x in (row.created_at, row.ready_at, *taken)]
+        assert moments(seen) == [2, 10, 25]                     # 8 minutes in the kitchen, 15 waiting to be taken
+        assert moments(unseen) == [2, 10]
+        line = s.scalars(select(KitchenLineDelivery)).one()
+        assert round((line.created_at - noon).total_seconds() / 60) == 25

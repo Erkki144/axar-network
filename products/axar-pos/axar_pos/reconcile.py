@@ -67,6 +67,7 @@ from .models import (
     SaleLine,
     SaleRefundState,
     StockMovement,
+    StockTransferBatch, StockTransferIntent,
     Supplier,
     SupplierDocument,
     Warehouse,
@@ -157,12 +158,12 @@ def _sale_totals(s: Session, tenant_id: str) -> _Finding:
             f.fail(sale_id=sale.id, sale=[sale.total_cents, sale.vat_cents, sale.net_cents], lines=[g, v, n],
                    line_count=c)
     # owner 07.12: a line's gross is its base minus exactly its (half-up) discount
-    for sid, no, unit, qty, pct, off, gross in s.execute(
+    for sid, no, unit, qty, pct, off, gross, combo in s.execute(
             select(SaleLine.sale_id, SaleLine.line_no, SaleLine.unit_price_cents, SaleLine.quantity,
-                   SaleLine.discount_pct, SaleLine.discount_cents, SaleLine.gross_cents)
+                   SaleLine.discount_pct, SaleLine.discount_cents, SaleLine.gross_cents, SaleLine.combo_off_cents)
             .where(SaleLine.tenant_id == tenant_id)):
         base = int(unit) * int(qty)
-        if int(off or 0) != services.discount_cents(base, pct) or int(gross) != base - int(off or 0):
+        if int(off or 0) != (services.discount_cents(base, pct) if combo is None else combo * int(qty)) or combo is not None and pct or int(gross) != base - int(off or 0):
             f.fail(sale_id=sid, line_no=no, base_cents=base, discount_pct=pct, discount_cents=off,
                    gross_cents=gross, reason="line gross is not unit × qty − discount")
     return f
@@ -553,7 +554,8 @@ def _source_doubt(ev: OutboxEvent, rows: list, sale, applied: datetime, products
             could |= goods.around(p.variant_of_id, at)
             known = known and goods.proven(p.variant_of_id, at)
         if not known:
-            unknown += [n] if took[n] else []
+            # An empty consumption plan is not evidence that the earlier offer was untracked.
+            unknown.append(n)
         elif any(mode == "item" for mode, _ in could | took[n]) and not (took[n] and took[n] <= could):
             wrong += [] if not took[n] and ("none", None) in could else [n]
     if rows and not places.silent(sale.location_id, planned):
@@ -605,6 +607,37 @@ def _refund_restocks(s: Session, tenant_id: str, f: _Finding, applied: Container
                    reason="more put back than the sale took out")
 
 
+def _transfer_batch_evidence(s: Session,tenant_id: str,f: _Finding) -> None:
+    expected={}
+    for batch,intent in s.execute(select(StockTransferBatch,StockTransferIntent).outerjoin(StockTransferIntent,
+            (StockTransferIntent.tenant_id==StockTransferBatch.tenant_id)&(StockTransferIntent.request_key==StockTransferBatch.request_key))
+            .where(StockTransferBatch.tenant_id==tenant_id)):
+        if intent is not None and (intent.request_hash,intent.preview_hash,intent.created_by)!=(batch.request_hash,batch.preview_hash,batch.created_by):
+            f.fail(reason="transfer batch disagrees with prepared intent",batch_id=batch.id)
+        try:
+            data=json.loads(batch.evidence_json)
+            if data["batch_id"]!=batch.id or not data["posted"] or not data["legs"]:
+                raise ValueError("invalid batch")
+            for n,leg in enumerate(data["legs"],1):
+                ref=leg["transfer_id"]
+                i=leg["item"]["id"];w=leg["source"]["id"];d=leg["destination"]["id"];q=leg["quantity"]["qty_micro"];v=leg["value_cents"]
+                if ref!=f"{batch.id}:{n}" or ref in expected or not isinstance(q,int) or q<=0 or w==d:
+                    raise ValueError("invalid transfer leg")
+                expected[ref]=[("transfer_out",i,w,-q,-v,0,1),("transfer_in",i,d,q,v,0,1)]
+        except (ValueError,TypeError,KeyError):
+            f.fail(reason="invalid transfer batch evidence",batch_id=batch.id)
+    refs=list(expected)
+    for start in range(0,len(refs),500):
+        chunk=refs[start:start+500];actual=defaultdict(list)
+        for m in s.scalars(select(StockMovement).where(StockMovement.tenant_id==tenant_id,
+                     StockMovement.ref_type=="transfer",StockMovement.ref_id.in_(chunk))):
+            actual[m.ref_id].append((m.kind,m.item_id,m.warehouse_id,m.qty_micro,m.value_cents,m.cogs_cents,m.ref_line))
+        for ref in chunk:
+            f.checked+=1
+            if sorted(actual[ref])!=sorted(expected[ref]):
+                f.fail(reason="transfer batch leg disagrees with ledger",transfer_id=ref)
+
+
 def _stock_ledger(s: Session, tenant_id: str) -> _Finding:
     """R10: every stock balance equals the sum of its movements (qty and
     value). Negative stock is allowed by design but listed as a warning."""
@@ -619,6 +652,7 @@ def _stock_ledger(s: Session, tenant_id: str) -> _Finding:
     f.checked += r["purchase_cost_evidence"]["checked"]
     for row in r["purchase_cost_evidence"]["open"]:
         f.wait(**row)
+    _transfer_batch_evidence(s,tenant_id,f)
     return f
 
 
@@ -723,7 +757,8 @@ def _orders_and_kitchen(s: Session, tenant_id: str) -> _Finding:
                    reason="bill fully covered by payments but no receipt issued")
         if o.sale_id is not None:
             sale = s.get(Sale, o.sale_id)
-            want = sorted((ln.product_id, ln.quantity) for ln in o.lines if ln.quantity > 0)
+            want = sorted((ln.product_id, ln.quantity) for ln in services.with_extras(
+                [services.line_request(ln) for ln in o.lines if ln.quantity > 0]))
             got = sorted((ln.product_id, ln.quantity) for ln in sale.lines) if sale else None
             if got != want:
                 f.fail(order_id=o.id, sale_id=o.sale_id, order_lines=want, sale_lines=got)
@@ -739,8 +774,8 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
     the earlier approved price the till still had: proved again here from its
     entry); every approved price was
     approved by someone other than its proposer (four eyes)."""
-    from . import catalog
-    from .models import PriceVersion
+    from . import catalog, combos
+    from .models import ComboVersion, PriceVersion, TimePrice
 
     f = _Finding("R14.sale_prices", "Müügihind = sel hetkel kehtinud kinnitatud hind; neli silma")
     products = {p.id: p for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id))}
@@ -765,6 +800,16 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
                 f.fail(sale_id=sale.id, line_no=ln.line_no, product_id=ln.product_id, location_id=loc,
                        charged_cents=ln.unit_price_cents, valid_price_cents=cache[key],
                        at=sale.created_at.isoformat())
+        if any(ln.combo_version_id for ln in sale.lines) and not combos.proved(s, tenant_id, sale.lines):
+            f.fail(sale_id=sale.id, reason="a combo's lines do not add up to its approved price")
+    for v in s.scalars(select(ComboVersion).where(ComboVersion.tenant_id == tenant_id, ComboVersion.status == "approved")):
+        f.checked += 1
+        if not v.decided_by or v.decided_by == v.created_by:
+            f.fail(combo_version_id=v.id, reason="four eyes broken", proposed_by=v.created_by, approved_by=v.decided_by)
+    for v in s.scalars(select(TimePrice).where(TimePrice.tenant_id == tenant_id, TimePrice.status == "approved")):
+        f.checked += 1
+        if not v.decided_by or v.decided_by == v.created_by:
+            f.fail(time_price_id=v.id, product_id=v.product_id, reason="four eyes broken", proposed_by=v.created_by, approved_by=v.decided_by)
     for v in s.scalars(select(PriceVersion).where(PriceVersion.tenant_id == tenant_id,
                                                   PriceVersion.status == "approved")):
         f.checked += 1
@@ -778,11 +823,16 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
 
 def _held_unit(s: Session, sale: Sale, ln, product) -> bool:
     """F62: the price the goods were put on the bill at, proved from the approved prices of that moment."""
-    from . import catalog, offline
+    from . import catalog, extras, offline
 
     if product is None:
         return False
-    held_since = s.scalars(select(OrderLine.priced_at).join(Order, Order.id == OrderLine.order_id).where(
+    if ln.extra_of:
+        held_since = {x.priced_at for raw in s.scalars(select(OrderLine.extras).join(Order, Order.id == OrderLine.order_id).where(
+            Order.tenant_id == sale.tenant_id, Order.sale_id == sale.id, OrderLine.extras.is_not(None)))
+            for x in extras.load(raw) if (x.product_id, x.held_price_cents) == (ln.product_id, ln.unit_price_cents) and x.priced_at}
+    else:
+        held_since = s.scalars(select(OrderLine.priced_at).join(Order, Order.id == OrderLine.order_id).where(
         Order.tenant_id == sale.tenant_id, Order.sale_id == sale.id, OrderLine.product_id == ln.product_id,
         OrderLine.held_price_cents == ln.unit_price_cents, OrderLine.priced_at.is_not(None))
         .distinct().order_by(OrderLine.priced_at)).all()

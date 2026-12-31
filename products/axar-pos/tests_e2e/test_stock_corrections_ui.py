@@ -120,7 +120,7 @@ def test_a_supplier_is_corrected_and_an_old_paper_is_found(page):  # noqa: F811
     shot(p, "otsing")
     p.fill("#inv-find-from", "2026-01-01")
     tab(p, "stock")                                                               # looking for something is not work left undone
-    expect(p.locator('[data-tab="invoices"]')).to_have_text("Arved")
+    expect(p.locator('[data-tab="invoices"]')).to_have_text("Ostuarved")
     tab(p, "invoices")
     expect(p.locator("#inv-find-q")).to_have_value("õli")
     expect(p.locator("tr[data-doc]")).to_have_count(1)

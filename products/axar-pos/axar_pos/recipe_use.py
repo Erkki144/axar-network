@@ -38,9 +38,10 @@ def used_in(s: Session, tenant_id: str, item_id: int, today: date) -> dict:
                      "in_use": _followed(owner),
                      "others": [{"item_id": ln.item_id, "qty_micro": ln.qty_micro} for ln in r.lines if ln.item_id != item_id]})
     rows.sort(key=lambda x: (x["product_id"] is None, x["name"].lower(), x["valid_from"], x["recipe_id"]))
-    offers = s.scalars(select(Product.name).where(Product.tenant_id == tenant_id, Product.stock_mode == "item",
-                                                  Product.stock_item_id == item_id).order_by(Product.name))
-    return {"item_id": item_id, "recipes": rows, "offers": list(offers)}
+    offers = s.execute(select(Product.id, Product.name).where(Product.tenant_id == tenant_id, Product.stock_mode == "item",
+                                                  Product.stock_item_id == item_id).order_by(Product.name)).all()
+    return {"item_id": item_id, "recipes": rows, "offers": [name for _, name in offers],
+            "sold_as": [{"product_id": i, "name": name} for i, name in offers]}
 
 
 def _lines_with(r: Recipe, item_id: int, x: dict) -> list[tuple[int, int]]:

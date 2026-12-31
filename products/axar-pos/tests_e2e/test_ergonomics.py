@@ -101,7 +101,7 @@ def run(browser, server, w, h, tag):
         p.evaluate(f"localStorage.setItem('axar.office.tab','{k}')"); p.goto(f"{server.base}/office/"); p.wait_for_timeout(1200); shot(f"office-{k}")
     p.evaluate("localStorage.setItem('axar.office.tab','shifts')"); p.goto(f"{server.base}/office/")
     p.locator("[id^=z-preview-], [id^=z-show-]").first.click(); p.wait_for_selector("#closing-report"); shot("office-z-preview")
-    p.click("#area-inventory"); p.wait_for_timeout(1000)
+    p.click('[data-tab="invoices"]'); p.wait_for_timeout(1000)
     for k in ["invoices", "stock", "recipes"]:
         p.click(f'[data-tab="{k}"]'); p.wait_for_timeout(900); shot(f"inv-{k}")
     p.click('[data-tab="invoices"]'); p.click("#new-invoice"); p.wait_for_timeout(600); shot("inv-new-invoice")

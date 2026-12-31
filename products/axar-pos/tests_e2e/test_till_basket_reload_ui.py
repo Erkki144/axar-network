@@ -54,7 +54,9 @@ def test_basket_with_note_and_free_amount_survives_reload_and_pays_once(tablet, 
     expect(p.locator("#total")).to_have_text(before[1])
     assert (lines(p), p.locator("#basket-count").inner_text()) == (before[0], before[2])
     expect(p.locator(".cart-note")).to_have_text("↳ ilma sibulata")
-    expect(p.locator("#basket-items")).to_contain_text("vaba summa 3,40 €")
+    line = p.locator("#basket-items .cart-row", has_text="Vaba summa")
+    expect(line.locator(".cart-detail")).to_have_text("vaba summa")
+    expect(line.locator(".cart-price")).to_have_text("3,40 €")
     expect(p.locator("#announcer")).to_contain_text("Ostukorv taastati (3 toodet).")
 
     p.click("#pay-button"); p.fill("#tender-input", "50,00"); p.click("#confirm-payment")

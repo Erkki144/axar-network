@@ -138,12 +138,14 @@ def events_after(s: Session, tenant_id: str, after: int, limit: int = 200,
     return rows
 
 
-def invalidation(ev: OutboxEvent) -> dict:
+def invalidation(ev: OutboxEvent, session_id: str | None = None) -> dict:
     """What the realtime feed sends: identifiers only, never payload data.
-    Clients re-read through the normal, permission-checked API."""
+    Clients re-read through the normal, permission-checked API.
+    ``mine``: this very session did it, so its screen need not be told as news."""
     return {"seq": ev.recorded_seq, "type": ev.type, "aggregate_type": ev.aggregate_type,
             "aggregate_id": ev.aggregate_id, "aggregate_version": ev.aggregate_version,
-            "location_id": ev.location_id}
+            "location_id": ev.location_id,
+            "mine": bool(session_id) and json.loads(ev.actor or "{}").get("session_id") == session_id}
 
 
 # ------------------------------------------------------------------ consumers

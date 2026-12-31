@@ -222,12 +222,14 @@ def totp_match(secret_b32: str, code: str, now: datetime, last_step: int | None)
     if not (code.isdigit() and len(code) == 6):
         return None
     current = int(now.timestamp()) // 30
-    for step in (current - 1, current, current + 1):
-        if last_step is not None and step <= last_step:
-            continue
-        if hmac.compare_digest(totp_at(secret_b32, step), code):
-            return step
-    return None
+    # Six-digit outputs can collide across accepted clock windows. Treat the
+    # displayed value as already used if ANY matching window was consumed;
+    # otherwise consume through the newest matching window atomically.
+    matches = [step for step in (current - 1, current, current + 1)
+               if hmac.compare_digest(totp_at(secret_b32, step), code)]
+    if not matches or (last_step is not None and min(matches) <= last_step):
+        return None
+    return max(matches)
 
 
 def provisioning_uri(secret_b32: str, account: str, issuer: str = "AXAR POS") -> str:
@@ -499,13 +501,13 @@ def resolve_session(s: Session, *, bearer: str | None, device_token: str | None,
         s.commit()  # the next transaction re-applies the tenant (after_begin hook)
     tenant = s.get(Tenant, sess.tenant_id)
     location = device.location_id if device else None
-    roles = roles_at(staff, location) if device else frozenset(r.role for r in staff.roles)
+    roles = frozenset() if sess.kind == "people" else (roles_at(staff, location) if device else frozenset(r.role for r in staff.roles))
     return Principal(
         tenant_id=tenant.id, tenant_name=tenant.name, staff_id=staff.id, staff_name=staff.display_name,
         roles=roles, session_id=sess.id, device_id=device.id if device else None,
         location_id=location, register_id=device.register_id if device else None,
         kind=sess.kind, mfa=sess.mfa,
-        location_ids=frozenset(r.location_id for r in staff.roles if r.role in MANAGER_ROLES),
+        location_ids=frozenset() if sess.kind == "people" else frozenset(r.location_id for r in staff.roles if r.role in MANAGER_ROLES),
     )
 
 
@@ -760,7 +762,9 @@ def pin_login(s: Session, *, device: Device, staff_id: str | None, pin: str, set
 
 
 def password_login(s: Session, *, tenant_id: str, login: str, password: str, totp: str, box: SecretBox,
-                   settings: Settings, now: datetime, ip: str | None) -> tuple[AuthSession, str, Staff]:
+                   settings: Settings, now: datetime, ip: str | None, kind: str = "admin") -> tuple[AuthSession, str, Staff]:
+    if kind not in ("admin", "people"):
+        raise ValueError("invalid login realm")
     from .db import bind_tenant
 
     bind_tenant(s, tenant_id)
@@ -778,7 +782,8 @@ def password_login(s: Session, *, tenant_id: str, login: str, password: str, tot
         secret = box.open(staff.totp_secret_enc, aad=staff.id)
         step = totp_match(secret, totp, now, staff.totp_last_step)
     manager = staff is not None and bool({r.role for r in staff.roles} & set(MANAGER_ROLES))
-    if not (pw_ok and step is not None and manager and staff.active):
+    allowed = staff is not None and ((kind == "admin" and manager and staff.credential_kind == "admin") or kind == "people")
+    if not (pw_ok and step is not None and allowed and staff.active):
         if staff is not None:
             staff.failed_login_attempts += 1
             if staff.failed_login_attempts >= LOCK_AFTER:
@@ -794,7 +799,7 @@ def password_login(s: Session, *, tenant_id: str, login: str, password: str, tot
     if res.rowcount != 1:
         s.rollback()
         raise InvalidCredentials("wrong login, password or code")
-    sess, raw = _new_session(s, staff=staff, device=None, kind="admin", mfa=True, settings=settings, now=now)
+    sess, raw = _new_session(s, staff=staff, device=None, kind=kind, mfa=True, settings=settings, now=now)
     audit(s, now, "login.password", "ok", tenant_id=tenant_id, staff_id=staff.id, session_id=sess.id, ip=ip)
     s.commit()
     return sess, raw, staff
@@ -1074,9 +1079,10 @@ def set_back_office_credentials(s: Session, who: Principal, staff_id: str, *, lo
         raise Forbidden("back-office login is only for managers and owners")
     secret = new_totp_secret()
     st.login, st.password_hash = login, hash_secret(password)
+    st.credential_kind = "admin"
     st.totp_secret_enc, st.totp_last_step = box.seal(secret, aad=st.id), None
     st.failed_login_attempts, st.login_locked_until = 0, None
-    s.execute(update(AuthSession).where(AuthSession.staff_id == st.id, AuthSession.kind == "admin",
+    s.execute(update(AuthSession).where(AuthSession.staff_id == st.id, AuthSession.kind.in_(("admin", "people")),
                                         AuthSession.revoked_at.is_(None)).values(revoked_at=now))
     audit(s, now, "staff.credentials_set", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
           session_id=who.session_id, detail=f"target={st.id}")
@@ -1184,10 +1190,13 @@ def change_staff(s: Session, who: Principal, staff_id: str, *, display_name: str
     if want != have:
         record("staff.roles_set", f"target={st.id} before={listed(have)} roles={listed(want)}")
         _set_roles(s, st, [r for r in st.roles if (r.role, r.location_id) not in want], want - have)
-        if st.login is not None and not {r for r, _ in want} & set(MANAGER_ROLES):
+        from . import people_access
+        people_access.invalidate(s,st,who.staff_id,now)
+        if st.login is not None and st.credential_kind == "admin" and not {r for r, _ in want} & set(MANAGER_ROLES):
             # No office any more: the login ends and does not come back by itself with a later promotion.
             st.login = st.password_hash = st.totp_secret_enc = st.totp_last_step = None
-            s.execute(update(AuthSession).where(AuthSession.staff_id == st.id, AuthSession.kind == "admin",
+            st.credential_kind = "admin"
+            s.execute(update(AuthSession).where(AuthSession.staff_id == st.id, AuthSession.kind.in_(("admin", "people")),
                                                 AuthSession.revoked_at.is_(None)).values(revoked_at=now))
     if ids != set(held):
         record("staff.registers_set", f"target={st.id} registers={sorted(ids) or 'none'}")
@@ -1217,6 +1226,12 @@ def deactivate_staff(s: Session, who: Principal, staff_id: str, now: datetime) -
     if st.id == who.staff_id:
         raise Forbidden("you cannot deactivate yourself")
     st.active = False
+    from . import people_access
+    people_access.invalidate(s,st,who.staff_id,now)
+    from .models import PeoplePortalInvite
+    s.execute(update(PeoplePortalInvite).where(PeoplePortalInvite.tenant_id==who.tenant_id,
+        PeoplePortalInvite.staff_id==st.id,PeoplePortalInvite.used_at.is_(None),
+        PeoplePortalInvite.revoked_at.is_(None)).values(revoked_at=now))
     st.pin_index = None  # #81: the PIN is free again; the hash stays for the record
     s.execute(update(AuthSession).where(AuthSession.staff_id == st.id, AuthSession.revoked_at.is_(None))
               .values(revoked_at=now))
@@ -1248,6 +1263,7 @@ def return_staff(s: Session, who: Principal, staff_id: str, now: datetime, peppe
         st.active = True
         _assign_pin(st, pin, pepper)
         st.login = st.password_hash = st.totp_secret_enc = st.totp_last_step = None
+        st.credential_kind = "admin"
         st.failed_login_attempts, st.login_locked_until = 0, None
         audit(s, now, "staff.return", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
               session_id=who.session_id, detail=f"target={st.id}")

@@ -54,9 +54,9 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import auth, authority, card_refunds, catalog, drawer_sync, journal, offline, orders, payments, services
+from . import auth, authority, card_refunds, catalog, combos, discounts, drawer_sync, journal, offline, orders, payments, services, time_prices
 from .journal import GENESIS, wire_hash_ok
-from .models import CardRefundAttempt, Device, DeviceCursor, DeviceInbox, DrawerSession, Location, PriceVersion, Product, Register, Staff
+from .models import CardRefundAttempt, ComboVersion, Device, DeviceCursor, DeviceInbox, DrawerSession, Location, PriceVersion, Product, Register, Staff
 from .money import round_cash
 
 MAX_CENTS = 100_000_000
@@ -215,6 +215,64 @@ def _held_prices(s: Session, tenant_id: str, location_id: int, payload: dict, ma
     return out
 
 
+def _goes_with(dish, extra) -> bool:
+    if not extra.discount_pct:
+        return True
+    return bool(dish.discount_pct) and extra.discount_pct <= dish.discount_pct and (
+        (dish.discount_reason, dish.discount_name) == (extra.discount_reason, extra.discount_name))
+
+
+def _extra_lines(payload: dict, lines: list) -> dict[int, int]:
+    """{line_no: the dish's line_no} of a till's sale: right after the dish, a whole number on each unit, and with
+    the dish's discount or a smaller one (its product may take less). Nothing else is asked: the goods, their prices and the total are proved as for every line."""
+    rows, out = payload.get("extra_of"), {}
+    if rows is None:
+        return out
+    if not isinstance(rows, list):
+        raise _Quarantine("invalid payload: extras")
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 2:
+            raise _Quarantine("invalid payload: extras")
+        no = _integer(row[0], "extra line", minimum=2, maximum=len(lines))
+        dish = _integer(row[1], "extra of line", minimum=1, maximum=no - 1)
+        a, b = lines[dish - 1], lines[no - 1]
+        if (no in out or dish in out or any(out.get(k) != dish for k in range(dish + 1, no)) or b.quantity % a.quantity
+                or b.unit_price_cents is not None or not _goes_with(a, b)):
+            raise _Quarantine("invalid payload: extras")
+        out[no] = dish
+    return out
+
+
+def _combo_rows(payload: dict, n: int) -> dict[int, combos.Part]:
+    """{line_no: its part of a combo} as the till says it; ``version_id`` names the approved words it sold by."""
+    rows, out = payload.get("combos"), {}
+    if rows is None:
+        return out
+    if not isinstance(rows, list) or not all(isinstance(r, list) and len(r) == 4 and isinstance(r[2], str) for r in rows):
+        raise _Quarantine("invalid payload: combos")
+    for line_no, no, version, off in rows:
+        line_no = _integer(line_no, "combo line", minimum=1, maximum=n)
+        if line_no in out:
+            raise _Quarantine("invalid payload: combos")
+        out[line_no] = combos.Part(_integer(no, "combo number", minimum=1, maximum=1_000_000), None, version[:36], None,
+                                   _integer(off, "combo cents", minimum=0, maximum=MAX_CENTS))
+    return out
+
+
+def _combo_lines(s: Session, tenant_id: str, payload: dict, lines: list, location_id: int, at: datetime, day) -> list:
+    """The lines with their combos: each one approved, sold here on that day and known to the till then. That the cents
+    follow from its price is proved with the prices of the lines (``combos.proved``)."""
+    said = _combo_rows(payload, len(lines))
+    known = {v: combos.was_sold(s, tenant_id, v, location_id, at, day, offline.offline_limit_hours(s, tenant_id))
+             for v in {p.version_id for p in said.values()}}
+    if None in known.values():
+        raise _Quarantine("combo: the centre has not approved this combo for this place and time")
+    if any(lines[no - 1].extra_of or lines[no - 1].discount_pct for no in said):
+        raise _Quarantine("invalid payload: combos")
+    return [dataclasses.replace(ln, combo=dataclasses.replace(said[no], name=known[said[no].version_id].name)) if no in said else ln
+            for no, ln in enumerate(lines, start=1)]
+
+
 def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dict, settings, now,
                prices_before: datetime | None = None, discounts: dict[int, payments.TillDiscount] | None = None,
                accepted_by: tuple[str, frozenset[int]] | None = None) -> tuple[Register, list, datetime, datetime | None, list[int]]:
@@ -236,17 +294,25 @@ def _plan_sale(s: Session, tenant_id: str, device_id: str, w: dict, payload: dic
         if pid is None:
             raise _Quarantine(f"unknown or inactive product {sku!r}")
         off = (discounts or {}).get(len(lines) + 1)
-        lines.append(services.LineRequest(pid, qty, typed, discount_pct=off and off.pct, discount_reason=off and off.reason))
+        lines.append(services.LineRequest(pid, qty, typed, discount_pct=off and off.pct, discount_reason=off and off.reason,
+                                          discount_name=off and off.name))
     if not lines:
         raise _Quarantine("sale without lines")
+    for no, dish in _extra_lines(payload, lines).items():
+        lines[no - 1] = dataclasses.replace(lines[no - 1], extra_of=dish)
     held = _held_prices(s, tenant_id, reg.location_id, payload, made_at)
     lines = [dataclasses.replace(ln, held_price_cents=held[i][0], priced_at=held[i][1]) if i in held else ln
              for i, ln in enumerate(lines, start=1)]
-    priced = services._price_lines(s, tenant_id, lines, services.business_date_for(made_at, settings), None,
-                                   location_id=reg.location_id, at=made_at, prices_before=prices_before)
+    day = services.business_date_for(made_at, settings)
+    lines = _combo_lines(s, tenant_id, payload, lines, reg.location_id, made_at, day)
+    try:
+        priced = services._price_lines(s, tenant_id, lines, day, None,
+                                       location_id=reg.location_id, at=made_at, prices_before=prices_before)
+    except combos.ComboRefused as e:        # waits for a person; the entries after it go on
+        raise _Quarantine(f"combo: {e}") from e
     central_total = sum(x.gross_cents for x in priced)
     expected, _ = _expect_money(payload, "cash_due_cents")
-    if central_total != expected or not _same_discounts(priced, discounts):
+    if central_total != expected or not _same_discounts(priced, discounts) or not combos.proved(s, tenant_id, priced):
         proof = None if prices_before else older_price(s, DeviceInbox(
             tenant_id=tenant_id, entry_type="sale", entry_at=made_at, received_at=now, payload=json.dumps(payload)))
         limit = timedelta(hours=offline.offline_limit_hours(s, tenant_id))
@@ -333,15 +399,21 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
     discounts = _bill_discounts(payload) if bill else {}
     reg, lines, made_at, prices_before, accepted = _plan_sale(
         s, tenant_id, device_id, w, payload, settings, now, prices_before, discounts, discounts_by)
+    from . import reporting_groups
+    group_paths = reporting_groups.received(s, tenant_id, payload.get("reporting_group_paths"), len(lines))
     tendered = None if bill else _integer(payload.get("tendered_cents"), "tendered_cents", minimum=0, maximum=MAX_CENTS)
     expected_total, expected_cash = _expect_money(payload, "cash_due_cents")
     printed = _printed_receipt(payload)
+    away = payload.get("away", False)
+    if not isinstance(away, bool):
+        raise _Quarantine("invalid payload: away")
     closed_shift = _closed_shift(s, tenant_id, device_id, w, late)
 
     def check_then_record(sess: Session, sale) -> None:
         # The preliminary quote is not proof: pricing is computed again when
         # creating the sale, and a concurrent publication may have changed it.
-        if sale.total_cents != expected_total or not _same_discounts(sale.lines, discounts):
+        if (sale.total_cents != expected_total or not _same_discounts(sale.lines, discounts)
+                or not combos.proved(sess, tenant_id, sale.lines)):
             raise _Quarantine("price_mismatch: till total differs from central sale")
         if expected_cash is not None and sale.cash_due_cents != expected_cash:
             raise _Quarantine("cash_mismatch: till cash due differs from central sale")
@@ -367,14 +439,16 @@ def _apply(s: Session, *, tenant_id: str, device_id: str, w: dict, payload: dict
                 made_at=made_at, total_cents=expected_total, cashier_id=cashier, before_commit=check_then_record,
                 discounts=discounts,
                 printed_receipt=printed, prices_before=prices_before, closed_shift_id=closed_shift,
-                actor_device_id=device_id if not settings.demo_identity else None)
+                actor_device_id=device_id if not settings.demo_identity else None, reporting_group_paths=group_paths,
+                away=away)
         else:
             sale, replayed = services.create_cash_sale(
                 s, tenant_id=tenant_id, register_id=reg.id, cashier_id=cashier,
                 idempotency_key=f"edge:{w['id']}", lines=lines, tendered_cents=tendered,
                 settings=settings, now=now, occurred_at=made_at, before_commit=check_then_record,
                 printed_receipt=printed, prices_before=prices_before, closed_shift_id=closed_shift, hash_extra={"edge_device": device_id},
-                actor_device_id=device_id if not settings.demo_identity else None)
+                actor_device_id=device_id if not settings.demo_identity else None, reporting_group_paths=group_paths,
+                away=away)
     except services.DomainError as e:
         s.rollback()
         raise _Quarantine(f"{e.code}: {e}") from None
@@ -411,15 +485,16 @@ def _bill_discounts(payload: dict) -> dict[int, payments.TillDiscount]:
         if not isinstance(r, dict):
             raise _Quarantine("invalid payload: discounts")
         no = _integer(r.get("line_no"), "discount line_no", minimum=1, maximum=len(lines))
-        reason, text, by, approved_by = (r.get(k) for k in ("reason", "text", "by", "approved_by"))
+        reason, text, by, approved_by, name = (r.get(k) for k in ("reason", "text", "by", "approved_by", "name"))
         if (no in out or reason not in services.DISCOUNT_REASONS or not isinstance(by, str) or not 1 <= len(by) <= 64
                 or not (text is None or isinstance(text, str) and len(text) <= 140)
                 or not (approved_by is None or isinstance(approved_by, str) and 1 <= len(approved_by) <= 64)
+                or not (name is None or isinstance(name, str) and 1 <= len(name) <= 40)
                 or (reason == "OTHER" and len((text or "").strip()) < 3)):
             raise _Quarantine("invalid payload: discounts")
         out[no] = payments.TillDiscount(_integer(r.get("pct"), "discount pct", minimum=1, maximum=100),
                                         _integer(r.get("discount_cents"), "discount_cents", minimum=0, maximum=MAX_CENTS),
-                                        reason, text, by, approved_by)
+                                        reason, text, by, approved_by, name)
     return out
 
 
@@ -430,19 +505,49 @@ def _same_discounts(lines, discounts: dict[int, payments.TillDiscount] | None) -
 
 
 def _unapproved(s: Session, tenant_id: str, device_id: str, entry_at: datetime | None, payload: dict,
-                discounts: dict[int, payments.TillDiscount], settings) -> dict[int, str]:
-    """Discounts above the POS limit that no manager is proven to stand behind: line number -> why."""
-    if settings.demo_identity or not discounts:
+                given: dict[int, payments.TillDiscount], settings) -> dict[int, str]:
+    """Discounts that no manager is proven to stand behind though one should: line number -> why. Also one that is
+    more than OFFICE lets the product take now: the till may not have heard of it, so a manager looks at it."""
+    if settings.demo_identity or not given:
         return {}
-    limit, out = orders.discount_free_pct(s, tenant_id), {}
-    for no, d in discounts.items():
-        who = authority.discount_manager(s, tenant_id=tenant_id, device_id=device_id, version=payload.get("authority_version"),
-                                         entry_at=entry_at, by=d.by, approved_by=d.approved_by) if d.pct > limit else None
-        if d.pct > limit and who is None:
-            out[no] = f"{d.pct} % off line {no} is above the limit of {limit} % and no manager or owner is proven to have approved it"
+    free, limits, out = orders.discount_free_pct(s, tenant_id), discounts.Limits(s, tenant_id), {}
+    code = payload.get("register_code")
+    place = s.scalar(select(Register.location_id).where(Register.tenant_id == tenant_id, Register.code == code)) if isinstance(code, str) else None
+    rows, links = payload["lines"], payload.get("extra_of")
+    dish_of = {x[0]: x[1] for x in links if isinstance(x, list) and len(x) == 2 and all(type(i) is int for i in x)} if isinstance(links, list) else {}
+
+    def sold(no: int) -> Product | None:
+        row = rows[no - 1] if 1 <= no <= len(rows) else None
+        return (s.scalar(select(Product).where(Product.tenant_id == tenant_id, Product.sku == row[0]))
+                if isinstance(row, list) and row and isinstance(row[0], str) else None)
+    for no, d in given.items():
+        p, dish = sold(no), sold(dish_of.get(no, no))           # an extra has the discount of its dish
+        alone = (discounts.given_alone(s, tenant_id, place, name=d.name, pct=d.pct, product_id=dish.id, free_pct=free)
+                 if dish is not None else d.pct <= free)
+        who = None if alone else authority.discount_manager(s, tenant_id=tenant_id, device_id=device_id, version=payload.get("authority_version"),
+                                                            entry_at=entry_at, by=d.by, approved_by=d.approved_by)
+        most = _most(s, limits, p, place, payload, no, entry_at) if p is not None else discounts.NO_LIMIT
+        if d.pct > most:
+            out[no] = f"{d.pct} % off line {no}, but this product takes at most {most} %"
+        elif not alone and who is None:
+            out[no] = (f"{d.pct} % off line {no} is above the limit of {free} % and no manager or owner is proven to have approved it"
+                       if d.name is None else f"{d.name} ({d.pct} %) on line {no} needs a manager and none is proven to have approved it")
         else:
             d.approved_by = who             # the proven one; None when nobody had to approve it
     return out
+
+
+def _most(s: Session, limits: discounts.Limits, p: Product, place: int | None, payload: dict, no: int, at: datetime | None) -> int:
+    """The most this line takes: nothing at a time price, by the moment it was put on the bill."""
+    held = payload.get("held")
+    for row in held if isinstance(held, list) else []:
+        if isinstance(row, list) and len(row) == 3 and row[0] == no and isinstance(row[2], str):
+            try:
+                then = datetime.fromisoformat(row[2])
+            except ValueError:
+                break
+            return 0 if then.tzinfo and catalog.at_time_price(s, p.tenant_id, p.id, place, then, row[1]) else limits.of(p)
+    return 0 if catalog.at_time_price(s, p.tenant_id, p.id, place, at) else limits.of(p)
 
 
 def _check_discounts(s: Session, tenant_id: str, device_id: str, w: dict, payload: dict,
@@ -485,7 +590,9 @@ def _bill_tenders(s: Session, tenant_id: str, device_id: str, payload: dict, reg
         method, by = r.get("method"), r.get("by")
         if method not in ("cash", "card") or r.get("status") != "captured":
             raise _Quarantine("invalid payload: a bill payment must be captured cash or card")
-        amount = _integer(r.get("amount_cents"), "amount_cents", minimum=1, maximum=MAX_CENTS)
+        # Nothing is taken only for a bill that is wholly on the house.
+        amount = _integer(r.get("amount_cents"), "amount_cents", maximum=MAX_CENTS,
+                          minimum=0 if total == 0 and method == "cash" and len(payload["payments"]) == 1 else 1)
         rounding = _integer(r.get("rounding_cents"), "rounding_cents", minimum=-MAX_CENTS, maximum=MAX_CENTS)
         tendered, change = (_integer(r.get(k), k, minimum=0, maximum=MAX_CENTS) for k in ("tendered_cents", "change_cents"))
         if not isinstance(by, str) or not 1 <= len(by) <= 64:
@@ -501,8 +608,7 @@ def _bill_tenders(s: Session, tenant_id: str, device_id: str, payload: dict, reg
             raise _Quarantine("invalid payload: payment time")
         drawer_id = None
         if method == "cash":
-            due = round_cash(amount, settings.cash_rounding_step_cents)
-            if rounding != due - amount or tendered - change != due:
+            if tendered - change != amount + rounding:
                 raise _Quarantine("cash_mismatch: rounding or change of a cash payment does not add up")
             drawer_id = own_drawer
             if r.get("shift") is not None:
@@ -519,6 +625,13 @@ def _bill_tenders(s: Session, tenant_id: str, device_id: str, payload: dict, reg
         raise _Quarantine(f"payment_mismatch: the payments are {sum(t.amount for t in out)}, the bill is {total}")
     if sum(1 for t in out if t.rounding) > 1:
         raise _Quarantine("cash_mismatch: only the payment that finishes a bill is rounded")
+    # The bill's cash is rounded once and as a whole. Without a card the last payment was in cash, so it has to be there.
+    cash = sum(t.amount for t in out if t.method == "cash")
+    off = round_cash(cash, settings.cash_rounding_step_cents) - cash
+    rounded = next((t for t in out if t.rounding), None)
+    if (rounded is not None and rounded.rounding != max(off, -rounded.amount)) \
+            or (rounded is None and off and all(t.method == "cash" for t in out)):
+        raise _Quarantine("cash_mismatch: rounding or change of a cash payment does not add up")
     return out
 
 
@@ -926,7 +1039,13 @@ def older_price(s: Session, row: DeviceInbox) -> dict | None:
     at = min(row.entry_at, row.received_at)
     try:
         held = _held_prices(s, row.tenant_id, place.id, payload, at)
+        parts = _combo_rows(payload, len(lines))
     except _Quarantine:
+        return None
+    together = combos.groups_in([parts.get(no) for no in range(1, len(lines) + 1)])
+    cost = {v.id: v.price_cents for v in s.scalars(select(ComboVersion).where(
+        ComboVersion.tenant_id == row.tenant_id, ComboVersion.id.in_({p.version_id for p in parts.values()})))} if parts else {}
+    if any(p.version_id not in cost for p in parts.values()):
         return None
     fixed = {x[0] for i, x in enumerate(lines, start=1) if len(x) == 2 and i not in held}
 
@@ -935,10 +1054,19 @@ def older_price(s: Session, row: DeviceInbox) -> dict | None:
         return [held[i][0] if i in held else x[2] if len(x) == 3 else now_at[x[0]] for i, x in enumerate(lines, start=1)]
 
     def taken_off(prices) -> list[int]:
-        return [services.discount_cents(u * x[1], off[no].pct) if no in off else 0
-                for no, (u, x) in enumerate(zip(prices, lines), start=1)]
+        out = [services.discount_cents(u * x[1], off[no].pct) if no in off else 0
+               for no, (u, x) in enumerate(zip(prices, lines), start=1)]
+        for at_ in together.values():
+            try:
+                each = combos.shares([(goods[lines[i][0]].id, prices[i]) for i in at_], cost[parts[at_[0] + 1].version_id])
+            except combos.ComboRefused:
+                each = [-1] * len(at_)                       # with these prices nobody could have sold it
+            for i, cents in zip(at_, each):
+                out[i] = cents * lines[i][1]
+        return out
 
-    said = [off[no].cents if no in off else 0 for no in range(1, len(lines) + 1)]
+    said = [off[no].cents if no in off else parts[no].off_cents * lines[no - 1][1] if no in parts else 0
+            for no in range(1, len(lines) + 1)]
 
     def total(prices) -> int | None:
         return None if None in prices else sum(u * x[1] for u, x in zip(prices, lines)) - sum(taken_off(prices))
@@ -954,6 +1082,9 @@ def older_price(s: Session, row: DeviceInbox) -> dict | None:
         PriceVersion.status == "approved", PriceVersion.valid_from <= at, PriceVersion.valid_from != catalog.LEGACY_FROM,
         or_(PriceVersion.price_list_id.is_(None), PriceVersion.price_list_id == place.price_list_id))
         .distinct().order_by(PriceVersion.decided_at.desc()).limit(OLDER_PRICE_STEPS)).all()
+    rows = time_prices.load(s, row.tenant_id, [goods[x].id for x in fixed])
+    if heard := {t for v in rows.values() for t in time_prices.news(v, at)}:
+        changes = sorted({*changes, *heard}, reverse=True)[:OLDER_PRICE_STEPS]
     found = None
     for before in changes:
         prices = units(before)
@@ -1033,13 +1164,18 @@ def open_discounts(s: Session, row: DeviceInbox, settings) -> dict | None:
         Product.tenant_id == row.tenant_id, Product.sku.in_({x[0] for x in sold.values()}))).all())
     people = dict(s.execute(select(Staff.id, Staff.display_name).where(
         Staff.tenant_id == row.tenant_id, Staff.id.in_({given[no].by for no in waits}))).all())
-    limit = orders.discount_free_pct(s, row.tenant_id)
-    shown = [[no, given[no].pct, given[no].cents] for no in sorted(waits)]
+    limit, limits = orders.discount_free_pct(s, row.tenant_id), discounts.Limits(s, row.tenant_id)
+    known = {p.sku: p for p in s.scalars(select(Product).where(Product.tenant_id == row.tenant_id, Product.sku.in_({x[0] for x in sold.values()})))}
+    place = s.scalar(select(Register.location_id).where(Register.tenant_id == row.tenant_id, Register.code == payload.get("register_code")))
+    most = {no: _most(s, limits, known[x[0]], place, payload, no, row.entry_at) for no, x in sold.items() if x[0] in known}
+    over = {no: most[no] for no in waits if given[no].pct > most.get(no, discounts.NO_LIMIT)}
+    shown = [[no, given[no].pct, given[no].cents, *([over[no]] if no in over else [])] for no in sorted(waits)]
     proof = hashlib.sha256(json.dumps([row.entry_id, row.payload_hash, limit, shown]).encode()).hexdigest()
     return {"limit_pct": limit, "proof": proof,
             "lines": [{"line_no": no, "name": goods.get(sold[no][0], sold[no][0]), "quantity": sold[no][1], "pct": given[no].pct,
                        "discount_cents": given[no].cents, "reason_code": given[no].reason, "reason_text": given[no].text,
-                       "given_by": people.get(given[no].by)} for no in sorted(waits)]}
+                       **({"discount_name": given[no].name} if given[no].name else {}),
+                       **({"takes_at_most_pct": over[no]} if no in over else {}), "given_by": people.get(given[no].by)} for no in sorted(waits)]}
 
 
 class DiscountsChanged(services.Conflict):

@@ -125,8 +125,8 @@ def test_sale_financial_identities_consumers_rely_on(events):
         assert p["total_cents"] == sum(ln["gross_cents"] for ln in p["lines"])
         assert p["vat_cents"] == sum(ln["vat_cents"] for ln in p["lines"])
         assert p["net_cents"] == p["total_cents"] - p["vat_cents"]
-        assert p["cash_due_cents"] % 5 == 0
-        if e.version == 1:
+        if e.version == 1:                       # one payment; a part in cash is taken to the cent (owner 30.12)
+            assert p["cash_due_cents"] % 5 == 0
             assert p["cash_due_cents"] == p["total_cents"] + p["cash_rounding_cents"]
         else:  # split tenders: amounts cover the total; rounding/cash only on cash legs
             assert sum(x["amount_cents"] for x in p["tenders"]) == p["total_cents"]
@@ -180,3 +180,20 @@ def test_stock_changed_events_match_schema(a, app):
     with app.state.session_factory() as s:
         evs = list(s.scalars(select(OutboxEvent).where(OutboxEvent.type == "stock.changed")))
     assert len(evs) == 1 and list(v.iter_errors(json.loads(evs[0].payload))) == []
+
+
+def test_the_contract_names_every_reason_the_stock_changes_for():
+    """F210: moving, writing off, counting and giving back sent a reason that the contract did not allow. Read from the code."""
+    import ast
+    from pathlib import Path
+
+    import axar_pos
+    from axar_pos import event_goods
+    sent = set()
+    for f in Path(axar_pos.__file__).parent.glob("*.py"):
+        for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) == "_stock_changed":
+                why = n.args[4]
+                sent.add(why.value if isinstance(why, ast.Constant) else {"REF": event_goods.REF}[why.id])
+    named = validator("stock.changed.v1.schema.json").schema["properties"]["ref_type"]["enum"]
+    assert sent == set(named) and len(sent) > 10

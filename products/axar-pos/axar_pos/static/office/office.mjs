@@ -7,9 +7,12 @@
 // password + TOTP). The office session token lives in memory only and never
 // replaces the till's own session.
 import { clock as time, today as localDay, when } from '../one/dates.mjs';
+import { saveBar } from './save-bar.mjs';
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
-import { previewMeta, printReport, reportView, zMeta } from '../one/closing-report.mjs';
+import { printPart } from './print.mjs';
+import { previewMeta, reportView, zMeta } from '../one/closing-report.mjs';
 import { createCatalogOffice } from './office-catalog.mjs';
+import { createMenuStudio } from './menu-studio.mjs';
 import { createStaffOffice } from './office-staff.mjs';
 import { createDevicesOffice } from './office-devices.mjs';
 import { createKitchensOffice } from './office-kitchens.mjs';
@@ -17,30 +20,35 @@ import { createPlacesOffice } from './office-places.mjs';
 import { createTablesOffice } from './office-tables.mjs';
 import { createReceivablesOffice } from './office-receivables.mjs';
 import { createLossesOffice } from './office-losses.mjs';
+import { createMonthOffice } from './office-month.mjs';
+import { createOpenBillsOffice } from './office-open-bills.mjs';
 import { createMarginsOffice } from './office-margins.mjs';
+import { createDiscountsOffice } from './office-discounts.mjs';
+import { createCombosOffice } from './office-combos.mjs';
 import { createSalesOffice } from './office-sales.mjs';
 import { createTodayOffice } from './office-today.mjs';
+import { createSafeOffice } from './office-safe.mjs';
+import { createPeopleTeamOffice } from './office-people-team.mjs';
+import { createPeopleCostsOffice } from './office-people-costs.mjs';
+import { createIntelligenceOffice } from './office-intelligence.mjs';
+import { createCateringOffice } from './office-catering.mjs';
 import { createInvoicesOffice } from './office-invoices.mjs';
 import { createDrafts, enterPresses, wrongField } from './fill.mjs';
 import { said } from './office-words.mjs';
+import { OUTCOME_ET, eventEt } from './log-words.mjs';
 import { press } from './once.mjs';
+import { OFFICE_VIEWS as TABS, officeGroup, officeLabel } from './office-navigation.mjs';
 
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
-// The menu: what belongs together stands together (owner 27.12). Every view stays one press away.
-const GROUPS = [
-  ['', [['today', 'Täna']]],
-  ['Müük ja raha', [['sales', 'Müük'], ['invoices', 'Arved'], ['receivables', 'Ülekanded'], ['shifts', 'Vahetused'], ['losses', 'Kaod']]],
-  ['Tooted', [['catalog', 'Tooted ja hinnad'], ['margins', 'Toorainekulu']]],
-  ['Kohad ja inimesed', [['places', 'Kohad ja kassad'], ['tables', 'Lauad'], ['kitchens', 'Köögid'], ['staff', 'Töötajad'], ['devices', 'Seadmed']]],
-  ['Kontroll ja seaded', [['recon', 'Kooskõla'], ['quarantine', 'Võrguühenduseta kirjed'], ['log', 'Tegevuste logi'], ['settings', 'Kassa seaded']]],
-];
-const TABS = GROUPS.flatMap(([, tabs]) => tabs);
-const COMPANY_TABS = ['staff', 'devices', 'settings', 'receivables'];        // refused to the manager of one place (F117, F127)
+// Names, groups and their order: office-navigation.mjs.
+const COMPANY_TABS = ['staff', 'devices', 'settings', 'receivables', 'month'];        // refused to the manager of one place (F117, F127)
 // Per-viewer convenience only: the office reopens on the tab last used. Never data.
 const TAB_KEY = 'axar.office.tab';
 function recalled() {
   try { const t = localStorage.getItem(TAB_KEY); return TABS.some(([k]) => k === t) ? t : 'today'; } catch { return 'today'; }
 }
+/** Signed out: the next person at this computer starts from the first view. */
+export function forgetTab() { try { localStorage.removeItem(TAB_KEY); } catch { /* private mode: nothing was kept */ } }
 function remember(tab) { try { localStorage.setItem(TAB_KEY, tab); } catch { /* private mode: fine */ } }
 const SAID_ET = { restock: 'kassas „Tagasi lattu“', waste: 'kassas „Maha kanda“' };
 const DISCOUNT_ET = { STAFF: 'töötaja', REGULAR: 'püsiklient', COMPLAINT: 'heastamine', PROMO: 'kampaania', OTHER: 'muu' };
@@ -48,7 +56,7 @@ const SOLD_AS_ET = { recipe: 'keskuses müüdud retseptitootena', item: 'keskuse
 const ENTRY_ET = { sale: 'Müük', refund: 'Tagastus', drawer_open: 'Vahetuse avamine', cash_move: 'Sularaha liikumine', drawer_close: 'Vahetuse sulgemine' };
 const DRAWER_CASH_ET = { drawer_open: 'algraha', cash_move: 'summa', drawer_close: 'loetud raha' };
 
-export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, stockPanel, openStock = () => {}, me = () => null }) {
+export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, stockPanel, recipePanel, openStock = () => {}, openPurchases = () => {}, me = () => null, rendered = () => {}, at = () => {} }) {
   const st = { tab: recalled(), token: null, report: null, trace: null, busy: false };
   let root = null;
   const drafts = createDrafts(el);
@@ -68,58 +76,81 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   }
   function field(label, input) { const w = el('label', 'inv-field'); w.append(el('span', null, label), input); return w; }
   const catalogUi = createCatalogOffice({ wholeCompany: () => me()?.whole_company !== false, call: (...a) => call(...a), stockPanel, el, stateBox, announce, button, field,
-    errText: (e) => errText(e) });
+    errText: (e) => errText(e), opened: (id) => { if (st.tab === 'catalog') at('catalog', id, labelOf('catalog')); }, openStock: (id) => openStock({ card: id }) });
+  const menuUi = createMenuStudio({ call: (...a) => call(...a), el, stateBox, button, field, errText, openProduct: (id) => go('catalog', { product: id }) });
   const staffUi = createStaffOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
-    errText: (e) => errText(e) });
+    errText: (e) => errText(e),canPolicy:()=>!me()?.demo&&me()?.roles?.includes('owner') });
   const devicesUi = createDevicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
   const tablesUi = createTablesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
   const placesUi = createPlacesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
-    errText: (e) => errText(e) });
+    errText: (e) => errText(e), go: (tab) => go(tab) });
   const kitchensUi = createKitchensOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
   const receivablesUi = createReceivablesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
-    errText: (e) => errText(e) });
+    errText: (e) => errText(e), openInvoice: (number) => go('invoices', { receipt: number }) });
+  const openBillsUi = createOpenBillsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e) });
   const lossesUi = createLossesOffice({ call: (...a) => call(...a), el, stateBox, button, field,
-    errText: (e) => errText(e) });
+    errText: (e) => errText(e), openInvoice: (number) => go('invoices', { receipt: number }) });
+  const monthUi = createMonthOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field, errText: (e) => errText(e),
+    openPurchases, go: (tab, look) => go(tab, look) });
   const marginsUi = createMarginsOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
-    errText: (e) => errText(e) });
+    errText: (e) => errText(e), openProduct: (id) => go('catalog', { product: id }) });
+  const discountsUi = createDiscountsOffice({ call: (...a) => call(...a), wholeCompany: () => me()?.whole_company !== false, el, stateBox, announce, button, field,
+    errText: (e) => errText(e), openProduct: (id) => go('catalog', { product: id }) });
+  const combosUi = createCombosOffice({ call: (...a) => call(...a), wholeCompany: () => me()?.whole_company !== false, el, stateBox, announce, button, field,
+    mayApprove: () => me()?.whole_company !== false && (me()?.demo || me()?.permissions?.includes('pricing.approve')), errText: (e) => errText(e) });
   const salesUi = createSalesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
-    errText: (e) => errText(e) });
-  const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock,
+    errText: (e) => errText(e), openProduct: (id) => go('catalog', { product: id }),
+    openPerson: (id) => go('staff', { row: ['staff', id] }), canOpenPerson: () => can('staff') });
+  const teamUi=createPeopleTeamOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText,
+    openCosts:(series=null,day=null)=>{st.teamWork=series?{series,day}:null;st.tab='people-costs';remember(st.tab);render(root);},canPlan:()=>me()?.demo||me()?.roles?.includes('owner')});
+  const peopleCostsUi = createPeopleCostsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e),canClock:()=>!me()?.demo&&me()?.roles?.includes('owner'),canContracts:()=>!me()?.demo&&me()?.roles?.includes('owner') });
+  const safeUi=createSafeOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
+  const intelligenceUi = createIntelligenceOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText,signedIn:()=>!needsLogin()});
+  const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock, go: (tab, look) => go(tab, look), session: () => st.token,
+    canSeePeople: () => me()?.demo === true || me()?.roles?.includes("owner"),
     errText: (e) => errText(e),
-    open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } st.tab = tab; remember(tab); render(root); } });
+    open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } if (tab === 'intelligence') st.intelligenceTool=day; if (tab === 'people-costs') st.peopleSection=day; st.tab = tab; remember(tab); render(root); } });
+  const cateringUi = createCateringOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText,recipePanel,
+    ownsPay:()=>me()?.demo===true||Boolean(me()?.roles?.includes('owner')),
+    opened:(id,instead)=>{if(st.tab==='catering')at('catering',id,labelOf('catering'),instead);},
+    openShares:(day)=>{st.peopleSection='share';st.peopleDay=day;st.tab='people-costs';remember(st.tab);render(root);}});
   const invoicesUi = createInvoicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
 
+  const can = (tab) => TABS.some((x) => x[0] === tab && offered(x));
+  const labelOf = (tab) => TABS.find(([k]) => k === tab)?.[1];
+  /** From a number, a name or a row to the view where it is explained or changed. */
+  function go(tab, look = {}) { choose(tab, look); render(root); }
+
   async function render(container) {
+    rendered();
     root = container; root.replaceChildren();
-    const tabs = el('div', 'inv-tabs'); tabs.setAttribute('role', 'tablist');
-    // A tab the server would refuse is not offered at all (the server still decides).
-    if (!TABS.some((x) => x[0] === st.tab && offered(x))) st.tab = 'today';
-    for (const [group, all] of GROUPS) {
-      const shown = all.filter(offered);
-      if (group && shown.length) { const name = el('span', 'office-group', group); name.setAttribute('role', 'presentation'); tabs.append(name); }
-      for (const [k, label] of shown) {
-        const b = button(label, `category-btn${st.tab === k ? ' active' : ''}`, `office-tab-${k}`, () => {
-          st.tab = k; remember(k); render(root);
-        });
-        b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(st.tab === k));
-        tabs.append(b);
-      }
-    }
-    tabs.classList.add('office-tabs');
-    const body = el('section', 'inv-body'); body.id = 'office-body';
-    const page = el('div', 'office-page'); page.append(tabs, body); root.append(page);
-    tabs.querySelector('.active')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+    // A view the server would refuse is not offered at all (the server still decides). The menu itself: menu.mjs.
+    if (!can(st.tab)) st.tab = 'today';
+    at(st.tab, st.tab === 'catalog' ? catalogUi.openId() : st.tab === 'catering' ? cateringUi.openId() : null, labelOf(st.tab));
+    const body = el('section', 'inv-body'); body.id = 'office-body'; root.append(body);
     if (needsLogin()) { renderLogin(body); return; }
     const { receipt, row } = st; st.receipt = null; st.row = null;
     if (st.tab === 'today') await todayUi.render(body);
     else if (st.tab === 'recon') renderRecon(body);
+    else if (st.tab === 'catering') await cateringUi.render(body);
     else if (st.tab === 'catalog') await catalogUi.render(body);
     else if (st.tab === 'margins') await marginsUi.render(body);
+    else if (st.tab === 'discounts') await discountsUi.render(body);
+    else if (st.tab === 'combos') await combosUi.render(body);
+    else if (st.tab === 'menu') await menuUi.render(body);
     else if (st.tab === 'staff') await staffUi.render(body);
+    else if (st.tab === 'team-board') await teamUi.render(body);
+    else if (st.tab === 'people-costs') {
+      const target=st.teamWork, section=st.peopleSection, onDay=st.peopleDay;st.teamWork=null;st.peopleSection=null;st.peopleDay=null;
+      if(target)await peopleCostsUi.openWork(body,target.series,target.day);
+      else if(section)await peopleCostsUi.openSection(body,section,onDay);else await peopleCostsUi.render(body);
+    }
+    else if (st.tab === 'safe') await safeUi.render(body);
+    else if (st.tab === 'intelligence') { const initial=st.intelligenceTool; st.intelligenceTool=null; await intelligenceUi.render(body,initial); }
     else if (st.tab === 'places') await placesUi.render(body);
     else if (st.tab === 'devices') await devicesUi.render(body);
     else if (st.tab === 'tables') await tablesUi.render(body);
@@ -128,6 +159,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'sales') await salesUi.render(body);
     else if (st.tab === 'invoices') await (receipt ? invoicesUi.find(body, receipt) : invoicesUi.render(body));
     else if (st.tab === 'receivables') await receivablesUi.render(body);
+    else if (st.tab === 'open-bills') await openBillsUi.render(body);
+    else if (st.tab === 'month') await monthUi.render(body);
     else if (st.tab === 'losses') await lossesUi.render(body);
     else if (st.tab === 'log') await renderLog(body);
     else if (st.tab === 'settings') await renderSettings(body);
@@ -151,7 +184,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         const { data } = await api('/api/v1/auth/login', { method: 'POST', noLock: true, body: {
           tenant_id: tenantId(), login: login.value.trim(), password: pw.value, totp: totp.value.trim() } });
         st.token = data.token; pw.value = ''; totp.value = '';
-        announce('Kontori sisselogimine õnnestus'); render(root);
+        render(root);
       } catch (e) { msg.textContent = said(e) || e.message; pw.value = ''; totp.value = ''; }
     });
     const form = el('div', 'inv-form');
@@ -164,7 +197,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   function renderRecon(body) {
     body.replaceChildren();
     const head = el('div', 'inv-head');
-    head.append(el('div', 'section-label', 'Registrite kooskõla'),
+    head.append(el('div', 'section-label', officeLabel('recon')),
       button('Kontrolli', 'primary-btn inv-add', 'recon-run', () => runRecon(body)));
     body.append(head, el('p', 'muted', 'Võrdleb kassasahtlit, müüke, makseid, tagastusi, tšekinumbreid, sündmusi, ladu, kööki, arveid ja kassade sünkroonimist. Midagi ei muudeta.'));
     const out = el('div'); out.id = 'recon-out'; body.append(out);
@@ -339,7 +372,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       li.append(top, figures(d));
       const open = button(st.shift === d.id ? 'Peida liikumised' : 'Näita liikumisi', 'secondary-btn shift-open', null,
         () => { st.shift = st.shift === d.id ? null : d.id; renderShifts(body); });
-      li.append(open);
+      li.append(open, button('Selle kassa arved', 'secondary-btn shift-invoices', null,
+        () => go('invoices', { invoices: { from: st.shiftDay, to: st.shiftDay, register: d.register.id } })));
       if (d.stranded) li.append(strandedClose(d, body));
       if (st.shift === d.id) li.append(await shiftDetail(d.id));
       list.append(li);
@@ -352,7 +386,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     const box = el('div', 'inv-form shift-stranded');
     box.append(el('p', 'muted', 'Selle vahetuse kassa on tühistatud ja ei saa seda enam ise sulgeda.'));
     if (st.shiftClose !== d.id) {
-      box.append(button('Sulge vahetus siin', 'secondary-btn', `shift-close-${d.id}`, () => { st.shiftClose = d.id; renderShifts(body); }));
+      box.append(button('Sulge kassavahetus siin', 'secondary-btn', `shift-close-${d.id}`, () => { st.shiftClose = d.id; renderShifts(body); }));
       return box;
     }
     const counted = el('input'); counted.id = 'shift-close-counted'; counted.inputMode = 'decimal'; counted.autocomplete = 'off';
@@ -408,7 +442,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         top.append(el('small', null, `Z${p.closure.z_no} tehtud · ${p.closure.created_by_name} · ${when(p.closure.created_at)}`));
         acts.append(button(show ? 'Peida Z' : 'Näita Z-aruannet', 'secondary-btn', `z-show-${loc.id}`,
           () => { st.zShow = show ? null : loc.id; renderShifts(body); }));
-        if (show) acts.append(button('Prindi', 'secondary-btn', `z-print-${loc.id}`, printReport));
+        if (show) acts.append(button('Prindi', 'secondary-btn', `z-print-${loc.id}`, () => printPart(item.querySelector('.print-area'))));
         item.append(top, acts);
         if (show) item.append(reportView(p.closure.report, zMeta(p.closure)));
       } else if (p.blockers.length) {
@@ -483,29 +517,11 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   // Every login, approval, PIN / till-grant change, device and settings change
   // is stored append-only on the server; here it is readable afterwards.
 
-  const EVENT_ET = {
-    'bootstrap.owner': 'Omanik loodud', 'login.password': 'Kontori sisselogimine', 'login.pin': 'Kassa PIN-sisselogimine',
-    logout: 'Väljalogimine', 'session.revoked': 'Sessioon lõpetatud', 'device.enroll': 'Seade seotud',
-    'device.revoke': 'Seade tühistatud', 'enroll_code.create': 'Sidumiskood loodud', 'staff.create': 'Töötaja lisatud', 'staff.renamed': 'Töötaja nimi muudetud', 'staff.roles_set': 'Töötaja rollid muudetud',
-    'staff.pin_set': 'PIN muudetud', 'staff.registers_set': 'Kassaõigused muudetud', 'staff.credentials_set': 'Kontori ligipääs antud',
-    'staff.deactivate': 'Töötaja deaktiveeritud', 'staff.return': 'Töötaja tagasi tööl', 'drawer.closed_in_office': 'Vahetus suletud kontoris', 'pos_settings.changed': 'Kassa seaded muudetud',
-    'stock.item_created': 'Laokaup lisatud', 'stock.supplier_created': 'Tarnija lisatud', 'stock.recipe_saved': 'Retsept salvestatud',
-    'stock.warehouse_created': 'Ladu lisatud', 'stock.warehouse_changed': 'Ladu muudetud', 'stock.transferred': 'Kaup liigutatud',
-    'stock.produced': 'Partii toodetud', 'pricing.list_created': 'Hinnakiri lisatud', 'catalog.imported': 'Tooted loetud sisse failist',
-    'stock.offer_linked': 'Toote laokaup muudetud', 'receipt_series.changed': 'Tšekiseeria muudetud', 'card.late_approval': 'Kaardimakse hiline kinnitus',
-    'card.provider_mismatch': 'Kaardimakse lahknevus', 'sync.conflict': 'Võrguühenduseta kirje konflikt',
-    'sync.chain_broken': 'Võrguühenduseta kirjete ahel katki', 'sync.added_to_closed_shift': 'Ootel kirje lisati oma suletud vahetusse', 'sync.older_price_accepted': 'Kassa müük võeti vastu varasema kinnitatud hinnaga', 'sync.discount_accepted': 'Kassas antud soodustus kinnitati tagantjärele', 'sync.refund_without_stock': 'Kassa tagastus: raha kirjas, laoseis ei muutunud (müük ei võtnud laost)', 'sync.refund_money_only': 'Kassa tagastus võeti vastu ainult rahana, laoseis ei muutunud', 'sync.quarantine_dismissed': 'Võrguühenduseta kirje tagasi lükatud',
-  };
-  const APPROVAL_ET = { refund: 'tagastus', drawer_close: 'kassa sulgemine vahega', drawer_cash_out: 'sularaha väljamakse' };
-  const OUTCOME_ET = { ok: 'korras', fail: 'ebaõnnestus', locked: 'lukustatud', denied: 'keelatud', refused: 'tagasi lükatud',
-    grant: 'õigus eemaldatud', conflict: 'konflikt' };
-  const eventEt = (e) => (e.startsWith('approval.') ? `Juhataja kinnitus: ${APPROVAL_ET[e.slice(9)] || e.slice(9)}` : EVENT_ET[e] || e);
-
   async function renderLog(body) {
     const only = el('input'); only.type = 'checkbox'; only.id = 'log-problems'; only.checked = !!st.logProblems;
     only.addEventListener('change', () => { st.logProblems = only.checked; renderLog(body); });
     const lab = el('label', 'staff-grant'); lab.append(only, el('span', null, 'Ainult probleemid (ebaõnnestunud, keelatud, lukustatud)'));
-    body.replaceChildren(el('div', 'section-label', 'Tegevuste logi'),
+    body.replaceChildren(el('div', 'section-label', 'Tegevuslogi'),
       el('p', 'muted', 'Sisselogimised, juhataja kinnitused, PIN-i ja kassaõiguste muutused, seadmed ja seadete muudatused. ' +
         'Logi täieneb ainult juurde; seda ei saa muuta ega kustutada. Viimased 200 kirjet.'), lab);
     let rows;
@@ -520,6 +536,10 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       const who = [r.staff_name && `kes: ${r.staff_name}`, r.device_name && `seade: ${r.device_name}`, r.detail_text]
         .filter(Boolean).join(' · ');
       li.append(top, el('p', 'muted log-info', who || '—'));
+      // Nothing is hidden: the stored record itself is one press away. A bare approval number says no more than the row does.
+      if (r.detail && (!r.detail_text || r.detail.startsWith('{')) && !/^approval=\S+$/.test(r.detail)) {
+        const raw = el('details', 'log-raw'); raw.append(el('summary', null, 'Kirje andmed'), el('code', null, r.detail)); li.append(raw);
+      }
       list.append(li);
     }
     body.append(list);
@@ -575,7 +595,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         refundFree.value = centsToInput(data.refund_free_cents);
         refundStaff.value = centsToInput(data.refund_free_staff_cents_24h);
         drafts.drop('settings/');
-        msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h · vaba summa kuni ${formatEuro(data.open_price_max_cents)} · soodustus ilma juhatajata kuni ${data.discount_free_pct} % · ${data.refund_free_cents > 0 && data.refund_free_staff_cents_24h > 0 ? `tagastus ilma juhatajata kuni ${formatEuro(data.refund_free_cents)} tšeki ja ${formatEuro(data.refund_free_staff_cents_24h)} töötaja kohta 24 h jooksul` : 'iga tagastus juhataja kinnitusega'}. Kassad saavad uue piirangu järgmisel ühendusel.`));
+        announce('Kassa seaded salvestatud'); msg.replaceChildren(stateBox('ok', `Salvestatud: ${data.offline_limit_hours} h · vaba summa kuni ${formatEuro(data.open_price_max_cents)} · soodustus ilma juhatajata kuni ${data.discount_free_pct} % · ${data.refund_free_cents > 0 && data.refund_free_staff_cents_24h > 0 ? `tagastus ilma juhatajata kuni ${formatEuro(data.refund_free_cents)} tšeki ja ${formatEuro(data.refund_free_staff_cents_24h)} töötaja kohta 24 h jooksul` : 'iga tagastus juhataja kinnitusega'}. Kassad saavad uue piirangu järgmisel ühendusel.`));
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
     const rule = (title, words, ...fields) => { const r = el('section', 'set-rule'); const say = el('div'); say.append(el('div', 'section-label', title), words); const put = el('div', 'set-put'); put.append(...fields); r.append(say, put); return r; };
@@ -591,7 +611,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       rule('Tagastused',
       el('p', 'muted', 'Summa tšeki kohta, mille kassapidaja tagastab ise (sularaha ja arvega müük). Mitme tagastuse summa liidetakse. Lisaks on igal töötajal 24 tunni libisev piir kõigi tšekkide peale kokku – vahetuse vahetus ega uus sisselogimine seda ei nulli. Suurema summa kinnitab juhataja oma PIN-iga. Kaardimakse tagastus vajab alati juhatajat. Kui kumbki piir on 0, kinnitab iga tagastuse juhataja. X- ja Z-aruanne näitab ilma juhatajata tagastused eraldi.'),
       field('Ilma juhatajata kuni (€ tšeki kohta)', refundFree),
-      field('Töötaja kohta kokku (€ 24 h jooksul)', refundStaff)), save, drafts.mark('settings/'), msg);
+      field('Töötaja kohta kokku (€ 24 h jooksul)', refundStaff)), saveBar(save), drafts.mark('settings/'), msg);
     enterPresses(inputs, save);
   }
 
@@ -602,7 +622,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     let rows;
     try { rows = (await call('/api/v1/sync/quarantine?include_dismissed=true')).data; }
     catch (e) { body.replaceChildren(stateBox('error', errText(e))); return; }
-    body.replaceChildren(el('div', 'section-label', 'Läbivaatust ootavad kassade kirjed'),
+    body.replaceChildren(el('div', 'section-label', officeLabel('quarantine')),
       el('p', 'muted', 'Kassa saatis need kirjed, aga keskserver ei saanud neid rakendada. Paranda põhjus (nt ava kassa) ja proovi uuesti, või lükka tagasi koos põhjusega. Tagasilükkamine ei kinnita raha liikumist ega lahenda rahalist erinevust.'));
     if (!rows.length) { body.append(stateBox('ok', 'Läbivaatust ootavaid kirjeid pole.')); return; }
     const list = el('ul', 'recon-list'); list.id = 'quarantine-list';
@@ -614,7 +634,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
       const cash = claim.claimed_cash_cents;
       const shown = (v) => Number.isSafeInteger(v) && v >= 0 ? formatEuro(v) : 'teadmata';
       li.append(el('div', 'recon-top'));
-      const kind = r.entry_type === 'cash_move' ? ({ in: 'Sularaha sisse', out: 'Sularaha välja' }[p.direction] || ENTRY_ET.cash_move)
+      const kind = r.entry_type === 'cash_move' ? ({ in: 'Sularaha sissemakse', out: 'Sularaha väljamakse' }[p.direction] || ENTRY_ET.cash_move)
         : ENTRY_ET[r.entry_type] || r.entry_type;
       const amount = DRAWER_CASH_ET[r.entry_type] ? `${DRAWER_CASH_ET[r.entry_type]} ${shown(cash)}` : shown(total);
       li.firstChild.append(el('strong', null, `${kind} · väidetud kassa ${typeof p.register_code === 'string' ? p.register_code : '?'} · ${amount} (kassa väide)`),
@@ -674,7 +694,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
         li.append(el('p', 'q-older', `Kassas anti soodustus üle piiri (${off.limit_pct} %) ja juhataja kinnitust ei saa tõendada. Klient on juba maksnud; kinnitus läheb kirja sinu nimele.`));
         const ul = el('ul', 'q-older-lines q-discount-lines');
         for (const x of off.lines) {
-          ul.append(el('li', null, `${x.quantity} × ${x.name}: −${x.pct} % (${formatEuro(x.discount_cents)}), ${DISCOUNT_ET[x.reason_code] || x.reason_code}${x.reason_text ? ` „${x.reason_text}“` : ''}, andis ${x.given_by || 'teadmata'}`));
+          ul.append(el('li', null, `${x.quantity} × ${x.name}: −${x.pct} % (${formatEuro(x.discount_cents)}), ${x.discount_name || DISCOUNT_ET[x.reason_code] || x.reason_code}${x.takes_at_most_pct != null ? ` (sellele tootele kõige rohkem ${x.takes_at_most_pct} %)` : ''}${x.reason_text ? ` „${x.reason_text}“` : ''}, andis ${x.given_by || 'teadmata'}`));
         }
         li.append(ul);
       }
@@ -704,14 +724,35 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     if (token) api('/api/v1/auth/logout', { method: 'POST', noLock: true, headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
   }
 
-  const offered = ([k]) => (k !== 'log' || me()?.audit_log !== false) && (!COMPANY_TABS.includes(k) || me()?.whole_company !== false);
+  const offered = ([k]) => (k!=='safe'||(!me()?.demo&&me()?.roles?.includes('owner'))) && (k!=='team-board'||me()?.people_team!==false) && (!['people-costs','intelligence'].includes(k) || me()?.demo === true || me()?.roles?.includes('owner')) && (k !== 'log' || me()?.audit_log !== false) && (!COMPANY_TABS.includes(k) || me()?.whole_company !== false);
   /** The views this person has, for the search box. */
-  const views = () => GROUPS.flatMap(([group, tabs]) => tabs.filter(offered).map(([key, label]) => ({ key, label, group: group || 'Kontor' })));
+  const views = () => {
+    const visible=TABS.filter(offered).map(([key,label])=>({key,label,group:officeGroup(key)||'Kontor'}));
+    // Exact subview destinations, not a second registry; same owner/demo rules as the actual PEOPLE screen.
+    if(offered(['people-costs'])) {
+      for(const [section,label] of [['week','Nädalagraafik'],['work','Tegelik tööaeg'],['share','Milleks tööaeg kulus'],['pay','Palgatingimused'],['portal','Töötaja ligipääs'],['close','Päevatulemuse kinnitamine']])
+        visible.push({key:'people:'+section,label,group:'Personal · '+officeLabel('people-costs'),tab:'people-costs',at:{peopleSection:section}});
+      if(!me()?.demo&&me()?.roles?.includes('owner'))visible.push({key:'people:contracts',label:'Lepingud',group:'Personal · '+officeLabel('people-costs'),tab:'people-costs',at:{peopleSection:'contracts'}});
+    }
+    return visible;
+  };
   /** Chooses what the next render shows. ``at``: a product, an invoice number or the row to bring into sight. */
-  function choose(tab, at = {}) {
-    st.tab = tab; remember(tab); st.receipt = at.receipt || null; st.row = at.row || null;
-    if (at.product) catalogUi.show(at.product);
+  function choose(tab, look) {
+    const at = look || {};
+    st.tab = tab; if (labelOf(tab)) remember(tab); st.receipt = at.receipt || null; st.row = at.row || null;
+    if(tab==='intelligence')st.intelligenceTool=at.aiTool||null;
+    st.peopleSection=tab==='people-costs'?at.peopleSection||null:null;
+    if (at.product !== undefined) catalogUi.show(at.product); else if (at.list && tab === 'catalog') catalogUi.toList();
+    if (tab === 'catering') cateringUi.show(at.event ?? null);
+    if (at.day) { st.shiftDay = at.day; st.shift = null; }
+    if (at.sales) salesUi.look(at.sales);
+    if (at.invoices) invoicesUi.look(at.invoices);
   }
 
-  return { render, views, choose, forget, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
+  // What others change (office-live.mjs): a view that is only read can read itself again.
+  const waiting = { catering: cateringUi, combos: combosUi, discounts: discountsUi, intelligence: intelligenceUi };      // a form there waits by itself
+  const reading = { today: todayUi, sales: salesUi, 'open-bills': openBillsUi };
+  const live = { tab: () => st.tab, reads: () => Boolean(reading[st.tab]) && !needsLogin(), redraw: () => render(root),
+    reread: () => { const body = root?.querySelector('#office-body'); return body ? reading[st.tab]?.reread(body) : null; } };
+  return { render, views, can, unfinished: (tab) => Boolean((tab === 'catalog' ? catalogUi : waiting[tab])?.unfinished()), keeps: () => st.tab in waiting, choose, forget, ...live, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
 }

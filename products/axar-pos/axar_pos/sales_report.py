@@ -13,18 +13,22 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from .config import Settings
 from .invoice_log import _csv_text, _euro
-from .models import Location, Product, Refund, RefundLine, Register, Sale, SaleLine
+from .models import DiningTable, Location, Order, Product, Refund, RefundLine, Register, Sale, SaleGroupProof, SaleGroupReceiptProof, SaleLine
 
 MAX_DAYS = 92
-SPLITS = {"product": "Toode", "hour": "Tund", "person": "Inimene", "place": "Müügikoht"}
+SPLITS = {"product": "Toode", "group": "Müügirühm müügihetkel", "hour": "Tund", "person": "Inimene", "place": "Müügikoht",
+          "dining": "Kohapeal või kaasa", "discount": "Soodustus", "vat": "Käibemaksumäär"}
+LIVE = ("open", "partially_paid")
+REASONS = {"STAFF": "Töötaja", "REGULAR": "Püsiklient", "COMPLAINT": "Heastamine", "PROMO": "Kampaania"}
 _ZERO = {"sale_count": 0, "refund_count": 0, "sales_cents": 0, "sales_vat_cents": 0, "refunds_cents": 0,
          "refunds_vat_cents": 0}
 
@@ -44,10 +48,13 @@ def _finish(row: dict) -> dict:
 
 
 def _documents(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None):
-    """(is it a sale, when, who, place, total, VAT) of every sale and refund, without loading their lines."""
+    """(is it a sale, when, who, place, total, VAT, taken along) of every sale and refund, without loading their
+    lines. A refund counts where its sale did."""
     for doc, sale in ((Sale, True), (Refund, False)):
-        q = (select(doc.created_at, doc.cashier_id, Register.location_id, doc.total_cents, doc.vat_cents)
-             .join(Register, Register.id == doc.register_id).where(*_in(doc, tenant_id, first, last, places)))
+        q = (select(doc.created_at, doc.cashier_id, Register.location_id, doc.total_cents, doc.vat_cents, Sale.away)
+             .select_from(doc).join(Register, Register.id == doc.register_id).where(*_in(doc, tenant_id, first, last, places)))
+        if not sale:
+            q = q.join(Sale, (Sale.id == Refund.original_sale_id) & (Sale.tenant_id == tenant_id))
         for row in s.execute(q):
             yield (sale, *row)
 
@@ -95,21 +102,185 @@ def _by_product(s: Session, tenant_id: str, first: date, last: date, places: set
     return sorted(out, key=lambda r: (-r["net_cents"], r["name"], r["product_id"]))
 
 
+def _by_group(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None) -> list[dict]:
+    # The original sale line is authoritative for both a sale and its refund.
+    # Group by whole recorded path (including IDs/names), never current tree.
+    rows = {}
+    late = SaleGroupReceiptProof.inbox_id.is_not(None)
+    path = func.coalesce(SaleLine.reporting_group_path, case((late, SaleGroupProof.path), else_=None))
+    def evidence(q):
+        return q.outerjoin(SaleGroupProof, (SaleGroupProof.sale_line_id == SaleLine.id)
+                           & (SaleGroupProof.tenant_id == tenant_id)
+                           & (SaleLine.reporting_group_path.is_(None))).outerjoin(
+                               SaleGroupReceiptProof, (SaleGroupReceiptProof.inbox_id == SaleGroupProof.inbox_id)
+                               & (SaleGroupReceiptProof.tenant_id == tenant_id)).group_by(path, late)
+    for kind, q in (
+        ("sales", evidence(select(path, late, func.sum(SaleLine.quantity),
+                         func.sum(SaleLine.gross_cents), func.sum(SaleLine.vat_cents),
+                         func.max(SaleGroupReceiptProof.received_at))
+         .join(Sale, Sale.id == SaleLine.sale_id).join(Register, Register.id == Sale.register_id)
+         .where(SaleLine.tenant_id == tenant_id, *_in(Sale, tenant_id, first, last, places)))),
+        ("refunds", evidence(select(path, late, func.sum(RefundLine.quantity),
+                           func.sum(RefundLine.gross_cents), func.sum(RefundLine.vat_cents),
+                           func.max(SaleGroupReceiptProof.received_at))
+         .join(Refund, Refund.id == RefundLine.refund_id).join(SaleLine, SaleLine.id == RefundLine.sale_line_id)
+         .join(Register, Register.id == Refund.register_id)
+         .where(SaleLine.tenant_id == tenant_id, RefundLine.tenant_id == tenant_id,
+                *_in(Refund, tenant_id, first, last, places)))),
+    ):
+        for raw, supplemented, qty, gross, vat, received_at in s.execute(q):
+            row = rows.setdefault(raw, {"sold_qty": 0, "refunded_qty": 0, "sales_cents": 0,
+                                         "sales_vat_cents": 0, "refunds_cents": 0, "refunds_vat_cents": 0,
+                                         "late_sales_cents": 0, "late_refunds_cents": 0,
+                                         "late_evidence": False, "last_evidence_at": None})
+            row["sold_qty" if kind == "sales" else "refunded_qty"] += int(qty)
+            row[f"{kind}_cents"] += int(gross)
+            row[f"{kind}_vat_cents"] += int(vat)
+            if supplemented:
+                row[f"late_{kind}_cents"] += int(gross)
+                row["late_evidence"] = True
+                at = received_at.isoformat()
+                row["last_evidence_at"] = max(row["last_evidence_at"] or at, at)
+    out = []
+    for raw, row in rows.items():
+        path = json.loads(raw) if raw is not None else None
+        name = "Rühm teadmata (ajalooline viide puudub)" if path is None else (
+            "Rühmata" if not path else " › ".join(part[1] for part in path))
+        out.append(_finish({"path": path, "name": name, "qty": row["sold_qty"] - row["refunded_qty"], **row}))
+    return sorted(out, key=lambda r: (-r["net_cents"], r["name"], json.dumps(r["path"])))
+
+
+
+def _by_vat(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None) -> list[dict]:
+    """By the rate printed on the receipt. A refund goes under the rate its goods were sold with, on the day of the refund."""
+    rows: dict[int, dict] = {}
+    for kind, rate, q in (
+        ("sales", SaleLine.vat_rate_bp, select(SaleLine.vat_rate_bp, func.sum(SaleLine.gross_cents), func.sum(SaleLine.vat_cents))
+         .join(Sale, Sale.id == SaleLine.sale_id).join(Register, Register.id == Sale.register_id).where(*_in(Sale, tenant_id, first, last, places))),
+        ("refunds", RefundLine.vat_rate_bp, select(RefundLine.vat_rate_bp, func.sum(RefundLine.gross_cents), func.sum(RefundLine.vat_cents))
+         .join(Refund, Refund.id == RefundLine.refund_id).join(Register, Register.id == Refund.register_id).where(*_in(Refund, tenant_id, first, last, places)))):
+        for bp, gross, vat in s.execute(q.group_by(rate)):
+            row = rows.setdefault(bp, {"sales_cents": 0, "sales_vat_cents": 0, "refunds_cents": 0, "refunds_vat_cents": 0})
+            row[f"{kind}_cents"] += int(gross)
+            row[f"{kind}_vat_cents"] += int(vat)
+    return [{"vat_rate_bp": bp, "name": f"{bp / 100:g} %".replace(".", ","), **_finish(rows[bp]),
+             "untaxed_cents": rows[bp]["net_cents"] - rows[bp]["net_vat_cents"]} for bp in sorted(rows, reverse=True)]
+
+
+def _discounts(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None, names: dict[str, str]) -> dict:
+    """What was given away: by the discount and by the person who sold. Not a part of the sales, so it has its own sum.
+
+    A discount paid back with its goods is taken off on the day of the refund and from the person who gave it, not from
+    the one at the till that paid it back. A price that holds between two times is a price, not a discount."""
+    label = (SaleLine.combo_name, SaleLine.discount_name, SaleLine.discount_reason)
+    given = select(Sale.id, Sale.cashier_id, *label, func.sum(SaleLine.discount_cents)).join(Sale, Sale.id == SaleLine.sale_id) \
+        .join(Register, Register.id == Sale.register_id).where(SaleLine.discount_cents > 0, *_in(Sale, tenant_id, first, last, places))
+    back = select(Sale.id, Sale.cashier_id, *label, func.sum(RefundLine.unit_price_cents * RefundLine.quantity - RefundLine.gross_cents)) \
+        .select_from(RefundLine).join(Refund, Refund.id == RefundLine.refund_id).join(SaleLine, SaleLine.id == RefundLine.sale_line_id) \
+        .join(Sale, Sale.id == SaleLine.sale_id).join(Register, Register.id == Refund.register_id) \
+        .where(SaleLine.discount_cents > 0, *_in(Refund, tenant_id, first, last, places))
+    kinds, people, total = {}, {}, {"sales": set(), "given_cents": 0, "returned_cents": 0}
+    for what, q in (("given_cents", given), ("returned_cents", back)):
+        for sale_id, who, combo, named, reason, cents in s.execute(q.group_by(Sale.id, Sale.cashier_id, *label)):
+            key = ("combo", combo) if combo else ("named", named) if named else ("reason", reason)
+            for row in (total, kinds.setdefault(key, {"sales": set(), "given_cents": 0, "returned_cents": 0}),
+                        people.setdefault(who, {"sales": set(), "given_cents": 0, "returned_cents": 0})):
+                row[what] += int(cents)
+                if what == "given_cents":
+                    row["sales"].add(sale_id)
+
+    def done(row: dict) -> dict:
+        return {"sale_count": len(row["sales"]), "given_cents": row["given_cents"], "returned_cents": row["returned_cents"],
+                "net_cents": row["given_cents"] - row["returned_cents"]}
+
+    def said(kind: str, name: str | None) -> str:
+        return f"Komplekt: {name}" if kind == "combo" else name if kind == "named" else f"{REASONS.get(name, 'Muu põhjus')} · käsitsi"
+
+    by = lambda r: (-r["net_cents"], r["name"])      # noqa: E731
+    return {"totals": done(total),
+            "by_discount": sorted(({"name": said(*k), "kind": k[0], **done(v)} for k, v in kinds.items()), key=by),
+            "by_person": sorted(({"staff_id": k, "name": names.get(k, k), **done(v)} for k, v in people.items()), key=by)}
+
+
 def _totals(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None) -> dict:
     row = dict(_ZERO)
-    for sale, _at, _who, _place, total, vat in _documents(s, tenant_id, first, last, places):
+    for sale, _at, _who, _place, total, vat, _away in _documents(s, tenant_id, first, last, places):
         _add(row, sale, total, vat)
     return _finish(row)
+
+
+def _companies(s: Session, tenant_id: str, ids: set[str]) -> list[list]:
+    """The bills of each company at a table: split ones and those put together belong to one. From some of a company's
+    bills it finds the others, also those paid on another day or not paid yet."""
+    found, ask = {}, set(ids)
+    cols = (Order.id, Order.visit_of, Order.merged_into, Order.status, Order.guests, Order.updated_at, Order.sale_id)
+    while ask:
+        some = sorted(ask)
+        ask = set()
+        for i in range(0, len(some), 500):
+            here = some[i:i + 500]
+            for col in (Order.id, Order.visit_of, Order.merged_into):
+                for o in s.execute(select(*cols).where(Order.tenant_id == tenant_id, col.in_(here))):
+                    found[o.id] = o
+                    ask |= {x for x in (o.id, o.visit_of, o.merged_into) if x}
+        ask -= set(some) | set(ids)
+        ids = set(ids) | ask
+    first = {i: i for i in found}
+
+    def of(i: str) -> str:
+        while first[i] != i:
+            i = first[i]
+        return i
+    for o in found.values():
+        for other in (o.visit_of, o.merged_into):
+            if other:
+                first[of(o.id)] = of(other)
+    out: dict[str, list] = {}
+    for o in found.values():
+        out.setdefault(of(o.id), []).append(o)
+    return list(out.values())
+
+
+def _guests(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None) -> dict:
+    """How many people sat at the tables and what one of them spent, before refunds like the average sale. Counting is up
+    to the waiter: money is divided only among the tables where somebody counted, and it is said how many those were.
+
+    A company counts once, on the day and at the place of its first paid bill, when it has paid everything."""
+    seeds = set(s.scalars(select(Order.id).join(Sale, Sale.id == Order.sale_id).join(Register, Register.id == Sale.register_id)
+                          .join(DiningTable, DiningTable.id == Order.table_id)
+                          .where(Order.tenant_id == tenant_id, DiningTable.kind == "table", *_in(Sale, tenant_id, first, last, places))))
+    companies = [c for c in _companies(s, tenant_id, seeds) if not any(o.status in LIVE for o in c)]
+    want, sales = sorted({o.sale_id for c in companies for o in c if o.sale_id}), {}
+    for i in range(0, len(want), 500):
+        for x in s.execute(select(Sale.id, Sale.created_at, Sale.business_date, Sale.total_cents, Register.location_id)
+                           .join(Register, Register.id == Sale.register_id).where(Sale.tenant_id == tenant_id, Sale.id.in_(want[i:i + 500]))):
+            sales[x.id] = x
+    out = {"guests": 0, "counted_tables": 0, "tables": 0, "counted_sales_cents": 0}
+    for c in companies:
+        paid = sorted((sales[o.sale_id] for o in c if o.sale_id), key=lambda x: (x.created_at, x.id))
+        if not first <= paid[0].business_date <= last or (places is not None and paid[0].location_id not in places):
+            continue
+        out["tables"] += 1
+        # Counted anew after somebody had paid and left: the last count is the right one.
+        counted = [o for o in c if o.guests and o.status != "merged"]
+        if counted:
+            closed = max(counted, key=lambda o: (sales[o.sale_id].created_at if o.sale_id else o.updated_at, o.id))
+            out["guests"] += closed.guests
+            out["counted_tables"] += 1
+            out["counted_sales_cents"] += sum(x.total_cents for x in paid)
+    n = out["guests"]
+    return {**out, "per_guest_cents": (2 * out["counted_sales_cents"] + n) // (2 * n) if n else None}
 
 
 def sales_report(s: Session, tenant_id: str, first: date, last: date, settings: Settings,
                  places: set[int] | None, names: dict[str, str]) -> dict:
     tz = ZoneInfo(settings.business_timezone)
     known = {x.id: x.name for x in s.scalars(select(Location).where(Location.tenant_id == tenant_id))}
-    totals, hours, people, outlets = dict(_ZERO), {}, {}, {}
-    for sale, at, who, place, total, vat in _documents(s, tenant_id, first, last, places):
+    totals, hours, people, outlets, dining = dict(_ZERO), {}, {}, {}, {}
+    for sale, at, who, place, total, vat, away in _documents(s, tenant_id, first, last, places):
         for row in (totals, hours.setdefault(at.astimezone(tz).hour, dict(_ZERO)),
-                    people.setdefault(who, dict(_ZERO)), outlets.setdefault(place, dict(_ZERO))):
+                    people.setdefault(who, dict(_ZERO)), outlets.setdefault(place, dict(_ZERO)),
+                    dining.setdefault(away, dict(_ZERO))):
             _add(row, sale, total, vat)
     _finish(totals)
     # The day starts at the cut-off hour: 01:00 belongs to the end of the evening, not to the morning.
@@ -119,17 +290,25 @@ def sales_report(s: Session, tenant_id: str, first: date, last: date, settings: 
     days = (last - first).days + 1
     back = timedelta(days=(days + 6) // 7 * 7)
     before = _totals(s, tenant_id, first - back, last - back, places)
+    discounts = _discounts(s, tenant_id, first, last, places, names)
+    full = totals["net_cents"] + discounts["totals"]["net_cents"]            # what the same goods cost without any discount
+    discounts["totals"]["share_bp"] = (20_000 * discounts["totals"]["net_cents"] + full) // (2 * full) if full > 0 else None
     return {
         "from": first.isoformat(), "to": last.isoformat(),
         "totals": {**totals, "average_sale_cents":
                    (2 * totals["sales_cents"] + totals["sale_count"]) // (2 * totals["sale_count"])
                    if totals["sale_count"] else None},
+        "guests": _guests(s, tenant_id, first, last, places),
         "by_product": _by_product(s, tenant_id, first, last, places),
+        "by_group": _by_group(s, tenant_id, first, last, places),
         "by_hour": [{"hour": h, **_finish(hours[h])} for h in sorted(hours, key=lambda h: (h - starts) % 24)],
         "by_person": sorted(({"staff_id": k, "name": names.get(k, k), **_finish(v)} for k, v in people.items()),
                             key=by_net),
         "by_place": sorted(({"location_id": k, "name": known.get(k, ""), **_finish(v)} for k, v in outlets.items()),
                            key=by_net),
+        "by_dining": [{"away": k, "name": "Kaasa" if k else "Kohapeal", **_finish(dining[k])} for k in sorted(dining)],
+        "by_vat": _by_vat(s, tenant_id, first, last, places), "day_starts_hour": starts,
+        "discounts": discounts,
         "previous": {"from": (first - back).isoformat(), "to": (last - back).isoformat(), "totals": before,
                      "change_cents": totals["net_cents"] - before["net_cents"],
                      "change_pct": change_pct(totals["net_cents"], before["net_cents"])},
@@ -141,20 +320,32 @@ def sales_report_csv(data: dict, split: str) -> str:
     buf = io.StringIO()
     buf.write("\ufeff")
     w = csv.writer(buf, delimiter=";", lineterminator="\r\n")
+    if split == "discount":
+        w.writerow([SPLITS[split], "Müüke", "Antud €", "Tagastustega tagasi €", "Kokku €"])
+        for name, r in (*((_csv_text(x["name"]), x) for x in data["discounts"]["by_discount"]), ("KOKKU", data["discounts"]["totals"])):
+            w.writerow([name, r["sale_count"], _euro(r["given_cents"]), _euro(-r["returned_cents"]), _euro(r["net_cents"])])
+        return buf.getvalue()
+    if split == "vat":
+        w.writerow([SPLITS[split], "Ilma käibemaksuta €", "Käibemaks €", "Kokku €", "sh tagastused €"])
+        t = data["totals"]
+        for r in (*data["by_vat"], {**t, "name": "KOKKU", "untaxed_cents": t["net_cents"] - t["net_vat_cents"]}):
+            w.writerow([r["name"], _euro(r["untaxed_cents"]), _euro(r["net_vat_cents"]), _euro(r["net_cents"]), _euro(-r["refunds_cents"])])
+        return buf.getvalue()
     product = split == "product"
-    w.writerow([SPLITS[split], *(["Kood", "Müüdud tk", "Tagastatud tk"] if product else ["Müüke", "Tagastusi"]),
-                "Müük €", "Tagastused €", "Kokku €", "sh käibemaks €"])
+    quantity = split in ("product", "group")
+    w.writerow([SPLITS[split], *(["Kood" if product else "Rühma ID-ahel", "Müüdud tk", "Tagastatud tk"] if quantity else ["Müüke", "Tagastusi"]),
+                "Müük €", "Tagastused €", "Kokku €", "sh käibemaks €", *(["Hilisem rühmatõend"] if split == "group" else [])])
 
     def row(name: str, r: dict, counts: list) -> None:
         w.writerow([name, *counts, _euro(r["sales_cents"]), _euro(-r["refunds_cents"]), _euro(r["net_cents"]),
-                    _euro(r["net_vat_cents"])])
+                    _euro(r["net_vat_cents"]), *([r.get("last_evidence_at") or ""] if split == "group" else [])])
 
     rows = data[f"by_{split}"]
     for r in rows:
         name = f"{r['hour']:02d}:00" if split == "hour" else _csv_text(r["name"])
-        row(name, r, [_csv_text(r["sku"]), r["sold_qty"], r["refunded_qty"]] if product
+        row(name, r, [_csv_text(r["sku"]) if product else (">".join(str(part[0]) for part in r["path"]) if r["path"] else ""), r["sold_qty"], r["refunded_qty"]] if quantity
             else [r["sale_count"], r["refund_count"]])
     t = data["totals"]
-    row("KOKKU", t, ["", sum(r["sold_qty"] for r in rows), sum(r["refunded_qty"] for r in rows)] if product
+    row("KOKKU", t, ["", sum(r["sold_qty"] for r in rows), sum(r["refunded_qty"] for r in rows)] if quantity
         else [t["sale_count"], t["refund_count"]])
     return buf.getvalue()

@@ -33,8 +33,8 @@ ENROLL = "/api/v1/auth/devices/enroll"
 class Till:
     """One node in one folder; ``start`` again = the machine was restarted."""
 
-    def __init__(self, w, folder):
-        self.w, self.folder, self.http = w, folder, None
+    def __init__(self, w, folder, local_key=None):
+        self.w, self.folder, self.http, self.local_key = w, folder, None, local_key
         self.up, self.tamper, self.after = True, lambda st, d: (st, d), lambda: None
         folder.mkdir()
         self.file = folder / "till.json"
@@ -42,14 +42,17 @@ class Till:
 
     def start(self):
         self.stop()
-        st = edge_setup.load(str(self.file))
+        st = edge_setup.load(str(self.file), self.local_key)
         self.settings = Settings(
+            local_key=self.local_key,
             database_url=f"sqlite:///{self.folder / 'till.db'}", secret_key=st.secret_key, clock=self.w.clock,
             edge_state=st, central_enroll=lambda code, token: self.net(ENROLL, {"code": code, "device_token": token}),
             central_pin_login=lambda pin, token: self.net("/api/v1/auth/pin-login", {"pin": pin, "with_authority": True},
                                                           token),
             central_sync=self.sync(st.device_token), central_sync_for=self.sync,
-            central_catalog=lambda token, have: self.net("/api/v1/sync/catalog", {"have": have}, token))
+            central_catalog=lambda token, have: self.net("/api/v1/sync/catalog", {"have": have}, token),
+            central_menu_ack=lambda token, body: self.net("/api/v1/sync/menu-applied", body, token),
+            central_group_proof=lambda token, body: self.net("/api/v1/sync/group-proof", body, token))
         self.app = create_app(self.settings)
         self.f = self.app.state.session_factory
         self.http = TestClient(self.app)            # no lifespan: the tests run the sender's rounds themselves
@@ -78,7 +81,7 @@ class Till:
 
     @property
     def token(self):
-        return json.loads(self.file.read_text())["device_token"]
+        return edge_setup.load(str(self.file), self.local_key).device_token
 
     def rows(self, model):
         with self.f() as s:
@@ -89,8 +92,8 @@ class Till:
 def make_till(shop, tmp_path):
     tills = []
 
-    def make(name="till"):
-        tills.append(Till(shop["w"], tmp_path / name))
+    def make(name="till", **kw):
+        tills.append(Till(shop["w"], tmp_path / name, **kw))
         return tills[-1]
     yield make
     for t in tills:

@@ -101,7 +101,8 @@ class Session:
         return f.name
 
     def inventory(self) -> dict:
-        return self.page.evaluate(JS, {"navSelectors": self.target.nav_selectors, "mark": None})
+        return self.page.evaluate(JS, {"navSelectors": self.target.nav_selectors, "mark": None,
+                                       "rootOnceSelector": self.target.limit.get("root_once_selector")})
 
     def stable_inventory(self, max_ms: int = 4000, step_ms: int = 200) -> dict:
         """The inventory once the screen stopped changing: no API call in flight and two reads ``step_ms``
@@ -135,6 +136,11 @@ class Session:
 
     def close(self):
         self.ctx.close()
+
+
+def _depth(clicks: list) -> int:
+    """How many screens deep: opening a menu group (aria-expanded) only shows its views and is no screen of its own."""
+    return sum(1 for c in clicks if not c[2])
 
 
 def signature(inv: dict) -> str:
@@ -252,7 +258,7 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
             login(sess)
             sess.page.goto(target.url(entry))
             sess.settle()
-            for name, occ in clicks:
+            for name, occ, _group in clicks:
                 if not sess.click_nav(name, occ):
                     collect_session(sess)
                     return None
@@ -283,7 +289,7 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
                 collect_session(sess)
                 raise
             parent = path_sig.get((entry, tuple(c[0] for c in clicks[:-1])))
-            if attempt == 1 and clicks and signature(inv) == parent:
+            if attempt == 1 and clicks and not clicks[-1][2] and signature(inv) == parent:
                 collect_session(sess)
                 continue
             return sess, inv
@@ -291,6 +297,11 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
 
     path_sig: dict[tuple, str] = {}
     path_menu: dict[tuple, list[str]] = {}
+    # Opt-in only for an application's declared stable root navigation IDs.
+    # Do not prune anonymous, local or duplicate IDs in a different context.
+    root_once: dict[str, set[str]] = {}
+    groups: dict[str, set[str]] = {}        # menu groups already opened (each once per entry)
+    root_pruned = 0
     deadline = time.monotonic() + lim["max_seconds"]
     while queue and len(states) < lim["max_states"] and time.monotonic() < deadline:
         entry, clicks = queue.popleft()
@@ -300,11 +311,29 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
         try:
             sig = signature(inv)
             path_sig[(entry, tuple(c[0] for c in clicks))] = sig
+            if clicks and clicks[-1][2]:
+                # A menu group was opened: what it shows is explored like the menu itself.
+                known = path_menu.get((entry, tuple(c[0] for c in clicks[:-1])), [])
+                path_menu[(entry, tuple(c[0] for c in clicks))] = [n["name"] for n in inv["nav"]]
+                seen = {}
+                for n in inv["nav"]:
+                    occ = seen.get(n["name"], 0)
+                    seen[n["name"]] = occ + 1
+                    if n["name"] in known or n["selected"] or n.get("disabled") or "expanded" in n or target.skips(n["name"]):
+                        continue
+                    rid = n.get("root_once_id")
+                    if rid and rid in root_once.setdefault(entry, set()):
+                        root_pruned += 1
+                        continue
+                    if rid:
+                        root_once[entry].add(rid)
+                    queue.append((entry, clicks + [(n["name"], occ, False)]))
+                continue
             if sig in states:
                 continue
             sid = f"s{len(states) + 1:02d}"
             state = {**inv, "id": sid, "signature": sig, "entry": entry, "clicks": [c[0] for c in clicks],
-                     "depth": len(clicks), "screenshot": sess.shot(sid)}
+                     "depth": _depth(clicks), "screenshot": sess.shot(sid)}
             if aria is not None:
                 aria.mkdir(parents=True, exist_ok=True)
                 txt = sess.page.locator("body").aria_snapshot()
@@ -313,21 +342,38 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
                 (aria / f"{sid}.yml").write_text(txt, encoding="utf-8")
                 state["aria"] = f"{sid}.yml"
             states[sig] = state
-            log(f"{sid} depth={len(clicks)} {' > '.join(state['clicks']) or entry}")
+            log(f"{sid} depth={_depth(clicks)} {' > '.join(state['clicks']) or entry}")
             # The same menu as one click earlier leads to the same places, and they are in the queue already. Pressing
             # every pair of tabs made the office scan grow with the square of its tabs (17 tabs: 290 paths, over 7
             # minutes, CI 27.12). A screen with another menu is explored from there as before.
             menu = [n["name"] for n in inv["nav"]]
             path_menu[(entry, tuple(c[0] for c in clicks))] = menu
             same_menu = bool(clicks) and menu == path_menu.get((entry, tuple(c[0] for c in clicks[:-1])))
-            if len(clicks) < lim["max_depth"] and not same_menu:
+            if _depth(clicks) < lim["max_depth"] and (lim.get("root_once_selector") or not same_menu):
                 seen: dict[str, int] = {}
-                for n in inv["nav"][: lim["max_controls_per_state"]]:
+                nav = inv["nav"][: lim["max_controls_per_state"]]
+                ids = [n.get("root_once_id") for n in nav]
+                unique_ids = {k for k in ids if k and ids.count(k) == 1}
+                if not clicks:
+                    # Root-selected screen was observed; all other eligible IDs
+                    # are about to be queued from the root once.
+                    root_once[entry] = {n["root_once_id"] for n in nav
+                                        if n.get("root_once_id") in unique_ids and
+                                        (n["selected"] or (not n.get("disabled") and not target.skips(n["name"])))}
+                for n in nav:
                     occ = seen.get(n["name"], 0)
                     seen[n["name"]] = occ + 1
-                    if n["selected"] or target.skips(n["name"]):
+                    if n["selected"] or n.get("disabled") or target.skips(n["name"]):
                         continue
-                    queue.append((entry, clicks + [(n["name"], occ)]))
+                    if "expanded" in n:
+                        if not n["expanded"] and n["name"] not in groups.setdefault(entry, set()):
+                            groups[entry].add(n["name"])
+                            queue.append((entry, clicks + [(n["name"], occ, True)]))
+                        continue
+                    if clicks and n.get("root_once_id") in unique_ids and n["root_once_id"] in root_once.get(entry, set()):
+                        root_pruned += 1
+                        continue
+                    queue.append((entry, clicks + [(n["name"], occ, False)]))
             time.sleep(lim["delay_ms"] / 1000)
         finally:
             collect_session(sess)
@@ -342,7 +388,8 @@ def explore(browser: Browser, target: Target, shots: Path, aria: Path | None = N
     return {"states": sorted(states.values(), key=lambda s: s["id"]), "edges": edges,
             "blocked_requests": _dedupe(blocked), "page_errors": sorted(set(errors))[:50],
             "requests": requests, "seconds": round(time.perf_counter() - started, 1),
-            "truncated": bool(queue), "stopped_by_time": time.monotonic() >= deadline}
+            "truncated": bool(queue), "stopped_by_time": time.monotonic() >= deadline,
+            "root_navigation_revisits_pruned": root_pruned}
 
 
 def log(msg: str) -> None:

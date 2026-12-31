@@ -11,13 +11,14 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1] / "axar_pos"
 OLD = re.compile(r"\b(?:asukoh\w*|juh(?:t|i|ita|il|ti|ilt|ile|iga|id|tide)|ettekandja\w*|laojää\w*|(?-i:OFFICE-is)|juhataja vaade|juhataja vaates)\b", re.I)
 TYPED = "office/office-search.mjs"            # what people may type into the search, not what they are shown
+MENU, WORDS = "office/office-navigation.mjs", re.compile(r", '[^']*'\](?=,?$)")     # its last column is typed too, the names are shown
 
 
 def _shown():
     for p in sorted(SRC.rglob("*")):
         if p.suffix in (".mjs", ".html", ".py") and "migrations" not in p.parts and not p.as_posix().endswith(TYPED):
             for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
-                yield f"{p.relative_to(SRC)}:{n}", line
+                yield f"{p.relative_to(SRC)}:{n}", WORDS.sub("]", line) if p.as_posix().endswith(MENU) else line
 
 
 def test_no_screen_uses_a_second_name_for_the_same_thing():
