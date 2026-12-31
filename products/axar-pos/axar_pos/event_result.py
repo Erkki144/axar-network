@@ -1,8 +1,8 @@
 """An event's result with the work that was really done for it (#415 W2).
 
-The plan is the newest saved version of the event and never changes here. Only the cost of work is actual: it comes from
-the approved working time that somebody said was for this event. The goods and the other costs stay as they were planned,
-and that is said beside the figure. Nothing is posted; the place's own result keeps the same cost, so the two are not added up.
+The plan is the newest saved version of the event and never changes here. The cost of work comes from the approved working
+time that somebody said was for this event, and the other costs from what was written with a source (``event_costs``). A kind
+of cost that nobody wrote, and the goods, stay as they were planned, and that is said beside the figure. Nothing is posted; the place's own result keeps the same cost, so the two are not added up.
 """
 from __future__ import annotations
 
@@ -10,15 +10,14 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from . import catering_drafts, inventory, people_work_shares
+from . import catering_drafts, event_costs, inventory, people_work_shares
 
 STAGES = ("preparing", "cooking", "packing", "driving", "serving", "cleaning")     # the order of the work
-OTHERS = ("transport", "rental", "packaging", "other", "overhead")
 
 
-def with_labour(estimate: dict, labour: int | None) -> dict:
-    """The estimate's own sums with this cost of work; what cannot be known is None, never nothing."""
-    parts = [estimate["food_cost_cents"], *(estimate["other_costs_cents"][k] for k in OTHERS), labour]
+def with_labour(estimate: dict, labour: int | None, told: dict[str, int] | None = None) -> dict:
+    """The estimate's own sums with this cost of work and the other costs that were told; what cannot be known is None, never nothing."""
+    parts = [estimate["food_cost_cents"], *((told or {}).get(k, estimate["other_costs_cents"][k]) for k in event_costs.KINDS), labour]
     total = None if any(x is None for x in parts) else sum(parts)
     net = estimate["net_cents"]
     left = None if total is None or net is None else net - total
@@ -28,6 +27,7 @@ def with_labour(estimate: dict, labour: int | None) -> dict:
 
 def result(s: Session, who, draft_id: str, now: datetime, settings, *, money: bool) -> dict:
     saved = catering_drafts.detail(s, who, draft_id, None)
+    costs = event_costs.of_event(s, who.tenant_id, draft_id)
     done = people_work_shares.of_event(s, who.tenant_id, draft_id, now, settings)
     sums, estimate = done["totals"], saved["estimate"]
     said = bool(done["crew"])
@@ -43,9 +43,10 @@ def result(s: Session, who, draft_id: str, now: datetime, settings, *, money: bo
            "planned_seconds": plan["seconds"] if plan else None,
            "stages": [{"stage": k, "planned_seconds": hours.get(k), "done_seconds": done["stages"].get(k)}
                       for k in (*STAGES, "") if k in hours or k in done["stages"]],
-           "to_review": done["to_review"],
+           "to_review": done["to_review"], "cost_rows": costs["rows"],
+           "costs": [{"kind": k, "planned_cents": estimate["other_costs_cents"][k], "done_cents": costs["sums"].get(k)} for k in event_costs.KINDS],
            "money": money, "net_cents": estimate["net_cents"], "planned": with_labour(estimate, estimate["other_costs_cents"]["labour"])}
     if money:
-        out.update(actual=with_labour(estimate, cost), pay_missing=said and cost is None,
+        out.update(actual=with_labour(estimate, cost, costs["sums"]), pay_missing=said and cost is None,
                    estimated=bool(sums["estimated_segments"]) or bool(done["to_review"]))
     return out

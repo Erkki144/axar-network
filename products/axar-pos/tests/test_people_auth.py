@@ -70,3 +70,29 @@ def test_an_events_work_shows_its_cost_to_the_owner_alone(world):
         seen=who.get(path); assert seen.status_code==200,seen.text
         assert seen.json()["money"] is False and not {"actual","pay_missing","estimated"} & set(seen.json())
     assert manager("Mujal",there).get(path).status_code==404
+
+
+def test_only_who_runs_the_place_writes_an_events_costs(world):
+    from test_people_work_shares import event
+    from test_event_costs import A, take_back, write
+    from test_event_result import estimate, planned
+    from axar_pos.models import CateringDraft
+    w = world
+    owner = w.admin()
+    event(w.app, "t-a", "ev-rights")
+    planned(w.app, "t-a", "ev-rights", estimate(), 2)
+    with w.app.state.session_factory() as s:
+        here = s.get(CateringDraft, "ev-rights").location_id
+    there = next(i for i in (w.ids[("t-a", "L1")], w.ids[("t-a", "L2")]) if i != here)
+
+    def manager(name, place, pin):
+        sid = w.staff(owner, name, [("manager", place)], pin)
+        got = owner.put(f"/api/v1/admin/staff/{sid}/credentials", {"login": name.lower(), "password": MGR_PW}).json()
+        return w.admin(login=name.lower(), password=MGR_PW, secret=got["totp_secret"])
+    mine, other = manager("Siin", here, "8133"), manager("Mujal", there, "8134")
+    seen = write(mine, "ev-rights", "cost-key-01")
+    assert seen["money"] is False and "actual" not in seen and seen["cost_rows"][0]["by"] == "Siin"
+    write(other, "ev-rights", "cost-key-02", code=404)
+    take_back(other, seen["cost_rows"][0]["entry_id"], code=404)
+    write(owner, "ev-rights", "cost-key-01", code=409)                                    # another person's key is not a second press
+    assert len(owner.get(f"{A}/drafts/ev-rights/result").json()["cost_rows"]) == 1

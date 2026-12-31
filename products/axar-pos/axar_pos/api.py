@@ -3395,7 +3395,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         people_owner(who)
         return people_week.approve_clock(s, who, body, settings.clock)
 
-    from . import event_result, people_work_shares
+    from . import event_costs, event_result, people_work_shares
 
     @app.get("/api/v1/admin/people/work-costs")
     def people_work_costs(date_from: date, who: Who, s: Db, days: Annotated[int, Query(ge=1, le=31)] = 1):
@@ -3410,7 +3410,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """The saved estimate of an event beside the working time that was written for it. The hours are for whoever runs
         the event's place, the cost of work for the owner alone: with one person at work it is that person's pay. Read-only."""
         auth.require_admin(who, catering_drafts.draft(s, who, draft_id).location_id)
+        return event_seen(s, who, draft_id)
+
+    def event_seen(s: Session, who: auth.Principal, draft_id: str) -> dict:
         return event_result.result(s, who, draft_id, settings.clock(), settings, money=who.demo or "owner" in who.roles)
+
+    @app.post("/api/v1/admin/catering/drafts/{draft_id}/costs", status_code=201)
+    def catering_event_cost(draft_id: str, body: event_costs.CostIn, who: Who, s: Db, response: Response):
+        """What the event really cost, with its source. Whoever runs the event's place writes it; the answer is the whole result."""
+        auth.require_admin(who, catering_drafts.draft(s, who, draft_id).location_id)
+        now = settings.clock()
+        if not people_save(s, lambda: event_costs.add(s, who, draft_id, body, now, now.astimezone(ZoneInfo(settings.business_timezone)).date())):
+            response.status_code = 200
+        return event_seen(s, who, draft_id)
+
+    @app.post("/api/v1/admin/catering/costs/{entry_id}/void", status_code=201)
+    def catering_event_cost_void(entry_id: str, body: event_costs.VoidIn, who: Who, s: Db, response: Response):
+        auth.require_admin(who, event_costs.event_of(s, who, entry_id)[1].location_id)
+        now = settings.clock()
+        draft_id, new = people_save(s, lambda: event_costs.void(s, who, entry_id, body, now, now.astimezone(ZoneInfo(settings.business_timezone)).date()))
+        if not new:
+            response.status_code = 200
+        return event_seen(s, who, draft_id)
 
     @app.post("/api/v1/admin/people/work-shares", status_code=201)
     def people_work_share_save(body: people_work_shares.SharesIn, who: Who, s: Db):
