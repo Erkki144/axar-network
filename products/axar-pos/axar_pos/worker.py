@@ -17,6 +17,7 @@ import time
 from sqlalchemy import select
 
 from . import consumers  # noqa: F401  (registers the handlers)
+from . import private_log
 from .config import Settings
 from .db import init_db, make_engine, request_factory
 from .events import CONSUMERS, RunResult, run_consumer
@@ -45,6 +46,7 @@ def main(argv=None) -> None:
     p.add_argument("--interval", type=float, default=2.0)
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
+    private_log.install()
     settings = Settings.from_env()
     init_db(make_engine(settings.admin_database_url or settings.database_url))  # migrations (owner)
     factory = request_factory(make_engine(settings.database_url))

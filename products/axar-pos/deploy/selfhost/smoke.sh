@@ -106,5 +106,12 @@ rm -f axar-kohtvork-root.crt
 # 8 no secret appears in any container log
 if dc logs --no-color 2>&1 | grep -qF -e "$KEY" -e "$OWNERPW" -e "$APPPW"; then bad "a secret appears in logs"; else ok "no secret in logs"; fi
 
+# a row the database refuses is not copied into its log (F208)
+if dc exec -T db psql -U axar_owner -d axar -c "insert into tenants (id, name) values ('Mari Maasikas', null)" >/dev/null 2>&1; then
+  bad "the incomplete row was accepted"
+elif ! dc logs --no-color db 2>&1 | grep -q 'null value in column "name"'; then bad "the refusal is not in the database log"
+elif dc logs --no-color db 2>&1 | grep -q 'Failing row contains'; then bad "the database log holds the refused row"
+else ok "a refused row is not in the database log"; fi
+
 echo "smoke: $pass passed, $fail failed"
 [ "$fail" = 0 ]

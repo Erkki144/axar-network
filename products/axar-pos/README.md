@@ -89,6 +89,9 @@ AXAR_POS_DEMO_IDENTITY=1 AXAR_POS_SEED_DEMO=1 uvicorn axar_pos.main:app --host 1
 
 The server writes its log to standard error: one line per request (`request_id`, route, status, ms; no bodies, tokens
 or PINs) and the program's own messages. `--log-level` applies to it too. To send it elsewhere use uvicorn's `--log-config`; the logger is `axar`.
+Nobody's data is in it (F208): addresses are written without what was searched for, and an error as its kind, place and
+causes, without its own text. PostgreSQL keeps a log of its own: run it with `log_error_verbosity=terse`, as
+`deploy/selfhost/compose.yaml` does.
 
 ## API (v1)
 
