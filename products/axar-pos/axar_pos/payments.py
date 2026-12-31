@@ -135,7 +135,7 @@ def each_owes(order: Order, st: BillState) -> int | None:
     s, n = object_session(order), order.guests
     if order.part_of is not None or not n or n < 2 or st.total <= 0 or st.remaining != st.total:
         return None
-    if len(orders.bills_at(s, order.tenant_id, [order.table_id]).get(order.table_id, [])) > 1:
+    if len(orders.bills_at(s, order.tenant_id, [order.table_id]).get(order.table_id, [])) > 1 or orders.somebody_left(s, order):
         return None
     return -(-st.total // n)
 

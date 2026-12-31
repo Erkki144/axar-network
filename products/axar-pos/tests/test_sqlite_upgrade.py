@@ -1,5 +1,6 @@
 """F73: a till's database made by an older release becomes exactly what a new one is, or the start is refused."""
 import hashlib
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -174,3 +175,34 @@ def test_a_till_of_last_week_gets_the_new_columns_too(tmp_path):
     assert shape(new) != want
     db.migrate(new)
     assert {t: v for t, v in shape(new).items() if v != want[t]} == {}
+
+
+def test_a_guests_bill_from_before_the_upgrade_belongs_to_its_table(tmp_path):
+    """0118: a till that already has guests' bills learns whose company each was; the bill it was split from is known."""
+    new = db.make_engine(f"sqlite:///{tmp_path / 'yesterday.db'}")
+    db.migrate(new)
+    want = shape(new)
+    with new.begin() as c:                          # SQLite cannot drop a column that points at its own table
+        c.exec_driver_sql("DROP INDEX ix_orders_visit_of")
+        c.exec_driver_sql("DROP INDEX ix_orders_merged_into")
+        made = c.exec_driver_sql("SELECT sql FROM sqlite_master WHERE name = 'orders'").scalar_one()
+        before = "\n".join(ln for ln in made.splitlines() if "visit_of" not in ln)
+        before = re.sub(r",\s*\)$", "\n)", before.rstrip())
+        assert before != made
+        rest = [r[0] for r in c.exec_driver_sql("SELECT sql FROM sqlite_master WHERE tbl_name = 'orders' AND type = 'index' AND sql IS NOT NULL")]
+        c.exec_driver_sql("DROP TABLE orders")
+        c.exec_driver_sql(before)
+        for one in rest:
+            c.exec_driver_sql(one)
+        c.exec_driver_sql("INSERT INTO tenants (id, name) VALUES ('t', 'Kohvik')")
+        c.exec_driver_sql("INSERT INTO locations (id, tenant_id, code, name) VALUES (1, 't', 'L1', 'Saal')")
+        c.exec_driver_sql("INSERT INTO dining_tables (id, tenant_id, location_id, code, name, active) VALUES (1, 't', 1, 'A1', 'Laud 1', 1)")
+        for one, of in (("table", None), ("guest", "table")):
+            c.exec_driver_sql("INSERT INTO orders (id, tenant_id, location_id, table_id, status, version, opened_by, created_at, updated_at, part_of) "
+                              "VALUES (?, 't', 1, 1, 'open', 1, 'anna', '2026-03-10 10:00:00.000000', '2026-03-10 10:00:00.000000', ?)", (one, of))
+    assert shape(new) != want
+    db.migrate(new)
+    db.migrate(new)
+    assert shape(new)["orders"] == want["orders"]
+    with new.connect() as c:
+        assert c.exec_driver_sql("SELECT id, visit_of FROM orders ORDER BY id").all() == [("guest", "table"), ("table", None)]

@@ -22,11 +22,12 @@ from sqlalchemy.orm import Session
 
 from .config import Settings
 from .invoice_log import _csv_text, _euro
-from .models import Location, Product, Refund, RefundLine, Register, Sale, SaleGroupProof, SaleGroupReceiptProof, SaleLine
+from .models import DiningTable, Location, Order, Product, Refund, RefundLine, Register, Sale, SaleGroupProof, SaleGroupReceiptProof, SaleLine
 
 MAX_DAYS = 92
 SPLITS = {"product": "Toode", "group": "Müügirühm müügihetkel", "hour": "Tund", "person": "Inimene", "place": "Müügikoht",
           "dining": "Kohapeal või kaasa", "discount": "Soodustus", "vat": "Käibemaksumäär"}
+LIVE = ("open", "partially_paid")
 REASONS = {"STAFF": "Töötaja", "REGULAR": "Püsiklient", "COMPLAINT": "Heastamine", "PROMO": "Kampaania"}
 _ZERO = {"sale_count": 0, "refund_count": 0, "sales_cents": 0, "sales_vat_cents": 0, "refunds_cents": 0,
          "refunds_vat_cents": 0}
@@ -208,6 +209,69 @@ def _totals(s: Session, tenant_id: str, first: date, last: date, places: set[int
     return _finish(row)
 
 
+def _companies(s: Session, tenant_id: str, ids: set[str]) -> list[list]:
+    """The bills of each company at a table: split ones and those put together belong to one. From some of a company's
+    bills it finds the others, also those paid on another day or not paid yet."""
+    found, ask = {}, set(ids)
+    cols = (Order.id, Order.visit_of, Order.merged_into, Order.status, Order.guests, Order.updated_at, Order.sale_id)
+    while ask:
+        some = sorted(ask)
+        ask = set()
+        for i in range(0, len(some), 500):
+            here = some[i:i + 500]
+            for col in (Order.id, Order.visit_of, Order.merged_into):
+                for o in s.execute(select(*cols).where(Order.tenant_id == tenant_id, col.in_(here))):
+                    found[o.id] = o
+                    ask |= {x for x in (o.id, o.visit_of, o.merged_into) if x}
+        ask -= set(some) | set(ids)
+        ids = set(ids) | ask
+    first = {i: i for i in found}
+
+    def of(i: str) -> str:
+        while first[i] != i:
+            i = first[i]
+        return i
+    for o in found.values():
+        for other in (o.visit_of, o.merged_into):
+            if other:
+                first[of(o.id)] = of(other)
+    out: dict[str, list] = {}
+    for o in found.values():
+        out.setdefault(of(o.id), []).append(o)
+    return list(out.values())
+
+
+def _guests(s: Session, tenant_id: str, first: date, last: date, places: set[int] | None) -> dict:
+    """How many people sat at the tables and what one of them spent, before refunds like the average sale. Counting is up
+    to the waiter: money is divided only among the tables where somebody counted, and it is said how many those were.
+
+    A company counts once, on the day and at the place of its first paid bill, when it has paid everything."""
+    seeds = set(s.scalars(select(Order.id).join(Sale, Sale.id == Order.sale_id).join(Register, Register.id == Sale.register_id)
+                          .join(DiningTable, DiningTable.id == Order.table_id)
+                          .where(Order.tenant_id == tenant_id, DiningTable.kind == "table", *_in(Sale, tenant_id, first, last, places))))
+    companies = [c for c in _companies(s, tenant_id, seeds) if not any(o.status in LIVE for o in c)]
+    want, sales = sorted({o.sale_id for c in companies for o in c if o.sale_id}), {}
+    for i in range(0, len(want), 500):
+        for x in s.execute(select(Sale.id, Sale.created_at, Sale.business_date, Sale.total_cents, Register.location_id)
+                           .join(Register, Register.id == Sale.register_id).where(Sale.tenant_id == tenant_id, Sale.id.in_(want[i:i + 500]))):
+            sales[x.id] = x
+    out = {"guests": 0, "counted_tables": 0, "tables": 0, "counted_sales_cents": 0}
+    for c in companies:
+        paid = sorted((sales[o.sale_id] for o in c if o.sale_id), key=lambda x: (x.created_at, x.id))
+        if not first <= paid[0].business_date <= last or (places is not None and paid[0].location_id not in places):
+            continue
+        out["tables"] += 1
+        # Counted anew after somebody had paid and left: the last count is the right one.
+        counted = [o for o in c if o.guests and o.status != "merged"]
+        if counted:
+            closed = max(counted, key=lambda o: (sales[o.sale_id].created_at if o.sale_id else o.updated_at, o.id))
+            out["guests"] += closed.guests
+            out["counted_tables"] += 1
+            out["counted_sales_cents"] += sum(x.total_cents for x in paid)
+    n = out["guests"]
+    return {**out, "per_guest_cents": (2 * out["counted_sales_cents"] + n) // (2 * n) if n else None}
+
+
 def sales_report(s: Session, tenant_id: str, first: date, last: date, settings: Settings,
                  places: set[int] | None, names: dict[str, str]) -> dict:
     tz = ZoneInfo(settings.business_timezone)
@@ -234,6 +298,7 @@ def sales_report(s: Session, tenant_id: str, first: date, last: date, settings: 
         "totals": {**totals, "average_sale_cents":
                    (2 * totals["sales_cents"] + totals["sale_count"]) // (2 * totals["sale_count"])
                    if totals["sale_count"] else None},
+        "guests": _guests(s, tenant_id, first, last, places),
         "by_product": _by_product(s, tenant_id, first, last, places),
         "by_group": _by_group(s, tenant_id, first, last, places),
         "by_hour": [{"hour": h, **_finish(hours[h])} for h in sorted(hours, key=lambda h: (h - starts) % 24)],

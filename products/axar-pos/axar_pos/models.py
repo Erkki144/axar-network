@@ -954,13 +954,16 @@ class Order(Base):
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
     sale_id: Mapped[str | None] = mapped_column(ForeignKey("sales.id"), nullable=True, unique=True)
-    merged_into: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True)
+    merged_into: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True, index=True)
     # Owner 08.12 (käigud): the highest course already called to the kitchen.
     fired_course: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     away: Mapped[bool] = mapped_column(default=False, server_default=text("false"))     # see Sale.away
     # Owner 29.12 (arve jagamine): a guest's own bill at a table points at the table's bill. NULL = the table's
     # bill itself. While any bill of a table is unpaid, exactly one of them is the table's (``orders.hand_over``).
     part_of: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True, index=True)
+    # The bill it was split from at the same table. It stays when that bill is paid first (``part_of`` does not), so
+    # what one company spent can be added up. NULL = the first bill of its company.
+    visit_of: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True, index=True)
     # Owner 30.12: how many sit at the table, on the table's own bill; NULL = nobody counted. No sum depends on it.
     guests: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
