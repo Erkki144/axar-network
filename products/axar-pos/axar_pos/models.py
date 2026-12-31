@@ -954,13 +954,16 @@ class Order(Base):
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
     sale_id: Mapped[str | None] = mapped_column(ForeignKey("sales.id"), nullable=True, unique=True)
-    merged_into: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True)
+    merged_into: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True, index=True)
     # Owner 08.12 (käigud): the highest course already called to the kitchen.
     fired_course: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     away: Mapped[bool] = mapped_column(default=False, server_default=text("false"))     # see Sale.away
     # Owner 29.12 (arve jagamine): a guest's own bill at a table points at the table's bill. NULL = the table's
     # bill itself. While any bill of a table is unpaid, exactly one of them is the table's (``orders.hand_over``).
     part_of: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True, index=True)
+    # The bill it was split from at the same table. It stays when that bill is paid first (``part_of`` does not), so
+    # what one company spent can be added up. NULL = the first bill of its company.
+    visit_of: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True, index=True)
     # Owner 30.12: how many sit at the table, on the table's own bill; NULL = nobody counted. No sum depends on it.
     guests: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
@@ -1836,7 +1839,8 @@ class StockMovement(Base):
     """Append-only. kind: receipt | supplier_return | sale_consumption |
     production_consumption | production_output | invoice_adjustment |
     cogs_adjustment (qty 0, value moved to COGS) | refund_restock | transfer_out |
-    transfer_in | write_off | count_gain | count_loss (#60 S1: expense, not COGS)."""
+    transfer_in | write_off | count_gain | count_loss (#60 S1: expense, not COGS) |
+    event_use (goods of a catering event, and what came back; neither a sale nor a loss)."""
 
     __tablename__ = "stock_movements"
 
@@ -3177,6 +3181,62 @@ class CateringDraftRevision(Base):
     )
 
 
+class CateringCostEntry(Base):
+    """What an event really cost beside work and goods, with its source. Taking back is a row of its own."""
+    __tablename__ = "catering_cost_entries"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    draft_id: Mapped[str] = mapped_column(String(36))
+    kind: Mapped[str] = mapped_column(String(16))
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    cost_date: Mapped[date] = mapped_column(Date)
+    source: Mapped[str] = mapped_column(String(200))
+    reverses_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "draft_id"], ["catering_drafts.tenant_id", "catering_drafts.id"]),
+        ForeignKeyConstraint(["tenant_id", "draft_id", "kind", "reverses_id"],
+                             ["catering_cost_entries.tenant_id", "catering_cost_entries.draft_id", "catering_cost_entries.kind", "catering_cost_entries.id"]),
+        UniqueConstraint("tenant_id", "draft_id", "kind", "id", name="uq_catering_cost_entry"),
+        UniqueConstraint("tenant_id", "reverses_id", name="uq_catering_cost_reversal"),
+        UniqueConstraint("tenant_id", "request_key", name="uq_catering_cost_request"),
+        CheckConstraint("kind IN ('transport','rental','packaging','other','overhead')", name="ck_catering_cost_kind"),
+        CheckConstraint("(reverses_id IS NULL AND amount_cents >= 0) OR (reverses_id IS NOT NULL AND amount_cents <= 0)", name="ck_catering_cost_amount"),
+        Index("ix_catering_cost_entries_event", "tenant_id", "draft_id"),
+    )
+
+
+class CateringGoodsEntry(Base):
+    """Goods an event took from the stock, or (``returns_id``) what of them came back. Its lines are the ``event_use`` movements."""
+    __tablename__ = "catering_goods_entries"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    draft_id: Mapped[str] = mapped_column(String(36))
+    warehouse_id: Mapped[int] = mapped_column(Integer)
+    returns_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    value_cents: Mapped[int] = mapped_column(BigInteger)                 # cost to the event; what came back is negative
+    unpriced_items: Mapped[str] = mapped_column(Text)                    # JSON list: goods whose price nobody knew then
+    happened_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    business_date: Mapped[date] = mapped_column(Date)
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "draft_id"], ["catering_drafts.tenant_id", "catering_drafts.id"]),
+        ForeignKeyConstraint(["tenant_id", "warehouse_id"], ["warehouses.tenant_id", "warehouses.id"]),
+        ForeignKeyConstraint(["tenant_id", "draft_id", "warehouse_id", "returns_id"],
+                             ["catering_goods_entries.tenant_id", "catering_goods_entries.draft_id", "catering_goods_entries.warehouse_id", "catering_goods_entries.id"]),
+        UniqueConstraint("tenant_id", "draft_id", "warehouse_id", "id", name="uq_catering_goods_entry"),
+        UniqueConstraint("tenant_id", "request_key", name="uq_catering_goods_request"),
+        CheckConstraint("(returns_id IS NULL AND value_cents >= 0) OR (returns_id IS NOT NULL AND value_cents <= 0)", name="ck_catering_goods_value"),
+        Index("ix_catering_goods_entries_event", "tenant_id", "draft_id"),
+    )
+
+
 class CateringMenuRevision(Base):
     """One version of a named catering menu; the newest one is in use. No price list, stock or money."""
     __tablename__ = "catering_menu_revisions"
@@ -3253,7 +3313,7 @@ class CateringOfferMark(Base):
     )
 
 
-APPEND_ONLY = (PeopleWorkShareRevision, PeopleWorkShare, CateringOfferRevision, CateringOfferMark, CateringMenuRevision, CateringDraft, CateringDraftRevision, SafeDeviationEvent, SafePublication, SafeObservation, SafeDocument, SafeFormRevision, PeopleAccessTemplateRevision, PeopleAccessRevision, StockOpeningIntent, StockOpeningDecision, PeopleContractRevision, PeopleContractAcknowledgment, PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
+APPEND_ONLY = (CateringGoodsEntry, CateringCostEntry, PeopleWorkShareRevision, PeopleWorkShare, CateringOfferRevision, CateringOfferMark, CateringMenuRevision, CateringDraft, CateringDraftRevision, SafeDeviationEvent, SafePublication, SafeObservation, SafeDocument, SafeFormRevision, PeopleAccessTemplateRevision, PeopleAccessRevision, StockOpeningIntent, StockOpeningDecision, PeopleContractRevision, PeopleContractAcknowledgment, PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, BankLineDecision, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
                PriceVariance, LateCostShare, PermissionSnapshot, MenuPublication, MenuDeviceAck, SaleGroupReceiptProof, SaleGroupProof)

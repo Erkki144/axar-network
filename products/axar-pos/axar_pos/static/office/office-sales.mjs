@@ -81,6 +81,8 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     fig('vat', 'sh käibemaks', formatEuro(t.net_vat_cents));
     fig('count', 'Müüke', String(t.sale_count));
     if (t.average_sale_cents != null) fig('average', 'Keskmine müük', formatEuro(t.average_sale_cents));
+    const g = rep.guests;
+    if (g.counted_tables) { fig('guests', 'Külalisi laudades', String(g.guests)); fig('per-guest', 'Müük külalise kohta', formatEuro(g.per_guest_cents)); }
     if (t.refund_count) fig('refunds', 'Tagastusi', `${t.refund_count} (${formatEuro(-t.refunds_cents)})`);
     if (rep.discounts.totals.net_cents) fig('discounts', 'Soodustusi antud', formatEuro(rep.discounts.totals.net_cents));
     const splits = el('div', 'day-nav'); splits.setAttribute('role', 'group'); splits.setAttribute('aria-label', 'Jaotus');
@@ -100,7 +102,9 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     }
     const at = el('p', 'muted', `Seis kell ${clock(new Date().toISOString())}.`); at.id = 'sales-at';
     const now = el('div', 'sales-now'); now.append(at, button('Laadi CSV', 'secondary-btn', 'sales-csv', download));
-    out.replaceChildren(dl, compared(rep), now, splits, holder);
+    const some = el('p', 'muted', `Külalised on loetud ${g.counted_tables} lauas ${g.tables}-st. Müük külalise kohta on arvutatud ainult nende järgi.`);
+    some.id = 'sales-guests-some';
+    out.replaceChildren(dl, ...(g.counted_tables && g.counted_tables < g.tables ? [some] : []), compared(rep), now, splits, holder);
     show(st.split);
   }
 

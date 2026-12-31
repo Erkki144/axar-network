@@ -20,6 +20,7 @@ import { createPlacesOffice } from './office-places.mjs';
 import { createTablesOffice } from './office-tables.mjs';
 import { createReceivablesOffice } from './office-receivables.mjs';
 import { createLossesOffice } from './office-losses.mjs';
+import { createMonthOffice } from './office-month.mjs';
 import { createOpenBillsOffice } from './office-open-bills.mjs';
 import { createMarginsOffice } from './office-margins.mjs';
 import { createDiscountsOffice } from './office-discounts.mjs';
@@ -40,12 +41,14 @@ import { OFFICE_VIEWS as TABS, officeGroup, officeLabel } from './office-navigat
 
 const STATUS_ET = { ok: 'Korras', warning: 'Ootel', fail: 'VIGA' };
 // Names, groups and their order: office-navigation.mjs.
-const COMPANY_TABS = ['staff', 'devices', 'settings', 'receivables'];        // refused to the manager of one place (F117, F127)
+const COMPANY_TABS = ['staff', 'devices', 'settings', 'receivables', 'month'];        // refused to the manager of one place (F117, F127)
 // Per-viewer convenience only: the office reopens on the tab last used. Never data.
 const TAB_KEY = 'axar.office.tab';
 function recalled() {
   try { const t = localStorage.getItem(TAB_KEY); return TABS.some(([k]) => k === t) ? t : 'today'; } catch { return 'today'; }
 }
+/** Signed out: the next person at this computer starts from the first view. */
+export function forgetTab() { try { localStorage.removeItem(TAB_KEY); } catch { /* private mode: nothing was kept */ } }
 function remember(tab) { try { localStorage.setItem(TAB_KEY, tab); } catch { /* private mode: fine */ } }
 const SAID_ET = { restock: 'kassas „Tagasi lattu“', waste: 'kassas „Maha kanda“' };
 const DISCOUNT_ET = { STAFF: 'töötaja', REGULAR: 'püsiklient', COMPLAINT: 'heastamine', PROMO: 'kampaania', OTHER: 'muu' };
@@ -53,7 +56,7 @@ const SOLD_AS_ET = { recipe: 'keskuses müüdud retseptitootena', item: 'keskuse
 const ENTRY_ET = { sale: 'Müük', refund: 'Tagastus', drawer_open: 'Vahetuse avamine', cash_move: 'Sularaha liikumine', drawer_close: 'Vahetuse sulgemine' };
 const DRAWER_CASH_ET = { drawer_open: 'algraha', cash_move: 'summa', drawer_close: 'loetud raha' };
 
-export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, stockPanel, recipePanel, openStock = () => {}, me = () => null, rendered = () => {}, at = () => {} }) {
+export function createOffice({ api, el, stateBox, announce, ApiError, authMode, tenantId, stockPanel, recipePanel, openStock = () => {}, openPurchases = () => {}, me = () => null, rendered = () => {}, at = () => {} }) {
   const st = { tab: recalled(), token: null, report: null, trace: null, busy: false };
   let root = null;
   const drafts = createDrafts(el);
@@ -90,6 +93,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const openBillsUi = createOpenBillsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e) });
   const lossesUi = createLossesOffice({ call: (...a) => call(...a), el, stateBox, button, field,
     errText: (e) => errText(e), openInvoice: (number) => go('invoices', { receipt: number }) });
+  const monthUi = createMonthOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field, errText: (e) => errText(e),
+    openPurchases, go: (tab, look) => go(tab, look) });
   const marginsUi = createMarginsOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e), openProduct: (id) => go('catalog', { product: id }) });
   const discountsUi = createDiscountsOffice({ call: (...a) => call(...a), wholeCompany: () => me()?.whole_company !== false, el, stateBox, announce, button, field,
@@ -103,8 +108,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     openCosts:(series=null,day=null)=>{st.teamWork=series?{series,day}:null;st.tab='people-costs';remember(st.tab);render(root);},canPlan:()=>me()?.demo||me()?.roles?.includes('owner')});
   const peopleCostsUi = createPeopleCostsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e),canClock:()=>!me()?.demo&&me()?.roles?.includes('owner'),canContracts:()=>!me()?.demo&&me()?.roles?.includes('owner') });
   const safeUi=createSafeOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
-  const intelligenceUi = createIntelligenceOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
-  const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock, go: (tab, look) => go(tab, look),
+  const intelligenceUi = createIntelligenceOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText,signedIn:()=>!needsLogin()});
+  const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock, go: (tab, look) => go(tab, look), session: () => st.token,
     canSeePeople: () => me()?.demo === true || me()?.roles?.includes("owner"),
     errText: (e) => errText(e),
     open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } if (tab === 'intelligence') st.intelligenceTool=day; if (tab === 'people-costs') st.peopleSection=day; st.tab = tab; remember(tab); render(root); } });
@@ -155,6 +160,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     else if (st.tab === 'invoices') await (receipt ? invoicesUi.find(body, receipt) : invoicesUi.render(body));
     else if (st.tab === 'receivables') await receivablesUi.render(body);
     else if (st.tab === 'open-bills') await openBillsUi.render(body);
+    else if (st.tab === 'month') await monthUi.render(body);
     else if (st.tab === 'losses') await lossesUi.render(body);
     else if (st.tab === 'log') await renderLog(body);
     else if (st.tab === 'settings') await renderSettings(body);
@@ -744,8 +750,9 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   }
 
   // What others change (office-live.mjs): a view that is only read can read itself again.
+  const waiting = { catering: cateringUi, combos: combosUi, discounts: discountsUi, intelligence: intelligenceUi };      // a form there waits by itself
   const reading = { today: todayUi, sales: salesUi, 'open-bills': openBillsUi };
   const live = { tab: () => st.tab, reads: () => Boolean(reading[st.tab]) && !needsLogin(), redraw: () => render(root),
     reread: () => { const body = root?.querySelector('#office-body'); return body ? reading[st.tab]?.reread(body) : null; } };
-  return { render, views, can, unfinished: (tab) => tab === 'catering' && cateringUi.unfinished(), choose, forget, ...live, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
+  return { render, views, can, unfinished: (tab) => Boolean((tab === 'catalog' ? catalogUi : waiting[tab])?.unfinished()), keeps: () => st.tab in waiting, choose, forget, ...live, refresh: () => (root && st.tab === 'quarantine' ? render(root) : null) };
 }

@@ -27,6 +27,8 @@ def two_tables(p):
     expect(p.locator("#table-grid .table-card").first).to_be_visible()
     expect(p.locator("#open-bills")).to_be_hidden()                                       # nothing is open: no button
     open_table(p, "Laud 01", ["Päevasupp", "Kohv"])
+    if p.viewport_size["width"] <= 640:
+        p.click("#table-others")                                                         # a phone shows the chosen table alone
     open_table(p, "Laud 02", ["Kohv"])
 
 

@@ -557,8 +557,8 @@ function openComboDialog(x, parts) {
       const box = el('div', 'combo-part'); box.setAttribute('role', 'group'); box.setAttribute('aria-label', p.name || 'Vali üks');
       const list = el('div', 'variant-list');
       for (const y of p.products) {
-        const b = el('button', 'variant-option'); b.type = 'button'; b.dataset.choice = String(y.id); b.disabled = Boolean(y.sold_out);
-        b.append(el('span', 'variant-name', y.name), el('span', 'variant-price', y.sold_out ? 'OTSAS' : leftText(y)));
+        const b = el('button', 'variant-option'); b.type = 'button'; b.dataset.choice = String(y.id); b.dataset.of = String(y.id);
+        b.append(el('span', 'variant-name', y.name), el('span', 'variant-price')); paintChoice(y, b);
         b.addEventListener('click', () => { chosen[i] = y.id; if (asked === 1) put(); else draw.forEach((d) => d()); });
         draw.push(() => { b.classList.toggle('chosen', chosen[i] === y.id); b.setAttribute('aria-pressed', String(chosen[i] === y.id)); add.disabled = chosen.includes(null); });
         list.append(b);
@@ -1352,15 +1352,22 @@ function openFreeAmountDialog(p) {
 
 // Owner 08.12: "Latte" → which one? (forced choice; the server never sells the base itself)
 function variantsOf(p) { return S.products.filter((x) => x.variant_of_id === p.id); }
+/** One button of a window of choices. The window may stand open when a product is marked sold out, here or at another till. */
+function paintChoice(p, b) {
+  const price = b.querySelector('.variant-price');
+  if (b.dataset.choice) { b.disabled = Boolean(p.sold_out); price.textContent = p.sold_out ? 'OTSAS' : leftText(p); return; }
+  b.disabled = Boolean(p.sold_out) && !S.markSoldOut;       // in "Märgi otsas" mode a tap toggles it
+  price.textContent = p.sold_out ? `OTSAS · ${formatEuro(p.price_cents)}` : formatEuro(p.price_cents);
+}
+const paintChoices = (p) => document.querySelectorAll(`#modal .variant-option[data-of="${p.id}"]`).forEach((b) => paintChoice(p, b));
 function openVariantDialog(p) {
   openModal((c) => {
     const title = el('h2', null, p.name); title.id = 'dialog-title';
     const list = el('div', 'variant-list'); list.setAttribute('role', 'group'); list.setAttribute('aria-label', `${p.name}: vali`);
     for (const v of variantsOf(p)) {
-      const b = el('button', 'variant-option', null); b.type = 'button'; b.dataset.variant = v.variant_label || v.name;
-      b.append(el('span', 'variant-name', v.variant_label || v.name), el('span', 'variant-price', v.sold_out ? `OTSAS · ${formatEuro(v.price_cents)}` : formatEuro(v.price_cents)));
+      const b = el('button', 'variant-option', null); b.type = 'button'; b.dataset.variant = v.variant_label || v.name; b.dataset.of = String(v.id);
+      b.append(el('span', 'variant-name', v.variant_label || v.name), el('span', 'variant-price')); paintChoice(v, b);
       if (leftText(v)) b.append(el('span', 'variant-left', leftText(v)));
-      b.disabled = Boolean(v.sold_out) && !S.markSoldOut;   // in "Märgi otsas" mode a tap toggles it
       b.addEventListener('click', () => { closeModal(); if (S.markSoldOut) toggleSoldOut(v); else addProduct(v.id); });
       list.append(b);
     }
@@ -2253,7 +2260,7 @@ function paintCombo(x, b = document.querySelector(`#product-grid .product[data-c
 /** Price text, sold-out badge and label of one product tile. */
 function paintProduct(p, b = null) {
   if (!b) {
-    document.querySelectorAll(`#product-grid .product[data-product="${p.id}"]`).forEach(tile => paintProduct(p, tile));
+    document.querySelectorAll(`#product-grid .product[data-product="${p.id}"]`).forEach(tile => paintProduct(p, tile)); paintChoices(p);
     for (const x of S.combos) if (x.parts.some((part) => part.products.includes(p.id))) paintCombo(x);
     return;
   }
@@ -2276,6 +2283,7 @@ async function refreshSoldOut() {
     S.menuProblem = 'Menüüd ei saanud laadida. Proovi uuesti.';
     whenReleased(redrawMenu); return;
   }
+  S.products.forEach(paintChoices);
   if (S.menu || S.menuProblem || hadMenuProblem) whenReleased(redrawMenu);
   else S.products.forEach((p) => paintProduct(p));
   cartChanged();          // loadProducts dropped the quote: ask the server again (else Pay stays disabled)
@@ -2339,7 +2347,11 @@ function renderTables() {
   const section = el('section');
   const msg = el('div', 'order-message'); msg.id = 'order-message'; msg.setAttribute('role', 'status');
   const grid = el('div', 'table-grid'); grid.id = 'table-grid';
-  section.append(msg, tableJump(), openBillsButton(), grid);
+  // A phone has no room for the plan and the menu at once: with a table chosen only that table stands above the menu.
+  const others = el('button', 'secondary-btn table-others'); others.type = 'button'; others.id = 'table-others';
+  others.addEventListener('click', () => { S.wholeRoom = true; drawTables(); pressOver().then(() => $('table-grid')?.querySelector('button')?.focus()); });
+  S.wholeRoom = true;                                      // „Lauad“ always begins with the room
+  section.append(msg, tableJump(), openBillsButton(), grid, others);
   root.append(section);
   renderTableGrid();
   renderProductGrid(root);
@@ -2410,6 +2422,9 @@ function renderTableGrid() {
   const jump = $('table-jump'); if (jump) jump.hidden = S.tables.length < MANY_TABLES;
   const grid = $('table-grid');
   if (!grid) return;
+  const others = $('table-others'), done = S.tables.filter((t) => t.id !== S.tableId && t.open_order?.state === 'ready').length;
+  others.textContent = `Teised lauad${done ? ` · ${done} valmis` : ''}`; others.classList.toggle('has-ready', done > 0);
+  grid.parentElement.classList.toggle('one-table', Boolean(S.tableId) && !S.wholeRoom);
   grid.replaceChildren();
   if (S.tablesError) grid.append(stateBox('error', `Laudu ei saanud serverist laadida: ${S.tablesError}`));
   // Owner 09.12 (saalikaart): placed tables stand where the office put them; the rest follow.
@@ -2574,9 +2589,10 @@ const selectTable = (id) => openAtTable(id, () => api(`/api/v1/tables/${id}/orde
 function openAtTable(id, read) {
   if (paymentLocked()) { announce('Pooleli makse: lõpeta see enne laua vahetamist.'); return; }
   const gen = ++S.orderGen; // drop edits queued for the previous bill
-  S.tableId = id; S.order = null; S.kitchenPending = null; S.orderMsg = { text: '', cls: '' };
+  S.tableId = id; S.order = null; S.kitchenPending = null; S.orderMsg = { text: '', cls: '' }; S.wholeRoom = false;
   saveView();
   refreshTableView();
+  if (matchMedia('(max-width: 640px)').matches) scrollTo(0, 0);      // the plan has shrunk: the table and the menu are in view
   S.orderQueue = S.orderQueue.then(async () => {
     if (gen !== S.orderGen) return;
     try {
@@ -2705,7 +2721,9 @@ function renderKitchen() {
   kitchens.setAttribute('aria-label', 'Köök'); kitchens.hidden = true;
   const book = el('button', 'secondary-btn', 'Retseptid ja üritused'); book.type = 'button'; book.id = 'dish-book'; book.addEventListener('click', () => dishes.showBook());
   const tools = el('div', 'kds-tools'); tools.append(filter, book);
-  root.append(kitchens, tools, grid);
+  const near = el('div', 'kds-events'); near.id = 'kds-events'; near.setAttribute('role', 'group'); near.setAttribute('aria-label', 'Lähemad üritused');
+  root.append(kitchens, tools, near, grid);
+  dishes.showNear(near);
   renderTicketGrid();
   dishes.load().then(drawTickets).catch(() => { /* the button says it when it is pressed */ });
   loadTimers();
@@ -3018,7 +3036,7 @@ async function poll() {
   S.pollBusy = true;
   try {
     if (S.mode === 'tables') await refreshTables();
-    else if (S.mode === 'kitchen') await loadTickets();
+    else if (S.mode === 'kitchen') { dishes.nearAgain($('kds-events')); await loadTickets(); }
     else if (S.mode === 'pickup') await loadPickup();
   } finally { S.pollBusy = false; }
 }
@@ -5065,14 +5083,14 @@ async function showPinLogin(note = '') {
 function sessionLost() {
   if (!AUTH.session) return;
   stopLive(); BOOT.run++; BOOT.ready = false; loadOk();
-  AUTH.session = null; AUTH.me = null; writeStore(sessionStorage, SS_SESSION, null);
+  AUTH.session = null; AUTH.me = null; writeStore(sessionStorage, SS_SESSION, null); dishes.forget();
   showPinLogin('Sessioon lõppes (lukustus või aegumine). Logi uuesti sisse – pooleli tehing jätkub sama võtmega.');
 }
 
 async function lockTill() {
   stopLive(); BOOT.run++; BOOT.ready = false; loadOk();
   try { await api('/api/v1/auth/logout', { method: 'POST' }); } catch { /* the session ends anyway */ }
-  AUTH.session = null; AUTH.me = null; writeStore(sessionStorage, SS_SESSION, null);
+  AUTH.session = null; AUTH.me = null; writeStore(sessionStorage, SS_SESSION, null); dishes.forget();
   await showPinLogin();
 }
 

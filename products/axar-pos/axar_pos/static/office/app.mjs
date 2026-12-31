@@ -13,7 +13,7 @@ import { createMenu } from './menu.mjs';
 import { officeGroup } from './office-navigation.mjs';
 import { createSearch } from './office-search.mjs';
 import { createLive } from './office-live.mjs';
-import { createOffice } from './office.mjs';
+import { createOffice, forgetTab } from './office.mjs';
 import { press } from './once.mjs';
 import { forgetLists } from './lists.mjs';
 import { sayDays, setZone } from '../one/dates.mjs';
@@ -112,6 +112,7 @@ const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, who
   at: (tab, id, label) => saidAt('inventory', tab, id, label) });
 const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
   openStock: (look) => { toInventory('stock', look); },
+  openPurchases: () => toInventory('invoices'),
   recipePanel: (...a) => inventoryUi.recipePanel(...a),
   at: (tab, id, label, instead) => saidAt('office', tab, id, label, instead),
   rendered: () => live.clear(),
@@ -186,7 +187,7 @@ async function signedIn() {
   S.me = data;
   // Signed out by time: the same person finds the unsaved work again. Anybody else finds nothing of it.
   const person = `${data.tenant_id}/${data.staff_id}`;
-  if (S.person !== person) { if (S.person) address.clear(); forgetPerson(); S.cursor = null; }        // another company counts its changes from another number
+  if (S.person !== person) { if (S.person) { address.clear(); forgetTab(); } forgetPerson(); S.cursor = null; }        // another company counts its changes from another number
   S.person = person;
   $('office-search-box').hidden = false; menu.show(true); $('office-print').hidden = false; $('office-logout').hidden = false;
   const who = $('office-who'); who.hidden = false; who.textContent = `${data.display_name || data.staff_id || ''} · ${data.tenant_name || data.tenant_id || ''}`;
@@ -209,7 +210,7 @@ function signedOut(message) {
 async function logout(message) {
   const token = S.token;
   if (token) await api('/api/v1/auth/logout', { method: 'POST' }).catch(() => {});
-  S.person = null; forgetPerson(); address.clear();
+  S.person = null; forgetTab(); forgetPerson(); address.clear();
   signedOut(message || 'Oled välja logitud.');
 }
 

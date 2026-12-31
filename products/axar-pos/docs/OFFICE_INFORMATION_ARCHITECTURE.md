@@ -29,3 +29,16 @@ SAFE (#33) becomes a separate accessible **Enesekontroll** domain only after its
 ## First slice
 
 The actual Office menu previously put people beside physical equipment and both sales and inventory used “Arved”; the global search lacked work/roster aliases. This slice separates Personal, distinguishes invoice/shift labels, adds work-intent and group search, and retains existing tab IDs and offered-view checks. Search also opens the actual week, working-time, wage-term, portal and day-confirmation sections with heading focus; an authenticated owner can locate the contracts section by “tööleping”. The location manager does not gain access to owner-only cost/contract pages through search. Subsequent slices must further separate the large People page, unify operational scope/date where appropriate, and verify all cross-domain data transitions. This is not a claim that the whole UI or integration has been validated.
+
+## The way back (#415 N2, 31.12)
+
+- Back and Forward bring the page to the height where that step was left (`address.mjs`, memory of the open page only). A new view starts from its top. The page is never moved once the person has touched it.
+- A combo, a discount and a product group half written wait as they are, one per record (`createKeptForms` in `fill.mjs`); the menu says "pooleli", the form says that it is not saved, "Alusta uuesti" gives it up. A new form of this kind takes the same helper.
+- Signing out, or another person signing in, starts a new office: nothing unsaved is carried over.
+- Not covered yet: a reload loses unsaved work; the AI paper-receiving wizard loses what was typed when its view is left.
+
+## The day of an event, and who signs in next (#415, 31.12)
+
+- From its day on, what an event really took (hours, goods, bills) stands right under its name; before it, after the menu and the planned costs. It used to be the last thing inside the price panel, which scrolls by itself on a computer: nobody saw it without looking for it.
+- Whoever runs the place writes goods and bills, and divides the working time of the shifts worked there (owner's decision 31.12): beside the event, three presses for a whole shift. The server sends them no pay and no cost (`GET /people/work-hours`); shifts, events and work of another place are not found, a part that the owner gave elsewhere is only a length, and such a shift is changed by the owner alone. Who may not see the team of a place may not divide its shifts. The owner divides them in „Tööaeg ja töötasu“, with the cost.
+- After signing out the next person starts from the first view, not from the last person's.

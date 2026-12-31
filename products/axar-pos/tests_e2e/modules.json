@@ -13,8 +13,11 @@
   "offline": "Offline: piirang, krahh, korduskatse, karantiin, sünkroon"
  },
  "files": {
+  "test_accounting_month_ui.py": ["kontor", "finantsid", "ladu"],
   "test_browser_parts.py": ["kassa"],
   "test_catering_address_ui.py": ["kontor"],
+  "test_way_back_ui.py": ["kontor"],
+  "test_paper_receiving_kept_ui.py": ["kontor","ladu"],
   "test_catering_kept_ui.py": ["kontor","ladu"],
   "test_catering_offer_ui.py": ["kontor","ladu","retseptuur","finantsid"],
   "test_print_ui.py": ["kontor","ladu"],
@@ -45,6 +48,8 @@
   "test_people_portal_ui.py": ["kontor","tootajad","oigused"],
   "test_people_ux_quality.py": ["kontor","tootajad","oigused","finantsid"],
   "test_people_costs_ui.py": ["kontor","tootajad","finantsid","oigused"],
+  "test_catering_work_plan_ui.py": ["kontor"],
+  "test_event_goods_ui.py": ["kontor","ladu","tootajad","finantsid"],
   "test_event_result_ui.py": ["kontor","tootajad","finantsid"],
   "test_people_shares_ui.py": ["kontor","tootajad","finantsid"],
   "test_people_week_ui.py": ["kassa","kontor","tootajad","finantsid","oigused"],
@@ -320,6 +325,7 @@
    "finantsid"
   ],
   "test_edge_login_ui.py": ["offline", "tootajad"],
+  "test_edge_encryption_ui.py": ["offline", "tootajad"],
   "test_edge_setup_ui.py": ["offline", "tootajad"],
   "test_offline_banner.py": [
    "offline"
@@ -334,6 +340,7 @@
    "kontor",
    "kassa"
   ],
+  "test_role_journeys_ui.py": ["oigused", "kassa", "retseptuur"],
   "test_server_auth.py": [
    "tootajad",
    "oigused",

@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from playwright.sync_api import expect
 from conftest import HEADERS
+from held import has_come
 from test_inventory_ui import page  # noqa:F401
 
 MGR = {**HEADERS, "X-Role": "manager"}
@@ -63,7 +64,7 @@ def test_catering_menu_builder_recalculates_ingredients_and_margin(page):
     page.route("**/catering/preview",slow)
     page.fill("#catering-guests","40")
     page.wait_for_function("()=>document.querySelector('#catering-calc').textContent==='Arvutan…'")
-    page.wait_for_timeout(500)
+    has_come(page,held)
     page.fill("#catering-guests","60")
     expect(out).to_contain_text("Vaja 12 kg")
     assert len(held)==1

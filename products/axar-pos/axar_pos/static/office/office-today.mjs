@@ -1,15 +1,20 @@
+import { offerPill } from './catering-offer.mjs';
 import { officeLabel } from './office-navigation.mjs';
 // AXAR ONE — office: the first page. How today goes, what waits for a person, what is sold out.
 //
 // Read only: every number comes from the server and every row that waits opens the view where it is
 // decided. Today is compared with the same weekday a week earlier up to the same time of day.
-import { clock, day, longDay } from '../one/dates.mjs';
+import { clock, day, longDay, shortDay } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 
-export function createTodayOffice({ call, el, stateBox, button, errText, open, openStock, go, canSeePeople = () => false }) {
+const EVENT_DAYS = 7;                              // how far ahead the first page looks for catering
+const EVENT_ROWS = 5;
+
+export function createTodayOffice({ call, el, stateBox, button, errText, open, openStock, go, canSeePeople = () => false, session = () => null }) {
   const signed = (cents) => `${cents > 0 ? '+' : ''}${formatEuro(cents)}`;
   const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
   let asked = 0;                                   // only the answer to the last question is shown
+  let near = null;                                 // the events on the page: the same rows stay when it is read again, so a press is not lost
 
   async function render(body) {
     const mine = ++asked;
@@ -48,6 +53,9 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
       figures(d), el('h2', 'today-title', 'Ootab sind'), waiting(d.waiting));
     if (d.sold_out.length) body.append(el('h2', 'today-title', 'Otsas'), soldOut(d));
     if (d.places.length > 1) body.append(el('h2', 'today-title', 'Kohad'), places(d));
+    if (near?.of !== session()) { near = { of: session(), box: el('section'), text: '' }; near.box.id = 'today-events'; }    // the next person at this computer never sees the last one's events
+    body.append(near.box);                         // last: when it arrives, nothing above it moves
+    loadEvents(near, d);
   }
 
   function figures(d) {
@@ -89,6 +97,41 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
       const li = el('li'); li.append(b); list.append(li);
     }
     return list;
+  }
+
+  /** Catering of the coming days: who has none sees nothing. It is asked apart, so the day's money never waits for it. */
+  async function loadEvents(it, d) {
+    const box = it.box; const mine = it.turn = (it.turn || 0) + 1;
+    try {
+      const { data } = await call('/api/v1/inventory/catering/drafts?when=upcoming&limit=50');
+      if (mine !== it.turn || it !== near) return;
+      const last = new Date(`${d.business_date}T12:00:00Z`); last.setUTCDate(last.getUTCDate() + EVENT_DAYS);
+      const rows = data.filter((x) => x.event_date <= last.toISOString().slice(0, 10));
+      const text = JSON.stringify([d.business_date, d.places.map((p) => p.name), rows]);
+      if (text === it.text) return;
+      const at = box.contains(document.activeElement) ? document.activeElement.id : null;
+      drawEvents(box, d, rows); it.text = text;
+      if (at) document.getElementById(at)?.focus({ preventScroll: true });
+    } catch (e) {
+      if (mine !== it.turn || it !== near || it.text) return;    // what was read before stays
+      box.replaceChildren(el('h2', 'today-title', 'Lähemad sündmused'), stateBox('error', `Sündmusi ei saanud laadida: ${errText(e)}`),
+        button('Proovi uuesti', 'secondary-btn', 'today-events-again', () => { box.replaceChildren(); loadEvents(it, d); }));
+    }
+  }
+
+  function drawEvents(box, d, rows) {
+    if (!rows.length) { box.replaceChildren(); return; }
+    const list = el('ul', 'cat-list'); list.id = 'today-events-list';
+    for (const x of rows.slice(0, EVENT_ROWS)) {
+      const b = button('', 'cat-open today-event', `today-event-${x.draft_id}`, () => go('catering', { event: x.draft_id }));
+      const place = d.places.length > 1 ? d.places.find((p) => p.location_id === x.location_id)?.name : null;
+      const what = el('span'); what.append(el('strong', null, x.title), el('small', null, [`${x.guests} külalist`, x.offer?.client, place].filter(Boolean).join(' · ')));
+      b.append(el('span', 'today-event-day', x.event_date === d.business_date ? 'Täna' : shortDay(x.event_date)), what,
+        x.offer ? offerPill(el, x.offer) : el('span', 'muted', 'Pakkumist ei ole'));
+      const li = el('li'); li.append(b); list.append(li);
+    }
+    box.replaceChildren(el('h2', 'today-title', 'Lähemad sündmused'), list);
+    if (rows.length > EVENT_ROWS) box.append(button(`Kõik sündmused · veel ${rows.length - EVENT_ROWS}`, 'link-btn', 'today-events-all', () => open('catering')));
   }
 
   function soldOut(d) {

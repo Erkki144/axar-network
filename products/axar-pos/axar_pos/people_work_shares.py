@@ -1,6 +1,8 @@
 """The working time of a shift divided between what it was for, kept version by version (#415 W1).
 
-The calculation is ``work_allocation``. Owner only, as every other view of pay. Nothing here changes a shift, a rate,
+The calculation is ``work_allocation``. The owner sees it all. Whoever runs a place divides the shifts that were worked there
+between the events and the work of that place (owner's decision 31.12): ``scope`` is their places, None is every place. They get
+no pay and no cost, and of what went to another place only its length. Nothing here changes a shift, a rate,
 a day's result or a payroll; the sums of a period are the same ones that the day's result takes from the working time.
 """
 from __future__ import annotations
@@ -64,32 +66,56 @@ def out(s: Session, r: Revision) -> dict:
             "shares": [_plain(x) for x in _lines(s, r.tenant_id, [r.id]).get(r.id, [])]}
 
 
-def save(s: Session, tenant: str, body: SharesIn, actor: str, now: datetime) -> Revision:
+def _event_places(s: Session, tenant: str, drafts: set[str]) -> dict[str, int]:
+    return dict(s.execute(select(CateringDraft.id, CateringDraft.location_id)
+                          .where(CateringDraft.tenant_id == tenant, CateringDraft.id.in_(drafts))).all())
+
+
+def _outside(x: Line, scope: set[int] | None, event_places: dict[str, int]) -> bool:
+    return scope is not None and (event_places.get(x.draft_id) if x.draft_id else x.location_id) not in scope
+
+
+def _reachable(s: Session, tenant: str, series: str, scope: set[int] | None):
+    """The shift as it stands now. One worked at another place is not there for whoever runs this one."""
+    work = next((r for r in pa.latest_work(s, tenant, kind="attendance") if r.series_id == series), None)
+    if work is None or (scope is not None and work.location_id not in scope):
+        raise services.NotFound("work series not found")
+    return work
+
+
+def save(s: Session, tenant: str, body: SharesIn, actor: str, now: datetime, scope: set[int] | None = None) -> Revision:
     pa.storable(body)
+    work = _reachable(s, tenant, body.series_id, scope)
     old = pa._replay(s, tenant, Revision, body)
     if old is not None:
         return old
-    work = next((r for r in pa.latest_work(s, tenant, kind="attendance") if r.series_id == body.series_id), None)
-    if work is None:
-        raise services.NotFound("work series not found")
     pa._staff(s, tenant, work.staff_id, active=False, lock="work")      # a correction of the same person's time waits, and we for it
     old = pa._replay(s, tenant, Revision, body)
     if old is not None:
         return old
     s.expire_all()
-    work = next(r for r in pa.latest_work(s, tenant, staff_id=work.staff_id, kind="attendance") if r.series_id == body.series_id)
+    work = _reachable(s, tenant, body.series_id, scope)                 # a correction may have moved it to another place meanwhile
     prev = _latest(s, tenant, [body.series_id]).get(body.series_id)
     if work.revision != body.work_revision or body.expected_revision != (prev.revision if prev else 0):
         raise services.Conflict("work changed; refresh before saving")
     if work.status == "cancelled":
         raise services.Conflict("cancelled work is not divided")
+    if prev and scope is not None:
+        lines = _lines(s, tenant, [prev.id]).get(prev.id, [])
+        there = _event_places(s, tenant, {x.draft_id for x in lines if x.draft_id})
+        if any(_outside(x, scope, there) for x in lines):
+            raise services.Forbidden("a part of this shift is for another place")
     for x in body.shares:
         if (x.kind == "event") != (x.draft_id is not None) or (x.kind == "event") == (x.location_id is not None):
             pa._bad("an event is named by the event and other work by the place")
         if x.location_id is not None:
+            if scope is not None and x.location_id not in scope:
+                raise services.NotFound("location not found")
             pa._location(s, tenant, x.location_id)
-        elif s.scalar(select(CateringDraft.id).where(CateringDraft.tenant_id == tenant, CateringDraft.id == x.draft_id)) is None:
-            raise services.NotFound("event not found")
+        else:
+            place = _event_places(s, tenant, {x.draft_id}).get(x.draft_id)
+            if place is None or (scope is not None and place not in scope):
+                raise services.NotFound("event not found")
     try:
         wa.check_shares(pa._segment(work, None), [_share(x) for x in body.shares])
     except ValueError as exc:
@@ -106,13 +132,15 @@ def save(s: Session, tenant: str, body: SharesIn, actor: str, now: datetime) -> 
     return row
 
 
-def _events(s: Session, tenant: str, first: date, last: date, named: set[str]) -> list[dict]:
+def _events(s: Session, tenant: str, first: date, last: date, named: set[str], scope: set[int] | None = None) -> list[dict]:
     """The events of these days and every one that is already named; their title and day as they stand now."""
     newest = (select(CateringDraftRevision.draft_id, func.max(CateringDraftRevision.revision).label("n"))
               .where(CateringDraftRevision.tenant_id == tenant).group_by(CateringDraftRevision.draft_id).subquery())
     rows = s.execute(select(CateringDraftRevision.draft_id, CateringDraftRevision.title, CateringDraftRevision.event_date)
                      .join(newest, (newest.c.draft_id == CateringDraftRevision.draft_id) & (newest.c.n == CateringDraftRevision.revision))
-                     .where(CateringDraftRevision.tenant_id == tenant).order_by(CateringDraftRevision.event_date, CateringDraftRevision.title))
+                     .join(CateringDraft, (CateringDraft.id == CateringDraftRevision.draft_id) & (CateringDraft.tenant_id == tenant))
+                     .where(CateringDraftRevision.tenant_id == tenant, *([] if scope is None else [CateringDraft.location_id.in_(scope)]))
+                     .order_by(CateringDraftRevision.event_date, CateringDraftRevision.title))
     return [{"draft_id": i, "title": t, "event_date": d.isoformat()} for i, t, d in rows
             if first - NEAR <= d <= last + NEAR or i in named]
 
@@ -151,7 +179,7 @@ def of_event(s: Session, tenant: str, draft_id: str, now: datetime, settings) ->
             days.add(day)
             day += timedelta(days=1)
     days = sorted(days)
-    out = {"totals": dict.fromkeys(SUMS, 0), "crew": [], "to_review": []}
+    out = {"totals": dict.fromkeys(SUMS, 0), "crew": [], "stages": {}, "to_review": []}
     if not mine:
         return out
     # A person's cents are rounded over their whole day, so the rest of these people's work of these days is needed as well.
@@ -173,15 +201,59 @@ def of_event(s: Session, tenant: str, draft_id: str, now: datetime, settings) ->
                                      services.business_date_for(work[k].starts_at, settings).isoformat()})
         else:
             crew[work[k].staff_id] = crew.get(work[k].staff_id, 0) + sum(x.seconds for x in xs)
+            for x in xs:
+                out["stages"][x.activity] = out["stages"].get(x.activity, 0) + x.seconds
     out["crew"] = sorted(({"staff": people.get(k), "seconds": n} for k, n in crew.items()), key=lambda x: (-x["seconds"], x["staff"] or ""))
     return out
 
 
-def report(s: Session, tenant: str, first: date, days: int, now: datetime, settings) -> dict:
+def _days(s: Session, tenant: str, first: date, days: int, settings) -> tuple[date, list]:
     last = first + timedelta(days=days - 1)
     start, end = pa.business_window(first, settings)[0], pa.business_window(last, settings)[1]
     work = [r for r in pa.latest_work(s, tenant, kind="attendance")
             if r.status != "cancelled" and r.starts_at < end and (r.ends_at is None or r.ends_at > start)]
+    return last, work
+
+
+def _shift(r, segment, staff: str | None, place: str | None, mine: Revision | None, shares: list[dict], divided: int, again: set[str]) -> dict:
+    paid = wa.paid_seconds(segment) if r.ends_at else None
+    return {"series_id": r.series_id, "work_revision": r.revision, "staff": staff, "location_id": r.location_id,
+            "place": place, "position": r.position, "starts_at": r.starts_at.isoformat(),
+            "ends_at": r.ends_at.isoformat() if r.ends_at else None, "status": r.status, "paid_seconds": paid,
+            "share_revision": mine.revision if mine else 0, "shares": shares,
+            "left_seconds": None if paid is None else max(0, paid - divided), "to_review": r.series_id in again}
+
+
+def hours(s: Session, tenant: str, first: date, days: int, now: datetime, settings, scope: set[int] | None) -> dict:
+    """The shifts of these places and what they were for, in hours. Pay is not even read. A part that went elsewhere is a
+    length without a name, and such a shift is changed by the owner alone."""
+    last, work = _days(s, tenant, first, days, settings)
+    work = [r for r in work if scope is None or r.location_id in scope]
+    segments = [pa._segment(r, None) for r in work]
+    said = _latest(s, tenant, [r.series_id for r in work])
+    lines = _lines(s, tenant, [r.id for r in said.values()])
+    shares = {series: [_share(x) for x in lines.get(r.id, [])] for series, r in said.items()}
+    _sums, again = _totals(segments, shares, [first + timedelta(days=n) for n in range(days)], now, settings)
+    named = {x.draft_id for xs in lines.values() for x in xs if x.draft_id}
+    there = _event_places(s, tenant, named)
+    people = dict(s.execute(select(Staff.id, Staff.display_name).where(Staff.tenant_id == tenant,
+                                                                       Staff.id.in_({r.staff_id for r in work}))).all())
+    places = {i: n for i, n in s.execute(select(Location.id, Location.name).where(Location.tenant_id == tenant)) if scope is None or i in scope}
+    shifts = []
+    for r, segment in sorted(zip(work, segments), key=lambda x: (x[0].starts_at, x[0].series_id)):
+        mine = said.get(r.series_id)
+        xs = lines.get(mine.id, []) if mine else []
+        away = [_outside(x, scope, there) for x in xs]
+        seen = [{"kind": "elsewhere", "seconds": x.seconds} if out_ else _plain(x) for x, out_ in zip(xs, away)]
+        shifts.append({**_shift(r, segment, people.get(r.staff_id), places.get(r.location_id), mine, seen,
+                                sum(x.seconds for x in xs), again), "locked": any(away)})
+    return {"date_from": first.isoformat(), "date_to": last.isoformat(), "shifts": shifts,
+            "events": _events(s, tenant, first, last, named, scope),
+            "places": [{"location_id": i, "name": n} for i, n in sorted(places.items(), key=lambda x: x[1])]}
+
+
+def report(s: Session, tenant: str, first: date, days: int, now: datetime, settings) -> dict:
+    last, work = _days(s, tenant, first, days, settings)
     terms = {t.id: t for t in s.scalars(select(PeoplePayTerm).where(PeoplePayTerm.tenant_id == tenant,
                                         PeoplePayTerm.id.in_({r.pay_term_id for r in work if r.pay_term_id})))}
     segments = [pa._segment(r, terms.get(r.pay_term_id)) for r in work]
@@ -208,13 +280,8 @@ def report(s: Session, tenant: str, first: date, days: int, now: datetime, setti
 
     def shift_out(r, segment):
         mine = said.get(r.series_id)
-        paid = wa.paid_seconds(segment) if r.ends_at else None
-        divided = sum(x.seconds for x in shares.get(r.series_id, []))
-        return {"series_id": r.series_id, "work_revision": r.revision, "staff": people.get(r.staff_id), "location_id": r.location_id,
-                "place": places.get(r.location_id), "position": r.position, "starts_at": r.starts_at.isoformat(),
-                "ends_at": r.ends_at.isoformat() if r.ends_at else None, "status": r.status, "paid_seconds": paid,
-                "share_revision": mine.revision if mine else 0, "shares": [_plain(x) for x in lines.get(mine.id, [])] if mine else [],
-                "left_seconds": None if paid is None else max(0, paid - divided), "to_review": r.series_id in again}
+        return _shift(r, segment, people.get(r.staff_id), places.get(r.location_id), mine,
+                      [_plain(x) for x in lines.get(mine.id, [])] if mine else [], sum(x.seconds for x in shares.get(r.series_id, [])), again)
 
     order = sorted(totals, key=lambda c: (c is None, c.kind != "event" if c else False, c.kind if c else "", c.ref if c else ""))
     return {"date_from": first.isoformat(), "date_to": last.isoformat(), "carriers": [carrier_out(c, totals[c]) for c in order],

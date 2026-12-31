@@ -68,6 +68,7 @@ def test_two_batches_in_opposite_order(app, clock, people, monkeypatch, jobs, ho
     assert len({r["position_id"] for out in both for r in out["saved"]}) == len(set(jobs))
 
 
+@pytest.mark.usefixtures("no_gc_pause")
 def test_a_sale_and_a_save_go_on_during_a_batch_of_300(a, app, clock, people):  # noqa: F811
     m, x, *_ = people
     ids = [f"w-{i:02d}" for i in range(60)]
@@ -79,7 +80,7 @@ def test_a_sale_and_a_save_go_on_during_a_batch_of_300(a, app, clock, people):  
     with ThreadPoolExecutor(1) as pool:
         began = time.monotonic()
         f = pool.submit(m.post, B, {"items": items})
-        slowest = {"sale": 0.0, "save": 0.0}
+        took = {"sale": [], "save": []}
         n = 0
         while not f.done() and n < 8:
             time.sleep(.2)
@@ -87,10 +88,14 @@ def test_a_sale_and_a_save_go_on_during_a_batch_of_300(a, app, clock, people):  
             assert a.sell([("KOHV", 1)], 250).status_code == 201
             sold = time.monotonic()
             ok(m.post(P + "/work", row(f"one{n}", ids[-1], x, f"{10 + n}:00", f"{10 + n}:30", **DONE)))
-            slowest = {"sale": max(slowest["sale"], sold - at), "save": max(slowest["save"], time.monotonic() - sold)}
+            took["sale"].append(sold - at)
+            took["save"].append(time.monotonic() - sold)
             n += 1
         out = ok(f.result(90))
         batch = time.monotonic() - began
-    print(f"BATCH 300 rows {batch:.2f} s; meanwhile {n} sales and {n} saves, slowest {slowest}")
+    print(f"BATCH 300 rows {batch:.2f} s; meanwhile {n} sales and {n} saves, {took}")
     assert out["refused"] == [] and n >= 3
-    assert slowest["sale"] < 1 and slowest["save"] < 1.5
+    # Waiting for the batch would slow every one of them down; one pause of a busy test machine slows down only one.
+    for each in took.values():
+        assert sorted(each)[len(each) // 2] < .5, took
+        assert max(each) < batch / 2, took
