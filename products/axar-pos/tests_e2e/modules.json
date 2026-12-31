@@ -13,6 +13,7 @@
   "offline": "Offline: piirang, krahh, korduskatse, karantiin, sünkroon"
  },
  "files": {
+  "test_accounting_month_ui.py": ["kontor", "finantsid", "ladu"],
   "test_browser_parts.py": ["kassa"],
   "test_catering_address_ui.py": ["kontor"],
   "test_way_back_ui.py": ["kontor"],

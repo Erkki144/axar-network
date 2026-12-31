@@ -100,6 +100,14 @@ button[aria-busy="true"] { opacity: .55; cursor: progress; }
   .vat-table td::before { content: attr(data-label); font-weight: 400; color: var(--muted); }
   .vat-table tr + tr, .vat-table tfoot tr { border-top: 1px solid var(--line); }
 }
+/* The accountant's month: the month between its two buttons, on a phone too. */
+.month-nav { display: flex; align-items: center; gap: 12px; margin: 8px 0; } .month-nav h2 { margin: 0; font-size: 22px; text-align: center; }
+.month-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.month-nav .secondary-btn, .month-files .secondary-btn { width: auto; margin: 0; white-space: nowrap; }
+@media (max-width: 640px) {
+  .month-nav { justify-content: space-between; gap: 8px; } .month-nav .secondary-btn { padding-inline: 10px; } .month-nav h2 { font-size: 18px; }
+  #month-out .vat-table tbody th { display: block; } #month-out .vat-table small { display: block; font-weight: 400; }
+}
 .report-table thead th { font-size: 13px; color: var(--muted); }
 .report-table tbody th { font-weight: 600; overflow-wrap: anywhere; }
 .report-table small { display: block; font-weight: 400; color: var(--muted); }
