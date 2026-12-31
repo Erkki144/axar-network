@@ -15,6 +15,12 @@ start() { dc up -d --no-build --wait --wait-timeout "${AXAR_WAIT:-120}" app; }
 running=$(dc ps -q app)
 [ -n "$running" ] || { echo "AXAR is not running; start it first (docker compose up -d), then update" >&2; exit 2; }
 docker image tag "$(docker inspect --format '{{.Image}}' "$running")" "$PREV"
+# If the update fails, the OLD version reads the backup. One from before encrypted backups could not.
+if ! AXAR_IMAGE="$PREV" dc run --rm --no-deps --entrypoint python backup -c \
+  'import os, sys; from axar_pos import backup; sys.exit(bool(os.environ.get("AXAR_POS_BACKUP_KEY")) and not hasattr(backup, "MAGIC"))'; then
+  echo "the running version can not open encrypted backups, so a failed update could not go back." >&2
+  echo "Take AXAR_BACKUP_KEY out of .env, update, then put it back. Nothing was changed." >&2; exit 2
+fi
 if [ -n "${AXAR_UPDATE_IMAGE:-}" ]; then docker image tag "$AXAR_UPDATE_IMAGE" "$IMG"; else dc build app; fi
 
 echo "stopping AXAR for the backup and the update"

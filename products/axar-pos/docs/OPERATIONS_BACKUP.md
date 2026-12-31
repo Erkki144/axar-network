@@ -4,16 +4,17 @@ Status: **tooling + automated drill test exist.** A self-hosting bundle with `ba
 
 ## Tool
 
-`python -m axar_pos.backup {dump|restore|verify}` uses the owner connection from `AXAR_POS_ADMIN_DATABASE_URL`. Credentials go to `pg_dump`/`pg_restore` through libpq environment variables, never as command-line arguments.
+`python -m axar_pos.backup {dump|restore|verify}` uses the owner connection from `AXAR_POS_ADMIN_DATABASE_URL`. Credentials go to `pg_dump`/`pg_restore` through libpq environment variables, never as command-line arguments. Add `newkey` for a backup key.
 
 | Step | What it guarantees |
 | --- | --- |
 | `dump --out X.dump` | **The dump:** `pg_dump` custom format, including RLS policies and grants. **Sidecar files:** `X.dump.sha256`, and `X.dump.manifest.json` (alembic revision + row count + content md5 of every table). **Consistency on a live server:** the manifest fingerprint and `pg_dump` read one exported snapshot (`pg_export_snapshot` + `pg_dump --snapshot`), so sales committed during the backup neither fail it nor enter it (test `test_a_live_backup_is_consistent_while_the_till_keeps_selling`). |
+| (encryption, F202) | With `AXAR_POS_BACKUP_KEY` the dump and the manifest are encrypted (AES-256-GCM, 1 MiB chunks, a derived key per file). `pg_dump` writes into a pipe, so nothing unencrypted reaches the backup disk. A changed, shortened, reordered or foreign file is refused before the restore begins; so is a plain file, unless `--allow-plain` is given. Files have mode 600. `X.dump` appears only when it is complete, and is never written over. |
 | `restore --dump X.dump` | Refuses a dump whose checksum does not match. Refuses a target that is not empty. Refuses a server without the `axar_app` role (roles are per server; create it first). Restores in **one transaction**: all or nothing. |
 | (all) | **Client tools must match the server's major version.** A newer `pg_dump` writes SQL an older server rejects. This happened in CI: `pg_dump` 17+ wrote `SET transaction_timeout`, which PostgreSQL 16 refused. The tool searches `$AXAR_POS_PG_BIN`, then `/usr/lib/postgresql/<server major>/bin`, then `PATH`. If none matches, it refuses with a clear error. |
 | `verify --dump X.dump` | Compares every table's row count and content hash, plus the alembic revision. Exit code 0 only if they are identical. |
 
-## Tested (CI job `test-postgres`, `tests/test_backup_restore.py`)
+## Tested (CI job `test-postgres`, `tests/test_backup_restore.py`; encryption: `tests/test_backup_encryption.py`)
 
 | Test | Proves |
 | --- | --- |
@@ -51,7 +52,10 @@ Status: **tooling + automated drill test exist.** A self-hosting bundle with `ba
 
 ## Not covered (gaps with owners)
 
-- **Encryption at rest and off-site copies.** The dump files are not encrypted by this tool. Storage must encrypt them (managed backup storage or `age`/`gpg` with keys in a KMS); keep **separate copies in another region**. Owner: hosting decision B2.
+- **The backup key.** Whoever loses it loses the encrypted backups; it must be kept apart from them. It lies in `.env` on the server, not in a KMS or TPM. Without a key the tool still writes plain files and says `NOT ENCRYPTED`.
+- **The live database on disk is not encrypted** by AXAR; that is the server's disk (LUKS) or the hosting (decision B2).
+- **Off-site copies.** This tool uploads nothing; keep **separate copies in another place**.
+- **An older genuine backup under a newer name is not detected.** `restore` prints when the data was taken; read it.
 - **Point-in-time recovery / WAL archiving.** Use managed PostgreSQL, or configure `archive_command`. Not implemented here.
 - **Edge (till) SQLite backups.** These belong to ADR-0012 stage O5.
 - **Restoring a single tenant out of a multi-tenant dump.** Not supported. The restore is for the whole database.

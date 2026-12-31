@@ -23,4 +23,4 @@ fi
 name="axar-$(date +%Y-%m-%d-%H%M%S).dump"
 dc run --rm backup dump --out "/backups/$name"
 echo "backup written: $BK/$name"
-echo "Copy backups/ (and .env) to another machine or disk; a backup on the same server is not a backup."
+echo "Copy backups/ to another machine or disk; a backup on the same server is not a backup. Keep .env apart from it."
