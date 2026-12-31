@@ -68,6 +68,7 @@ def test_two_batches_in_opposite_order(app, clock, people, monkeypatch, jobs, ho
     assert len({r["position_id"] for out in both for r in out["saved"]}) == len(set(jobs))
 
 
+@pytest.mark.usefixtures("no_gc_pause")
 def test_a_sale_and_a_save_go_on_during_a_batch_of_300(a, app, clock, people):  # noqa: F811
     m, x, *_ = people
     ids = [f"w-{i:02d}" for i in range(60)]
