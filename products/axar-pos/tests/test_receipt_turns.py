@@ -61,14 +61,19 @@ def test_numbers_follow_the_order_of_asking_and_nobody_goes_past(app):
 def test_no_till_is_passed_again_and_again(app):
     """Once a till stands in the queue, each other one goes past it at most once, because it asked earlier.
     The database says who stands there: a till's own word that it is about to ask comes before it really does,
-    and on a busy computer the others could take several turns in between."""
+    and on a busy computer the others could take several turns in between.
+    It goes on until each till had enough turns: how many fit into a second is the computer's matter, not the queue's."""
     factory, tills = app.state.session_factory, 10
-    stop, lock = time.monotonic() + 3.0, threading.Lock()
+    start, lock = time.monotonic(), threading.Lock()
     turns, passed, most, seen = [0] * tills, {}, [0], [0]
+
+    def go_on() -> bool:
+        gone = time.monotonic() - start
+        return gone < 3 or (min(turns) <= 3 and gone < 60)
 
     def till(i: int) -> None:
         with factory() as s:
-            while time.monotonic() < stop:
+            while go_on():
                 _receipt(s)                         # from here to the commit this till is alone
                 me = s.scalar(text("SELECT pg_backend_pid()"))
                 queue = set(s.scalars(text("SELECT pid FROM pg_stat_activity WHERE datname = current_database() "
@@ -89,7 +94,7 @@ def test_no_till_is_passed_again_and_again(app):
     for th in threads:
         th.start()
     for th in threads:
-        th.join(15)
+        th.join(75)
     assert min(turns) > 3 and seen[0] > 3, (turns, seen)          # they did queue
     assert most[0] == 1, (turns, most)
 
