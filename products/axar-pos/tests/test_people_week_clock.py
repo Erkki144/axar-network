@@ -68,6 +68,7 @@ def two_wait(punches):  # noqa: F811
 
 
 @pytest.mark.skipif(not os.environ.get("AXAR_TEST_PG"), reason="needs PostgreSQL")
+@pytest.mark.usefixtures("no_gc_pause")
 def test_a_worker_clocks_in_and_a_till_sells_while_the_owner_approves(punches, monkeypatch):  # noqa: F811
     w, owner, items, tills = two_wait(punches)
     seller, register = tills[punches[2]], w.ids[("t-a", "L1", "R1")]

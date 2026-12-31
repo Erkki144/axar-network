@@ -32,7 +32,7 @@ export const EVENT_ET = {
   'stock.pack_created': 'Pakend lisatud', 'stock.pack_changed': 'Pakend muudetud', 'stock.supplier_changed': 'Tarnija muudetud', 'stock.supplier_name_learned': 'Tarnija nimetus seotud laokaubaga',
   'stock.document_corrected': 'Ostudokument parandatud', 'stock.document_cancelled': 'Ostudokument tühistatud', 'stock.credit_saved': 'Tarnija kreeditarve salvestatud', 'stock.credit_taken_back': 'Tarnija kreeditarve tagasi võetud',
   'stock.source_archived': 'Saatelehe originaal salvestatud', 'stock.recipe_goods_changed': 'Retsepti kaup vahetatud', 'stock.recipes_imported': 'Retseptid loetud sisse failist', 'stock.batch_recipes_imported': 'Partii retseptid loetud sisse failist',
-  'stock.transfer_batch': 'Mitu kaupa liigutatud', 'stock.written_off': 'Kaup maha kantud', 'stock.count.posted': 'Inventuur kinnitatud',
+  'stock.transfer_batch': 'Mitu kaupa liigutatud', 'stock.written_off': 'Kaup maha kantud', 'stock.event_goods': 'Sündmuse kaup laost võetud või tagasi toodud', 'stock.count.posted': 'Inventuur kinnitatud',
   // people
   'people.invite': 'Töötaja kutsutud oma lehele', 'people.activate': 'Töötaja avas oma lehe', 'people.access.set': 'Töötaja lehe õigused muudetud', 'people.access.invalidate': 'Töötaja lehe õigused lõpetatud',
   'people.access.template': 'Õiguste mall salvestatud', 'people.contract.read': 'Leping avatud', 'people.contract.read_ack': 'Leping loetuks märgitud', 'people.planning_settings': 'Graafiku seaded muudetud',

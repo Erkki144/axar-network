@@ -1,5 +1,6 @@
 """One event from the call to the client's page: a menu, the price beside it, a saved menu for next time, an offer to print."""
 import re
+import os
 from datetime import date, timedelta
 import httpx
 import pytest
@@ -97,7 +98,7 @@ def test_a_menu_starts_the_next_event_and_a_changed_menu_leaves_the_event_alone(
         menu = r.json()
     start(page)
     page.click("#catering-menus summary")
-    page.get_by_role("button", name="Uus sündmus selle menüüga").click()
+    page.get_by_role("button", name="Alusta sündmust menüüga: Kohvipaus").click()
     expect(page.locator(".catering-line[data-product]")).to_have_count(2)
     page.fill("#catering-title", "Koolitus")
     page.fill("#catering-day", (date.today() + timedelta(days=5)).isoformat())
@@ -119,8 +120,11 @@ def test_a_menu_starts_the_next_event_and_a_changed_menu_leaves_the_event_alone(
     expect(page.locator(".catering-line[data-product]")).to_have_count(2)
     page.click("#catering-back")
     page.click("#catering-menus summary")
-    page.get_by_role("button", name="Võta kasutusest").click()
-    page.get_by_role("button", name="Kinnita: võta kasutusest").click()
+    page.get_by_role("button", name="Eemalda mall: Kohvipaus").click()
+    page.get_by_role("button", name="Jäta alles").click()                # a slip takes nothing away
+    expect(page.get_by_role("button", name="Alusta sündmust menüüga: Kohvipaus")).to_be_visible()
+    page.get_by_role("button", name="Eemalda mall: Kohvipaus").click()
+    page.get_by_role("button", name="Eemalda mall", exact=True).click()
     expect(page.locator("#catering-menus summary")).to_have_text("Menüümallid (0)")
 
 
@@ -179,3 +183,41 @@ def test_the_list_says_for_whom_how_much_and_goes_straight_to_the_offer(page, wi
     for i, a in enumerate(boxes):
         assert a[0] >= edge["x"] - 1 and a[2] <= edge["x"] + edge["width"] + 1, boxes
         assert not [b for b in boxes[i + 1:] if a[0] < b[2] - 1 and b[0] < a[2] - 1 and a[1] < b[3] - 1 and b[1] < a[3] - 1], boxes
+
+
+@pytest.mark.parametrize("width", [1366, 820, 390], ids=["laptop", "tablet", "phone"])
+def test_the_saved_menus_say_what_is_in_them(page, width):
+    page.set_viewport_size({"width": width, "height": 900})
+    with httpx.Client(base_url=page.srv.base, headers=MGR) as c:
+        goods = c.get(P + "/offers").json()
+        ids = {p["name"]: p["id"] for p in goods}
+        long = [p["id"] for p in goods if p["name"] not in ("Kohv", "Tee")][:7]
+        assert len(long) == 7
+        for key, name, lines in (("one", "Kohvipaus", [ids["Kohv"], ids["Tee"]]), ("two", "Suur rootsi laud", long)):
+            r = c.post(P + "/catering/menus", json={"request_key": f"menu-list-{key}", "expected_revision": 0, "name": name,
+                                                    "lines": [{"product_id": i, "count": 1, "section": "main"} for i in lines]})
+            assert r.status_code == 201, r.text
+    start(page)
+    page.click("#catering-menus summary")
+    rows = page.locator(".saved-menu")
+    expect(rows).to_have_count(2)
+    expect(rows.nth(0)).to_contain_text("Kohv · Tee")
+    expect(rows.nth(1)).to_contain_text("ja veel 1")
+    rows.nth(1).scroll_into_view_if_needed()
+    left = [rows.nth(n).locator("strong").bounding_box()["x"] for n in range(2)]
+    assert left == [rows.nth(0).bounding_box()["x"]] * 2                  # every name starts at the same edge
+    acts = [rows.nth(0).get_by_role("button").nth(n).bounding_box()["y"] for n in range(2)]
+    assert acts[0] == acts[1]
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    if os.environ.get("SHOTS"):
+        page.screenshot(path=f"{os.environ['SHOTS']}/menus-{width}.png")
+    # Lost on the way: it is said, the menu stays, and the same press works.
+    lost = []
+    page.route("**/catering/menus", lambda r: (lost.append(1), r.abort()) if r.request.method == "POST" and not lost else r.continue_())
+    page.get_by_role("button", name="Eemalda mall: Kohvipaus").click()
+    page.get_by_role("button", name="Eemalda mall", exact=True).click()
+    expect(rows.nth(0).get_by_role("alert")).not_to_be_empty()
+    page.get_by_role("button", name="Eemalda mall", exact=True).click()
+    expect(page.locator("#catering-menus summary")).to_have_text("Menüümallid (1)")
+    expect(rows).to_have_count(1)
+    expect(rows).to_be_visible()                                          # the list stays open where the person was
