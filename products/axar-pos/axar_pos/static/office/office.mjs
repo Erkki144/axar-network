@@ -104,7 +104,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
   const peopleCostsUi = createPeopleCostsOffice({ call: (...a) => call(...a), el, stateBox, button, field, errText: (e) => errText(e),canClock:()=>!me()?.demo&&me()?.roles?.includes('owner'),canContracts:()=>!me()?.demo&&me()?.roles?.includes('owner') });
   const safeUi=createSafeOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
   const intelligenceUi = createIntelligenceOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText});
-  const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock, go: (tab, look) => go(tab, look),
+  const todayUi = createTodayOffice({ call: (...a) => call(...a), el, stateBox, button, openStock, go: (tab, look) => go(tab, look), session: () => st.token,
     canSeePeople: () => me()?.demo === true || me()?.roles?.includes("owner"),
     errText: (e) => errText(e),
     open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } if (tab === 'intelligence') st.intelligenceTool=day; if (tab === 'people-costs') st.peopleSection=day; st.tab = tab; remember(tab); render(root); } });

@@ -4,7 +4,7 @@ import { API, dayOf, eur, hours, hoursText, mondayOf, partSeconds, plusDays, ref
 
 const KINDS = [['sales_place', 'Müügikoht'], ['production', 'Tootmine'], ['transport', 'Transport'], ['administration', 'Administratsioon']];
 const KIND = Object.fromEntries(KINDS);
-const DOING = [['', 'Täpsustamata'], ['preparing', 'Ettevalmistus'], ['cooking', 'Köök'], ['packing', 'Pakkimine'], ['driving', 'Vedu'], ['serving', 'Teenindus'], ['cleaning', 'Koristus']];
+export const DOING = [['', 'Täpsustamata'], ['preparing', 'Ettevalmistus'], ['cooking', 'Köök'], ['packing', 'Pakkimine'], ['driving', 'Vedu'], ['serving', 'Teenindus'], ['cleaning', 'Koristus']];
 const DID = Object.fromEntries(DOING);
 const PERIODS = [['day', 'Päev'], ['week', 'Nädal'], ['month', 'Kuu']];
 const keyOf = (x) => (x.kind === 'event' ? `event:${x.draft_id}` : `${x.kind}:${x.location_id}`);

@@ -69,5 +69,25 @@ allergens are printed as unchecked, and a sheet of an offer nobody has accepted 
 **Paper.** "Prindi" in the office bar prints any view with company, view, time and whether a list is filtered or cut short;
 forms, buttons and searches stay out. Offers, kitchen sheets, supplier orders, transfer notes, invoices and Z reports print alone.
 
-Not here yet: calendar and capacity, booking stock and people, invoice and actual result, sending from the program. The terms are
+## What the event really took (#415 W2)
+
+`GET /admin/catering/drafts/{id}/result` puts the plan of the newest saved version beside what was done. Work comes from approved
+working time that was divided to the event. The other costs (transport, rent, packaging, other, overhead) come from
+`catering_cost_entries` (migration 0116): one row for each bill, without VAT, with its day and source. Rows are only added; a mistake is
+taken back by a row of its own with a reason. A kind nobody wrote stays as planned and is said to be so; "there was none" is a
+row of 0 with a reason. The same sum from the same source is asked about once more. Nothing is bought, paid or posted, and the
+place's own accounts do not change: a supplier's bill is still entered under Invoices.
+
+Goods are taken from the stock by a person ("Võta kaup laost"): the form offers what the plan still asks for, and nothing leaves by
+itself. A taking and what comes back are rows of `catering_goods_entries` (migration 0117); their lines are `event_use` movements in the
+stock ledger, at average cost, and reconciliation compares the two. They are no sale and no loss: the place's day shows them under their
+own name. What comes back returns the cost it took, to the cent. Until somebody takes goods, or when all of them came back, the planned
+cost stands and is said to be so. Goods whose price nobody knew when they were taken leave the cost unknown.
+
+- Goods come from a warehouse of the event's own place. Goods of another place are first moved there (Ladu, Liikumine).
+- Dishes rung up at the till have taken their goods already. The form says so; the program cannot know which sale was for the event.
+- When a supplier's bill later gives another price for goods an event took, the difference stays open among price differences, and the
+  event keeps the cost known when the goods were taken.
+
+Not here yet: calendar and capacity, booking stock and people, client's invoice, sending from the program. The terms are
 the user's own text; legal and tax review comes before production.
