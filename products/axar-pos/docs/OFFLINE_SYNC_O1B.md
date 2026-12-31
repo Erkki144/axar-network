@@ -113,8 +113,8 @@ UPDATE` (no `DELETE`) for the application role.
    centre; a sale still waits if that opening waits.
 4. **72 h limit** — done in O1c, see below.
 5. The agent's HTTP transport — done, see "O2b, third slice". First set-up with an
-   OFFICE code — done, see "Setting up a till". An installer for Windows/Android and
-   disk encryption are still the edge packaging work (#72).
+   OFFICE code — done, see "Setting up a till". Encrypted files: see `TILL_ENCRYPTION.md`. An installer
+   for Windows/Android is still the edge packaging work (#72).
 
 ## Migration numbering
 
@@ -218,7 +218,8 @@ the centre really stopped). No schema change.
 `AXAR_POS_SECRET_KEY` of its **own**: the node refuses to start with the centre's key.
 
 **Risks to know.** New PINs have exactly four ASCII digits; existing longer credentials remain usable until reset. Someone who takes both the till's disk and its key can try all of them and learn
-the PINs of people who used that till. Then revoke the device and give those people new PINs; disk encryption is #72.
+the PINs of people who used that till. Then revoke the device and give those people new PINs. With a key that is not on that disk the disk alone
+tells nothing: `TILL_ENCRYPTION.md`.
 A till that is offline keeps accepting a withdrawn PIN until its next contact, at most the offline limit.
 
 **Not covered yet.** A manager who has no till grant, or has not unlocked this till online, cannot
@@ -304,9 +305,9 @@ servers, the till starts from an empty folder). No schema change.
 | File lost, database there | refused: the database may hold sales that were not sent. Put the file back |
 | Database lost, file there | the till becomes a new device (a new journal under the old one would stop the sync); the old file is kept as `….lost-<time>`. Revoke the old device in OFFICE |
 
-**Risks to know.** The file holds the till's key and device token in plain text (only the till's own user may read it on
+**Risks to know.** Without `AXAR_POS_LOCAL_KEY_FILE` the file holds the till's key and device token in plain text (only the till's own user may read it on
 Linux; on Windows this depends on the folder's permissions). The centre's public key is trusted because it comes over
-https at set-up. Disk encryption is #72.
+https at set-up. With the key file both the file and the database are encrypted: `TILL_ENCRYPTION.md`.
 
 **Not covered.** Tables, kitchens, recipes and stocked items are not sent, so on such a till a refund cannot put goods
 back to stock, only return the money. No installer, no real device tried.

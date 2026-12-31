@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
-from axar_pos import db
+from axar_pos import db, local_key
 from axar_pos.models import SalesWarehouseSetting
 
 OLDEST = Path(__file__).parent / "data" / "sqlite_schema_0042.sql"
@@ -50,6 +50,20 @@ def test_the_oldest_supported_database_becomes_exactly_a_new_one(tmp_path):
                 "SELECT sql FROM sqlite_master WHERE name = 'uq_one_open_order_per_table'").scalar_one()
     with old.connect() as c:
         assert c.exec_driver_sql("SELECT name FROM tenants").scalar_one() == "Vana kohvik"
+
+
+def test_an_encrypted_database_upgrades_exactly_like_a_plain_one(tmp_path):
+    """F204: an encrypted till gets the next release too; what it is made of and holds is the same."""
+    key = b"k" * 32
+    database(tmp_path / "old.db").dispose()
+    assert local_key.encrypt(tmp_path / "old.db", key) is True
+    old, new = db.make_engine(f"sqlite:///{tmp_path / 'old.db'}", local_key=key), db.make_engine(f"sqlite:///{tmp_path / 'new.db'}")
+    for e in (old, new, old):
+        db.migrate(e)
+    assert shape(old) == shape(new)
+    with old.connect() as c:
+        assert c.exec_driver_sql("SELECT name FROM tenants").scalar_one() == "Vana kohvik"
+    assert "Vana kohvik".encode() not in (tmp_path / "old.db").read_bytes()
 
 
 def test_a_database_it_cannot_upgrade_is_refused_and_left_as_it_was(tmp_path):

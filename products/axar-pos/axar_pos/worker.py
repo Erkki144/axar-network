@@ -46,8 +46,8 @@ def main(argv=None) -> None:
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
     settings = Settings.from_env()
-    init_db(make_engine(settings.admin_database_url or settings.database_url))  # migrations (owner)
-    factory = request_factory(make_engine(settings.database_url))
+    init_db(make_engine(settings.admin_database_url or settings.database_url, local_key=settings.local_key))  # migrations (owner)
+    factory = request_factory(make_engine(settings.database_url, local_key=settings.local_key))
     worker_id = f"{socket.gethostname()}:{os.getpid()}"
     while True:
         run_once(factory, settings, worker_id)
