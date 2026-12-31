@@ -22,6 +22,7 @@ import { guideSetting, initGuide } from './guide.mjs';
 import { MOST_PARKED, park, readParked, take } from './parked.mjs';
 import { pressOver, whenReleased } from './press.mjs';
 import { listenForScans } from './scan.mjs';
+import { createTilePictures } from './tile-pictures.mjs';
 import { numberKeys, usesScreenKeys } from './keypad.mjs';
 
 // Identity. In "server" mode (RFC-0002) every request carries the device
@@ -2094,7 +2095,10 @@ const tileSize = () => {
   return TILE_SIZES.some(([k]) => k === chosenSize) ? chosenSize : 'medium';
 };
 
+const photos = createTilePictures(async (id) => (await api(`/api/v1/kitchen/pictures/${id}?small=true`, { binary: true })).data);
+
 function renderProductGrid(root) {
+  photos.start();
   menuDrawn = menuShape();
   const wrapper = el('section'); wrapper.id = 'product-module';
   const toolbar = el('div', 'toolbar');
@@ -2197,6 +2201,7 @@ function renderProductGrid(root) {
     b.dataset.codes = [p, ...(p.variants ? variantsOf(p) : [])].flatMap((x) => x.barcodes).join(' ');
     b.append(softName(label), el('span', 'product-price'), el('span', 'product-left'));
     b.addEventListener('click', () => addProduct(p.id));
+    if (p.picture) photos.put(b, p.picture);
     paintProduct(p, b);
     return b;
   };

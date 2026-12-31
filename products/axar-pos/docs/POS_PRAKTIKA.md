@@ -574,3 +574,12 @@ Eeskuju: [Odoo restoran](https://www.odoo.com/documentation/20.0/applications/sa
 - **Osamakse:** tagastus on ka nupul („Võta sularaha 5,00 € · tagasi 15,00 €“), sest pikas aknas võib rida olla keritud.
 - **Kupüürid:** pakutud summa, mis on üks rahatäht, on selle tähe värvi (5, 10, 20, 50, 100, 200 €). 15 € ei ole.
 - **Makse kinnitatud:** tagastus suurelt, linnuke, tellimuse number nagu pilet, tšekk nagu paber. „Järgmine klient“ ei liigu.
+
+### 4.22 Roa pilt müüginupul (31.12)
+
+- **Pilt tuleb retsepti kaardilt:** esimene pilt, mille kontor roale pani, seisab ka kassa nupul. Eraldi sisestada pole midagi. Variant ilma oma pildita saab põhitoote pildi.
+- **Pildita toode** jääb värviliseks nupuks nagu enne. Väikestel nuppudel pilte ei ole: seal loeb, et palju mahub.
+- **Kiri** on tumedal jalusel, mis on täpselt teksti kõrgune. Loetavust mõõdab test päris pikslitelt ka üleni valge foto peal.
+- **Müük ei oota pilti:** nupp on kohe õiges suuruses ja töötab, pilte küsitakse kaks korraga ja ainult nähtavale tulevatele nuppudele.
+- **Avatud kassa** saab uue pildi ise, ilma uuesti laadimata; korv jääb alles. „Otsas“ toote pilt on hall.
+- **Piirang:** kohaliku serveriga (võrguta) kassasse retseptikaarte veel ei saadeta, seal on nupud pildita.

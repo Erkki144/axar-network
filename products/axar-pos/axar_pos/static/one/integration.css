@@ -748,3 +748,15 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .dialog pre.receipt{width:fit-content;max-width:100%;margin:14px auto 0;padding:18px 16px 22px;border:0;border-radius:0;background:var(--page);color:var(--ink);-webkit-mask:conic-gradient(from -45deg at bottom,transparent,var(--ink) 1deg 89deg,transparent 90deg) 50%/12px 100%;mask:conic-gradient(from -45deg at bottom,transparent,var(--ink) 1deg 89deg,transparent 90deg) 50%/12px 100%}
 @media(max-width:640px){.dialog pre.receipt{padding-inline:8px}.pay-hero .pay-hero-side{text-align:left;display:flex;flex-wrap:wrap;gap:0 16px}}
 .dialog .tender-input{font-size:22px;font-weight:700}
+
+/* A dish with a photo: the picture fills the button, the words stand on its dark foot, just as high as they need. Small buttons stay without. */
+.product-grid:not([data-size=small]) .product[data-picture]{min-height:104px}.product-grid[data-size=large] .product[data-picture]{min-height:136px}
+.product.has-photo{isolation:isolate}.product.has-photo .product-left{z-index:2}
+.tile-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.product-grid[data-size=small] .tile-photo{display:none}
+.product-grid:not([data-size=small]) .product.has-photo{justify-content:flex-end;gap:0;border-color:var(--night);background:var(--night)}
+.product-grid:not([data-size=small]) .product.has-photo>:is(.product-name,.product-price){position:relative;align-self:stretch;color:var(--white);text-align:left}
+.product-grid:not([data-size=small]) .product.has-photo>.product-name{margin:0 -10px;padding:14px 10px 0;background:linear-gradient(transparent,#112c37e6 14px)}
+.product-grid:not([data-size=small]) .product.has-photo>.product-price{margin:0 -10px -7px;padding:2px 10px 7px;border-radius:0 0 12px 12px;background:#112c37e6;color:var(--mint);font-weight:800}
+.product-grid:not([data-size=small]) .product.has-photo.sold-out>.product-price{color:var(--bad-line)}
+.product.has-photo.sold-out .tile-photo{filter:grayscale(1)}

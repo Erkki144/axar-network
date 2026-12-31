@@ -65,6 +65,7 @@
   "test_till_barcode_ui.py": ["kassa"],
   "test_till_number_keys_ui.py": ["kassa"],
   "test_pay_window_ui.py": ["kassa"],
+  "test_tile_pictures_ui.py": ["kassa"],
   "test_views_contrast_ui.py": ["kassa", "kontor"],
   "test_browser_guard_ui.py": ["kassa", "kontor", "oigused"],
   "test_pilot_card_ui.py": ["kassa", "finantsid"],
