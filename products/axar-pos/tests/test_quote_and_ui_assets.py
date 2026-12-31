@@ -102,9 +102,9 @@ def test_ui_has_no_client_side_money_authority():
         # CATERING (#408): figures to look at, an event's estimate, named menus; no money, stock or booking
         # a dish's steps and pictures (30.12): no stock, no money
         "`${P}/dish-card`", "`${P}/dish-pictures`", "`${P}/dish-pictures/${p}/${what}`",
-        "`${P}/preview`", "`${P}/drafts`", "`${P}/menus`", "`${P}/menus`",
+        "`${P}/offers/look`", "`${P}/preview`", "`${P}/drafts`", "`${P}/menus`", "`${P}/menus`",
         # PEOPLE office (API = /api/v1/admin/people): shifts, clock time, a new job name; working time, no money
-        "`${API}/clock-approve`", "`${API}/clock-review`", "`${API}/positions`", "`${API}/work-batch`", "`${API}/work-batch`", "`${API}/work`", "`${API}/work`",
+        "`${API}/clock-approve`", "`${API}/clock-review`", "`${API}/positions`", "`${API}/work-batch`", "`${API}/work-batch`", "`${API}/work-shares`", "`${API}/work`", "`${API}/work`",
         # identity (RFC-0002): enrol, PIN login, logout, two step-up approvals
         "'/api/v1/auth/devices/enroll'", "'/api/v1/auth/pin-login'", "'/api/v1/auth/logout'",
         "'/api/v1/auth/approvals'",  # 29.12: a manager's word for a whole bill's discount
@@ -175,6 +175,8 @@ def test_ui_has_no_client_side_money_authority():
         # catalog + prices (P1-1a): card fields and price PROPOSALS; approval is a second person's
         "'/api/v1/catalog/products'", "`/api/v1/catalog/products/${p.id}`", "`/api/v1/catalog/products/${p.id}/variants`",
         "`/api/v1/catalog/products/${p.id}/extras`", "`/api/v1/catalog/extras/${x.link_id}/remove`",   # offered or not; a new one's price is a proposal
+        "'/api/v1/catalog/combos'", "`/api/v1/catalog/combos/${c.id}`", "`/api/v1/catalog/combos/${c.id}/active`",
+        "`/api/v1/catalog/combos/versions/${v.id}/${what}`",    # 30.12: a combo is proposed; its price holds once another person approves
         "'/api/v1/catalog/discounts'",  # 30.12: a named discount for the tills
         # 30.12, the product's card: a discount put on it or taken off, a shelf counted (a count like any other), a setting changed in the list
         "`/api/v1/catalog/products/${p.id}/discounts/${x.id}`", "`/api/v1/inventory/items/${x.item_id}/count`", "`/api/v1/catalog/products/${p.id}`",
@@ -189,6 +191,8 @@ def test_ui_has_no_client_side_money_authority():
         "'/api/v1/inventory/batch-recipes/import/preview'", "'/api/v1/inventory/batch-recipes/import'",
         "'/api/v1/pricing/prices/approve'",  # several proposals of somebody else at once (four eyes)
         # the prices of one product at its places (proposals, all or none); a place leaves a shared list, no price changes
+        # K7: a price by the hour is proposed; another person's yes, a refusal and the end are steps of it (no money moves)
+        "`/api/v1/pricing/products/${p.id}/time-prices`", "`/api/v1/pricing/time-prices/${v.id}/${what}`",
         "`/api/v1/pricing/products/${p.id}/prices`", "`/api/v1/pricing/outlets/${x.id}/own-list`",
         "`/api/v1/pricing/prices/${v.id}/approve`",
         "`/api/v1/pricing/prices/${v.id}/reject`", "`/api/v1/pricing/prices/${v.id}/withdraw`",

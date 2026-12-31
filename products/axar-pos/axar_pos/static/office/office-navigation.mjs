@@ -8,6 +8,7 @@ const sections = [
   ['Müük ja finantsid', 'coins', 'Müük ja raha', [
     ['sales', 'Müügiaruanded', 'Müük'],
     ['invoices', 'Müügiarved', 'Arved'],
+    ['open-bills', 'Avatud arved', 'Maksmata arved; Avatud lauad'],
     ['receivables', 'Ülekandearved ja laekumised', 'Ülekanded; Ülekandega arved; Laekumised'],
     ['shifts', 'Kassavahetused', 'Vahetused'],
     ['losses', 'Müügikaod', 'Kaod; Tagastused ja kaod'],
@@ -18,6 +19,7 @@ const sections = [
   ['Tooted ja retseptid', 'dish', 'Tooted; Tooted ja menüüd; Köök', [
     ['catalog', 'Tooted ja hinnad', 'Tooted; Hinnakiri'],
     ['inventory:recipes', 'Retseptid', 'Roakaart; Koostis'],
+    ['combos', 'Komplektid', 'Päevapakkumised; Kombod'],
     ['discounts', 'Soodustused', 'Allahindlused; Kampaaniad'],
     ['margins', 'Toorainekulu ja müügikate', 'Toorainekulu; Marginaal'],
     ['menu', 'Kassamenüü', 'Kassa menüü'],

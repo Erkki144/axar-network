@@ -9,6 +9,7 @@ import { createDishCards } from './dish-card.mjs';
 import { enterPresses, nextField, onEnter, unsavedWork, wrong, wrongField } from './fill.mjs';
 import { said, shortOf } from './stock-words.mjs';
 import { byCode, countSaver, matches, reviewOf } from './stock-count.mjs';
+import { sayBox } from './count-say.mjs';
 import { formatEuro, parseEuroInput } from '../one/format.mjs';
 import { day as dayOf, lately, today, typedMoment, when } from '../one/dates.mjs';
 import { groupOrder, makeList } from './lists.mjs';
@@ -2118,7 +2119,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     if (panel === shown) while (panel.nextSibling) panel.nextSibling.remove();
     else {
       const back = el('button', 'secondary-btn', '← Laoseis'); back.type = 'button'; back.addEventListener('click', () => { st.card = null; renderStock(body); });
-      body.replaceChildren(back, el('div', 'section-label', `Laokaart: ${r.name}`), use, panel);
+      body.replaceChildren(back, el('div', 'section-label', `Laokaart: ${r.name}`), pricesFold(r), use, panel);
     }
     const table = el('table', 'sales-table inv-card'); const th = el('thead'); const hr = el('tr');
     for (const h of ['Kuupäev', 'Liik', 'Ladu', 'Kogus', 'Väärtus', 'Omahinda (kulu)', 'Alusdokument']) hr.append(el('th', null, h));
@@ -2136,6 +2137,36 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       tb.append(tr);
     }
     rowsOf(table, th, tb); body.append(...hiddenNote(moves), table);
+  }
+
+  /** What the goods have cost: every purchase, and how the price moved with the same supplier. Read when it is opened. */
+  function pricesFold(r) {
+    const box = el('details', 'inv-packs'); box.id = 'inv-prices'; const holder = el('div'); let gen = 0;
+    box.append(el('summary', null, 'Ostuhinnad'), holder);
+    const percent = (bp) => `${bp > 0 ? '+' : '−'}${(Math.abs(bp) / 100).toLocaleString('et-EE', { maximumFractionDigits: 1 })} %`;
+    box.addEventListener('toggle', async () => {
+      if (!box.open) return;
+      const mine = ++gen; if (!holder.firstChild) holder.append(el('p', 'muted', 'Laen…'));
+      let data; try { ({ data } = await api(`/api/v1/inventory/items/${r.item_id}/price-history`)); } catch (e) { if (mine === gen) holder.replaceChildren(el('p', 'dialog-error', errText(e))); return; }
+      if (mine !== gen) return;
+      if (!data.rows.length) { holder.replaceChildren(el('p', 'muted', 'Ühtegi hinnaga ostu veel ei ole.')); return; }
+      const who = (id) => st.suppliers.find((x) => x.id === id)?.name || 'tarnija';
+      const costs = data.rows.map((x) => x.unit_cost_micro); const last = data.rows[0];
+      const say = el('p', null, `Viimati ${unitCost(last.unit_cost_micro, r.uom)} (${dayOf(last.doc_date)}, ${who(last.supplier_id)}).`
+        + (data.rows.length > 1 ? ` Odavaim ${unitCost(Math.min(...costs), r.uom)}, kalleim ${unitCost(Math.max(...costs), r.uom)}.` : ''));
+      const table = el('table', 'sales-table'); const hr = el('tr'); const th = el('thead'); const tb = el('tbody');
+      for (const h of ['Kuupäev', 'Tarnija', 'Dokument', 'Kogus', 'Ühiku hind', 'Muutus']) hr.append(el('th', null, h));
+      for (const x of data.rows) {
+        const tr = el('tr'); const moved = el('td', 'num', x.change_bp ? percent(x.change_bp) : x.change_bp === 0 ? 'sama' : 'esimene');
+        if (x.change_bp >= 500) moved.classList.add('inv-dearer');
+        tr.append(el('td', null, dayOf(x.doc_date)), el('td', null, who(x.supplier_id)), el('td', null, x.doc_no),
+          el('td', 'num', formatQty(x.qty_micro, r.uom)), el('td', 'num', unitCost(x.unit_cost_micro, r.uom)), moved);
+        tb.append(tr);
+      }
+      th.append(hr); rowsOf(table, th, tb);
+      holder.replaceChildren(say, el('p', 'muted', `Ilma käibemaksu ja veota. Muutus on sama tarnija eelmise ostuga võrreldes.${data.more ? ' Näha on viimased ostud.' : ''}`), table);
+    });
+    return box;
   }
 
   // Where goods are used, on a page of its own (from „Kaubad“) or folded on the stock card.
@@ -2699,6 +2730,11 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
           inp.value = x.counted_qty_micro === null ? '' : inputQty(x.counted_qty_micro); z.checked = x.confirm_zero;
           row.sent = JSON.stringify([x.counted_qty_micro, x.confirm_zero]); work.settle(tr); look(); row.at(x.counted_at);
         };
+        /** Written or said in the box above (count-say.mjs): one whole amount, sent like a typed one. */
+        row.say = (total) => {
+          for (const p of row.packs) p.input.value = '';
+          inp.value = inputQty(total); z.checked = total === 0; look(); closeReview(); return row.commit();
+        };
         row.changed = () => { const l = row.line(); return !l || JSON.stringify([l.counted_qty_micro, l.confirm_zero]) !== row.sent; };
         /** Typed and left: on its way to the server. Not a number: says so and stays. */
         row.commit = () => {
@@ -2775,6 +2811,14 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     const grpField = field('Rühm', grp); grpField.hidden = !groups.length;
     tools.append(field('Otsi või skänni', find), grpField, leftBox, sw);
     const none = el('div', 'cnt-none');
+    /** Goods the book does not know in this warehouse, as a line of the count. */
+    const lineOf = async (x) => ({ item_id: x.id, sku: x.sku, name: x.name, uom: x.uom, group: null, packs: (await packsOf(x.id)).filter((p) => p.active), barcodes: [],
+      counted_qty_micro: null, confirm_zero: false, book_qty_micro: 0, adjustment_qty_micro: null, adjustment_value_cents: null });
+    function addRow(ln) {
+      const row = countRow(ln); rows.push(row); tb.append(row.tr);
+      [...row.tr.cells].forEach((cell, i) => { cell.dataset.label = heads[i]; });
+      return row;
+    }
     const inGroup = (g) => !grp.value || (grp.value === '-' ? !g : g === grp.value || String(g || '').startsWith(`${grp.value} › `));
     function filter() {
       const q = find.value.trim();
@@ -2785,12 +2829,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       // Found on the shelf although the book knows nothing of it here: it can be counted all the same.
       for (const x of q ? inUse(st.items).filter((i) => !rows.some((r) => r.ln.item_id === i.id) && matches(i, q)).slice(0, 5) : []) {
         const add = el('button', 'secondary-btn cnt-add', `Lisa loendusse: ${x.name}`); add.type = 'button';
-        press(add, 'click', async () => {
-          const row = countRow({ item_id: x.id, sku: x.sku, name: x.name, uom: x.uom, group: null, packs: (await packsOf(x.id)).filter((p) => p.active), barcodes: [],
-            counted_qty_micro: null, confirm_zero: false, book_qty_micro: 0, adjustment_qty_micro: null, adjustment_value_cents: null });
-          rows.push(row); tb.append(row.tr); [...row.tr.cells].forEach((cell, i) => { cell.dataset.label = heads[i]; });
-          find.value = ''; filter(); goTo(row.inputs[0]);
-        });
+        press(add, 'click', async () => { const row = addRow(await lineOf(x)); find.value = ''; filter(); goTo(row.inputs[0]); });
         none.append(add);
       }
     }
@@ -2883,7 +2922,13 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     });
     rowsOf(table, th, tb);
     const bar = el('div', 'inv-form cnt-actions'); bar.append(reviewBtn, cancelBtn, msg);
-    body.append(tools, sumLine, saved, none, table, review, bar);
+    const say = sayBox({ el, option, qty: formatQty, unitName: (u) => UOM_ET[u] || u, memory: opened.said ||= {},
+      lines: () => rows.map((r) => r.ln),
+      more: async (words) => Promise.all(inUse(st.items).filter((i) => !rows.some((r) => r.ln.item_id === i.id) && words.some((w) => w.length > 2 && matches(i, w.slice(0, 4)))).slice(0, 8).map(lineOf)),
+      counted: (id) => { const r = rows.find((x) => x.ln.item_id === id); return r && !r.bad() ? r.total() : null; },
+      put: (ln, total) => (rows.find((r) => r.ln.item_id === ln.item_id) || addRow(ln)).say(total),
+      done: filter });
+    body.append(tools, say, sumLine, saved, none, table, review, bar);
     filter();
     if (!blind && c.pending_stock_events) followBook(c, sumLine, take);
   }

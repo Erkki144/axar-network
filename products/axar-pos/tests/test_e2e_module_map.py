@@ -48,7 +48,7 @@ def test_the_self_scan_opens_every_view_of_the_office_menu():
 
 
 def test_the_parts_of_the_postgres_suite_are_together_every_test_once():
-    """CI runs the server tests on PostgreSQL in two parts (30.12): together they are the whole suite, and both are read."""
+    """CI runs the server tests in two parts, on SQLite and on PostgreSQL (30.12): together they are the whole suite, and both are read."""
     import subprocess
     import sys
     from concurrent.futures import ThreadPoolExecutor
@@ -63,5 +63,7 @@ def test_the_parts_of_the_postgres_suite_are_together_every_test_once():
         whole, *parts = pool.map(lambda a: collected(*a), [(), *((f"--axar-server-part={k}/2",) for k in (1, 2))])
     assert sorted(parts[0] + parts[1]) == sorted(whole) and abs(len(parts[0]) - len(parts[1])) <= 1 and len(whole) > 2000
     flow = (ROOT.parents[1] / ".github/workflows/axar-pos.yml").read_text(encoding="utf-8")
-    assert "part: [1, 2]\n" in flow and "--axar-server-part=${{ matrix.part }}/2" in flow
-    assert all(f"/axar-postgres-{k}.xml" in flow for k in (1, 2))
+    assert flow.count("part: [1, 2]\n") == flow.count("--axar-server-part=${{ matrix.part }}/2") == 2
+    assert all(f"/axar-{db}-{k}.xml" in flow for db in ("postgres", "sqlite") for k in (1, 2))
+    # What only a full run can check is checked from what the parts saw.
+    assert "AXAR_INPUT_COVERAGE_REPORT" in flow and "check_input_paths.py" in flow and all(f"/axar-inputs-{k}.json" in flow for k in (1, 2))

@@ -14,6 +14,8 @@
  },
  "files": {
   "test_browser_parts.py": ["kassa"],
+  "test_catering_address_ui.py": ["kontor"],
+  "test_catering_kept_ui.py": ["kontor","ladu"],
   "test_catering_offer_ui.py": ["kontor","ladu","retseptuur","finantsid"],
   "test_print_ui.py": ["kontor","ladu"],
   "test_print_views_ui.py": ["kontor","ladu"],
@@ -43,6 +45,8 @@
   "test_people_portal_ui.py": ["kontor","tootajad","oigused"],
   "test_people_ux_quality.py": ["kontor","tootajad","oigused","finantsid"],
   "test_people_costs_ui.py": ["kontor","tootajad","finantsid","oigused"],
+  "test_event_result_ui.py": ["kontor","tootajad","finantsid"],
+  "test_people_shares_ui.py": ["kontor","tootajad","finantsid"],
   "test_people_week_ui.py": ["kassa","kontor","tootajad","finantsid","oigused"],
   "test_bill_payments_ui.py": [
    "kassa",
@@ -75,6 +79,7 @@
   "test_station_screen_ui.py": ["kook"],
   "test_kitchen_cross_off_ui.py": ["kook"],
   "test_recovery_note_disposition_ui.py": ["kassa", "ladu", "offline"],
+  "test_count_say_ui.py": ["ladu"],
   "test_easy_count_ui.py": ["ladu"],
   "test_stock_time_ui.py": ["ladu"],
   "test_move_many_ui.py": ["ladu"],
@@ -153,6 +158,12 @@
    "oigused",
    "kontor"
   ],
+  "test_discount_report_ui.py": ["kontor", "finantsid"],
+  "test_open_bills_ui.py": ["kassa", "kontor", "finantsid"],
+  "test_vat_month_ui.py": ["kontor", "finantsid"],
+  "test_price_history_ui.py": ["kontor", "ladu"],
+  "test_till_looks_ui.py": ["kassa"],
+  "test_till_pilot_ui.py": ["kassa"],
   "test_discount_ui.py": [
    "kassa",
    "oigused"
@@ -339,6 +350,11 @@
   ],
   "test_release_table_ui.py": ["kassa"],
   "test_counter_line_discount_ui.py": ["kassa"],
+  "test_cash_then_card_ui.py": ["kassa"],
+  "test_counter_items_ui.py": ["kassa"],
+  "test_time_prices_ui.py": ["kontor", "kassa"],
+  "test_combos_ui.py": ["kassa", "kook", "kontor"],
+  "test_combos_office_ui.py": ["kontor", "kassa"],
   "test_table_guests_ui.py": [
    "kassa",
    "kook"

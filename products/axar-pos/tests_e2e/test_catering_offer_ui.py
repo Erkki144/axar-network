@@ -42,10 +42,17 @@ def test_an_offer_of_two_options_is_accepted_changed_and_cooked(page, w, h):
     page.click("#offer-save")
     expect(page.locator("#offer-msg")).to_contain_text("Teenindus: kontrolli summat")
     page.locator(".offer-fee input").nth(1).fill("297,60")
+    page.click("#offer-pay summary")
     page.fill("#offer-advance", "30")
+    page.click("#offer-words summary")
     page.fill("#offer-terms", "Külaliste arvu saab muuta 3 päeva enne.")
+    look = page.locator("#offer-draft")                        # the client's page follows the typing, with the server's sums
+    for text in ("Näidis OÜ", "18:00", "1104,00 €", "331,20 €", "3 päeva enne"):
+        expect(look).to_contain_text(text)
+    expect(page.locator("#offer-now")).to_have_text("A 1104,00 € · B 969,60 €")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
+    assert page.evaluate("document.documentElement.scrollWidth") <= w               # with every closed line filled
     # The server saves it, the answer is lost: the second press makes no second offer.
     lost = []
 
@@ -107,8 +114,8 @@ def test_a_changed_event_says_so_on_its_offer(page):
     page.click("#offer-save")
     page.wait_for_selector("#offer-sheet")
     page.click("#catering-offer-back")
-    expect(page.locator("#catering-guests")).to_have_value("96")          # loaded; until then the form is locked (inert),
-    page.fill("#catering-guests", "100")                                  # which stops a person but not ``fill``
+    expect(page.locator("#catering-guests")).to_have_value("96")                      # loaded: until then the page is locked to a person
+    page.fill("#catering-guests", "100")
     saved(page, 2)
     page.click("#catering-offer-open")
     expect(page.locator("#catering-offer")).to_contain_text("Sündmust on pärast seda pakkumist muudetud")
@@ -117,3 +124,96 @@ def test_a_changed_event_says_so_on_its_offer(page):
     page.click("#offer-save")
     expect(page.locator("#offer-sheet")).to_contain_text("100 külalist")
     expect(page.locator("#catering-offer")).not_to_contain_text("Sündmust on pärast")
+
+
+def test_a_client_of_an_earlier_offer_is_typed_once_and_a_named_fee_asks_only_its_sum(page):
+    start(page)
+    new_event(page, "Kase pidu", 80)
+    dish(page, "Kohv")
+    page.click("#catering-offer-open")                                               # saves the event and goes on: one press
+    page.fill("#offer-client-name", "Näidis OÜ")
+    page.fill("#offer-client-contact", "Mari Näidis")
+    page.fill("#offer-client-phone", "555 0101")
+    page.click("#offer-save")
+    page.wait_for_selector("#offer-sheet")
+    page.click("#catering-offer-back")
+    page.click("#catering-back")
+    new_event(page, "Teine pidu", 10, days=12)
+    dish(page, "Kohv")
+    page.click("#catering-offer-open")
+    page.fill("#offer-client-phone", "555 0202")
+    page.fill("#offer-client-name", "Näidis OÜ")
+    expect(page.locator("#offer-client-contact")).to_have_value("")                  # what the person typed is never written over
+    page.fill("#offer-client-phone", "")
+    page.fill("#offer-client-name", "")
+    page.fill("#offer-client-name", "Näidis OÜ")
+    expect(page.locator("#offer-client-contact")).to_have_value("Mari Näidis")
+    page.get_by_role("button", name="+ Transport").click()
+    page.keyboard.type("40")                                                          # the name is there, the sum is waited for
+    expect(page.locator("#offer-now")).to_have_text("Kokku 65,00 €")
+    page.click("#offer-save")
+    expect(page.locator("#offer-sheet")).to_contain_text("65,00 €")
+    expect(page.locator("#offer-sheet")).to_contain_text("555 0101")
+
+
+def test_sums_that_do_not_come_say_so_and_a_saved_offer_needs_no_look(page):
+    start(page)
+    new_event(page, "Kase pidu", 80)
+    dish(page, "Kohv")
+    page.route("**/catering/offers/look", lambda r: r.abort())
+    page.click("#catering-offer-open")
+    expect(page.locator("#offer-look")).to_contain_text("Proovi uuesti")
+    page.unroute("**/catering/offers/look")
+    page.locator("#offer-look").get_by_role("button", name="Proovi uuesti").click()
+    expect(page.locator("#offer-draft")).to_contain_text("200,00 €")
+
+
+def test_the_clients_page_shows_the_dishes_and_a_lost_picture_leaves_no_hole(page):
+    from test_dish_cards_ui import photo
+    start(page)
+    new_event(page, "Kase pidu", 80)
+    dish(page, "Kohv", "drinks")
+    dish(page, "Päevasupp", "main")
+    ids = []
+    for n, name in enumerate(("Kohv", "Päevasupp")):
+        page.locator("[data-recipe]", has_text=name).click()
+        with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/dish-pictures")) as got:
+            page.set_input_files("#dish-file", photo(w=400, h=300, color=(200, 90 * n, 40)))
+        ids.append(got.value.json()["pictures"][0])
+        page.click("#dish-dialog-close")
+        expect(page.locator("#dish-dialog")).to_have_count(0)
+    page.click("#catering-offer-open")
+    expect(page.locator("#offer-draft .offer-photos canvas")).to_have_count(2)
+    expect(page.locator("#offer-draft .offer-photos figcaption")).to_have_text(["Päevasupp", "Kohv"])         # in the order it is served
+    expect(page.locator("#offer-draft")).to_contain_text("Allergeenid täpsustab köök enne kinnitamist: Päevasupp, Kohv.")
+    page.fill("#offer-client-name", "Näidis OÜ")
+    page.click("#offer-save")
+    expect(page.locator("#offer-sheet .offer-photos canvas")).to_have_count(2)
+    page.click("#catering-offer-back")
+    page.route(f"**/dish-pictures/{ids[1]}?**", lambda r: r.abort())
+    page.click("#catering-offer-open")
+    expect(page.locator("#offer-sheet .offer-photos figure")).to_have_count(1)
+    expect(page.locator("#offer-sheet .offer-photos canvas")).to_have_count(1)
+    assert "Pilti ei saanud" not in page.locator("#offer-sheet").inner_text()
+
+
+def test_an_older_answer_never_replaces_the_newer_sum(page):
+    start(page)
+    new_event(page, "Kase pidu", 80)
+    dish(page, "Kohv")
+    page.click("#catering-offer-open")
+    expect(page.locator("#offer-now")).to_have_text("Kokku 200,00 €")
+    held = []
+    page.route("**/catering/offers/look", lambda r: held.append(r))
+    page.get_by_role("button", name="+ Transport").click()
+    for n, euros in enumerate(("40", "50"), 1):
+        page.keyboard.type(euros)
+        while len(held) < n:
+            page.wait_for_timeout(50)
+        page.keyboard.press("Control+a")
+    held[1].continue_()
+    expect(page.locator("#offer-now")).to_have_text("Kokku 250,00 €")
+    with page.expect_response("**/catering/offers/look"):
+        held[0].continue_()
+    page.wait_for_timeout(200)
+    expect(page.locator("#offer-now")).to_have_text("Kokku 250,00 €")

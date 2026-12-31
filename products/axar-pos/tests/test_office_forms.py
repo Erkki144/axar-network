@@ -86,7 +86,8 @@ def _said_in(name, functions):
                 continue
             kind = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
             if kind not in ("Conflict", "NotFound", "Forbidden", "InvalidGrant", "InvalidCredentials", "Locked", "WeakSecret",
-                            "BadMapCell", "InvalidRoute", "TableBusy", "BankLineChanged", "InvalidPayment", "IdempotencyConflict"):
+                            "BadMapCell", "InvalidRoute", "TableBusy", "BankLineChanged", "InvalidPayment", "IdempotencyConflict",
+                            "InvalidInventory", "VariantRequired"):
                 continue
             arms = [node.args[0].body, node.args[0].orelse] if isinstance(node.args[0], ast.IfExp) else [node.args[0]]
             for a in arms:
@@ -106,9 +107,11 @@ SETUP = {
                "admin_table_update", "admin_kitchen_timers", "admin_kitchen_routes", "pos_settings_put"],
     "orders.py": ["set_table_active"],
     "payments.py": ["decide_bank_line", "bank_line"],
+    "catering_drafts.py": ["_scope", "draft", "_verified_payload", "_replay", "save", "detail"],
+    "catering_preview.py": ["_browser_int", "preview"],
     "catering_menus.py": ["save"],
     "catering_offer.py": ["offer"],
-    "catering_offers.py": ["_seen", "_payload", "_sheet", "_replay", "save", "mark"],
+    "catering_offers.py": ["_seen", "_payload", "_sums", "_sheet", "_replay", "save", "mark"],
 }
 
 

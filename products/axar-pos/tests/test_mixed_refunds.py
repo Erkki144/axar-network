@@ -19,6 +19,7 @@ from sqlalchemy import select
 from axar_pos.models import CardRefundAttempt, Refund
 from test_card_refunds import provider_refunds, recon_ok, refund, refunds_of
 from test_payments import open_bill, pay
+from test_sold_out_open_price import add_open_product
 
 
 def mixed_sale(a, lines, card, cash, tendered=None):
@@ -77,6 +78,37 @@ def test_B_cash_part_is_rounded_cumulatively_and_ends_at_the_cash_due(a, app):
     assert split(r2) == ("mixed", 250, 0, 250, 0)
     rs = refunds_of(app, sale_id)
     assert sum(x.cash_paid_cents for x in rs) == 350 and sum(x.card_refund_cents for x in rs) == 100
+    assert a.drawer()["expected_cents"] == 5000
+    recon_ok(a)
+
+
+def test_cash_taken_to_the_cent_goes_back_to_the_cent(a, app):
+    """4,49 = 2,37 in cash + 2,12 by card (owner 30.12): back in two parts, in all exactly 2,37 and 2,12."""
+    a.open_drawer(5000)
+    o = open_bill(a, [("KOHV", 1), ("SAI", 1)])
+    assert pay(a, o["id"], "cash", 237, 449, tendered_cents=237).status_code == 201
+    sale_id = pay(a, o["id"], "card", 212, 449).json()["bill"]["sale_id"]
+    assert a.drawer()["expected_cents"] == 5237
+    lines = {ln["sku"]: ln["line_no"] for ln in a.get(f"/api/v1/sales/{sale_id}").json()["lines"]}
+    assert split(refund(a, sale_id, [(lines["KOHV"], 1)])) == ("mixed", 250, 212, 40, 2)      # 0,38 in coins is 0,40
+    assert split(refund(a, sale_id, [(lines["SAI"], 1)])) == ("mixed", 199, 0, 197, -2)
+    assert a.drawer()["expected_cents"] == 5000
+    recon_ok(a)
+
+
+def test_a_part_of_the_goods_never_brings_more_coins_than_were_taken(a, app):
+    """2,50 + 0,01 paid 1,24 in cash + 1,27 by card. The coffee back is 1,23 in coins: rounded 1,25, but only 1,24 came in."""
+    a.open_drawer(5000)
+    o = open_bill(a, [("KOHV", 1)])
+    free = add_open_product(app)
+    r = a.c.put(f"/api/v1/orders/{o['id']}/lines", headers=a.h, json={"version": o["version"], "lines": [
+        {"product_id": a.product_id("KOHV"), "quantity": 1}, {"product_id": free, "quantity": 1, "unit_price_cents": 1}]})
+    assert r.status_code == 200, r.text
+    assert pay(a, o["id"], "cash", 124, 251, tendered_cents=124).status_code == 201
+    sale_id = pay(a, o["id"], "card", 127, 251).json()["bill"]["sale_id"]
+    lines = {ln["sku"]: ln["line_no"] for ln in a.get(f"/api/v1/sales/{sale_id}").json()["lines"]}
+    assert split(refund(a, sale_id, [(lines["KOHV"], 1)]))[:4] == ("mixed", 250, 127, 124)
+    assert split(refund(a, sale_id, [(lines["VABA24"], 1)]))[3] == 0
     assert a.drawer()["expected_cents"] == 5000
     recon_ok(a)
 

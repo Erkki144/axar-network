@@ -36,8 +36,8 @@ class DiscountRefused(DomainError):
 class Limits:
     """The most each product may be put down, in per cent."""
 
-    def __init__(self, s: Session, tenant_id: str):
-        self.s, self.tenant_id = s, tenant_id
+    def __init__(self, s: Session, tenant_id: str, location_id: int | None = None, now: datetime | None = None):
+        self.s, self.tenant_id, self.place, self.now = s, tenant_id, location_id, now
         self.groups = {i: (parent, pct) for i, parent, pct in s.execute(select(
             ProductGroup.id, ProductGroup.parent_id, ProductGroup.discount_max_pct).where(ProductGroup.tenant_id == tenant_id))}
         self._base: dict[int, Product | None] = {}
@@ -67,6 +67,13 @@ class Limits:
     def of_id(self, product_id: int) -> int:
         p = self.s.get(Product, product_id)
         return self.of(p) if p is not None and p.tenant_id == self.tenant_id else NO_LIMIT
+
+    def timed(self, x) -> bool:
+        """Is a line or an extra at a time price? By the moment it was put on the bill, or now for a counter sale. Such
+        a price is already the lower one: it takes nothing more off (owner 30.12)."""
+        from .catalog import at_time_price
+
+        return at_time_price(self.s, self.tenant_id, x.product_id, self.place, x.priced_at or self.now, x.held_price_cents)
 
 
 @dataclass
@@ -138,38 +145,43 @@ def asked(s: Session, tenant_id: str, location_id: int, *, discount_id: int | No
 class Giver:
     """Gives one asked discount to lines: how much each product takes of it."""
 
-    def __init__(self, s: Session, tenant_id: str, ask: Asked):
-        self.s, self.tenant_id, self.ask, self.limits = s, tenant_id, ask, Limits(s, tenant_id)
+    def __init__(self, s: Session, tenant_id: str, ask: Asked, location_id: int, now: datetime | None = None):
+        self.s, self.tenant_id, self.ask, self.limits = s, tenant_id, ask, Limits(s, tenant_id, location_id, now)
 
     def holds(self, product_id: int) -> bool:
         p = self.s.get(Product, product_id)
         return p is not None and p.tenant_id == self.tenant_id and (self.ask.everything or self.ask.scope.holds(p, self.limits.groups))
 
-    def share(self, product_id: int) -> int:
-        """Per cent for this product; 0 = none."""
-        return min(self.ask.pct, self.limits.of_id(product_id)) if self.holds(product_id) else 0
+    def share(self, line) -> int:
+        """Per cent for this line; 0 = none."""
+        return min(self.ask.pct, self.limits.of_id(line.product_id)) if self.holds(line.product_id) and not self.limits.timed(line) else 0
 
-    def exactly(self, product_id: int) -> int:
+    def exactly(self, line) -> int:
         """The per cent asked for one line. More than the product takes is refused, never quietly made smaller."""
-        if not self.holds(product_id):
+        if not self.holds(line.product_id):
             raise DiscountRefused("this discount is not for this product")
-        if (share := self.share(product_id)) < self.ask.pct:
+        if self.limits.timed(line):
+            raise DiscountRefused("a time price takes no other discount")
+        if (share := self.share(line)) < self.ask.pct:
             raise DiscountRefused(f"this product takes at most {share} % off" if share else "this product takes no discount")
         return share
 
 
-def previewed(s: Session, tenant_id: str, lines: list, whole: Asked | None, own: dict[int, Asked | None]) -> list:
+def previewed(s: Session, tenant_id: str, lines: list, whole: Asked | None, own: dict[int, Asked | None], *,
+              location_id: int, now: datetime) -> list:
     """A counter sale's lines as its discounts would leave them. Nothing is written. ``own``: by the line's place, a
     discount in place of the whole sale's (None = without any), refused like ``orders.set_discount`` refuses it."""
-    everyone = Giver(s, tenant_id, whole) if whole else None
+    everyone = Giver(s, tenant_id, whole, location_id, now) if whole else None
     out = []
     for i, ln in enumerate(lines):
         ask = own.get(i, whole)
-        if ask is None:
+        if ln.combo is not None and own.get(i) is not None:
+            raise DiscountRefused("a part of a combo takes no other discount")
+        if ask is None or ln.combo is not None:
             out.append(ln)
             continue
-        giver = everyone if i not in own else Giver(s, tenant_id, ask)
-        pct = (giver.exactly(ln.product_id) if i in own else giver.share(ln.product_id)) or None
+        giver = everyone if i not in own else Giver(s, tenant_id, ask, location_id, now)
+        pct = (giver.exactly(ln) if i in own else giver.share(ln)) or None
         out.append(dataclasses.replace(ln, discount_pct=pct, discount_reason=pct and ask.reason_code, discount_name=pct and ask.name,
                                        extras=tuple(with_shares(giver.limits, list(ln.extras), pct))))
     return out
@@ -178,7 +190,7 @@ def previewed(s: Session, tenant_id: str, lines: list, whole: Asked | None, own:
 def with_shares(limits: Limits, xs: list, dish_pct: int | None) -> list:
     """The paid extras of a line go with their dish's discount, each within its own limit: ``pct`` says it when it differs."""
     def own(x) -> int | None:
-        pct = min(dish_pct, limits.of_id(x.product_id)) if dish_pct else None
+        pct = (0 if limits.timed(x) else min(dish_pct, limits.of_id(x.product_id))) if dish_pct else None
         return None if pct == dish_pct else pct
     return [dataclasses.replace(x, pct=own(x)) for x in xs]
 

@@ -18,9 +18,9 @@ rea soodustus, tühistus põhjuse ja PIN-iga, osa- ja segamaksed, tagastused, X/
 | K3 | Päris kaarditerminal | praegu proovimaksed | omanik: leping ja mudel |
 | K4 | Tšeki kohustuslikud andmed | ettevõtte andmed, juriidiline ülevaatus | #294, omanik ja PRIME |
 | K5 | Kohapeal või kaasa | tehtud harus: korv, tšekk, köök, aruanne | kontroll ja ühendamine |
-| K6 | Kombod ja päevapakkumine ühe hinnaga | supp + kohv ühe nupuga, käibemaks jaguneb õigesti | järgmine |
-| K7 | Ajahinnad ja kampaaniad | lõunahind, happy hour; praegu käsitsi soodustus | järgmine |
-| K8 | Soodustused | tehtud harus: leti müük ja kogu arve, toote ja rühma piir, kontoris tehtud nimega soodustused | kontroll ja ühendamine; summas, ajalised ja automaatsed ning aruanne puuduvad |
+| K6 | Kombod ja päevapakkumine ühe hinnaga | supp + kohv ühe nupuga, käibemaks jaguneb õigesti | tehtud 30.12, mustandis (`KOMPLEKTID_K6.md`) |
+| K7 | Ajahinnad ja kampaaniad | lõunahind, happy hour; praegu käsitsi soodustus | ehitatud 30.12 (`AJAHINNAD_K7.md`) |
+| K8 | Soodustused | tehtud harus: leti müük ja kogu arve, toote ja rühma piir, kontoris tehtud nimega soodustused | kontroll ja ühendamine; aruanne tehtud 30.12 (Müügiaruanded → Soodustused); summas ja automaatsed puuduvad |
 | K9 | Pooleli müügi ootele panek | järgmine klient, kui esimene otsib rahakotti | tehtud harus, vt `POS_PRAKTIKA.md` 4.18 |
 | K10 | Jootraha | terminalil ja kassas, eraldi käibest | omaniku otsus maksustamise kohta |
 | K11 | Kinkekaart ja vautšer jäägiga | praegu ainult tooteliik | hiljem |
@@ -46,15 +46,15 @@ tööjõukulu, SAFE, kassamenüü, cateringi sündmused, menüüd ja pakkumised,
 | T3 | Kinnitatud sündmus → kaup, köök, inimesed | ostulist, ettevalmistus, graafik | järgmine, #408 |
 | T4 | Sündmuse arve ja tegelik tulemus | ettemaks, lõpparve, plaan ja tegelik | pärast T3 |
 | T5 | Müügiarve kohustuslikud andmed | arve teisele ettevõttele | #294, PRIME ja omanik |
-| T6 | Käibemaksu kuu kokkuvõte | praegu käib müügiaruandest käsitsi | järgmine; vormi kontrollib raamatupidaja |
+| T6 | Käibemaksu kuu kokkuvõte | müügi pool määrade kaupa | tehtud 30.12 (Müügiaruanded → Käibemaks); ostude pool puudub, vormi kontrollib raamatupidaja |
 | T7 | Andmed raamatupidamisprogrammi | praegu ainult järjekord ja CSV | omanik: milline programm |
 | T8 | Tarnija e-arve lugemine | vähem trükkimist vastuvõtul | omanik: operaator; otsus |
-| T9 | Inventuur teksti ja häälega | kiirem lugemine, inimene kinnitab iga koguse | järgmine, ilma tasulise AI-ta |
+| T9 | Inventuur teksti ja häälega | kiirem lugemine, inimene kinnitab iga koguse | ehitatud 30.12 ilma tasulise AI-ta (`STOCKTAKE_WRITE_OFF.md`); fotolt lugemine ootab omaniku otsust |
 | T10 | Inventuur fotolt | | omanik: tasulise AI luba |
 | T11 | Kõlblikkusaeg ja partii | mis läheb enne vanaks | hiljem, koos SAFE-ga |
 | T12 | Hinnasildid | pood ja vitriin | hiljem |
 | T13 | Kohtade võrdlus kõrvuti, eelarve | omaniku ülevaade | hiljem |
-| T14 | Tarnija hinna ajalugu ühes vaates | praegu ainult dokumentides | hiljem |
+| T14 | Tarnija hinna ajalugu ühes vaates | iga ost, ühiku hind ja muutus | tehtud 30.12 (Laoseis → kaup → Ostuhinnad) |
 | T15 | Kirja saatmine programmist | pakkumine ja arve kliendile | omanik: teenus ja aadress |
 | T16 | Puudumised, palgaandmed, lepingud | | PRIME (#398, #399) |
 

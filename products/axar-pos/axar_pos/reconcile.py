@@ -158,12 +158,12 @@ def _sale_totals(s: Session, tenant_id: str) -> _Finding:
             f.fail(sale_id=sale.id, sale=[sale.total_cents, sale.vat_cents, sale.net_cents], lines=[g, v, n],
                    line_count=c)
     # owner 07.12: a line's gross is its base minus exactly its (half-up) discount
-    for sid, no, unit, qty, pct, off, gross in s.execute(
+    for sid, no, unit, qty, pct, off, gross, combo in s.execute(
             select(SaleLine.sale_id, SaleLine.line_no, SaleLine.unit_price_cents, SaleLine.quantity,
-                   SaleLine.discount_pct, SaleLine.discount_cents, SaleLine.gross_cents)
+                   SaleLine.discount_pct, SaleLine.discount_cents, SaleLine.gross_cents, SaleLine.combo_off_cents)
             .where(SaleLine.tenant_id == tenant_id)):
         base = int(unit) * int(qty)
-        if int(off or 0) != services.discount_cents(base, pct) or int(gross) != base - int(off or 0):
+        if int(off or 0) != (services.discount_cents(base, pct) if combo is None else combo * int(qty)) or combo is not None and pct or int(gross) != base - int(off or 0):
             f.fail(sale_id=sid, line_no=no, base_cents=base, discount_pct=pct, discount_cents=off,
                    gross_cents=gross, reason="line gross is not unit × qty − discount")
     return f
@@ -774,8 +774,8 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
     the earlier approved price the till still had: proved again here from its
     entry); every approved price was
     approved by someone other than its proposer (four eyes)."""
-    from . import catalog
-    from .models import PriceVersion
+    from . import catalog, combos
+    from .models import ComboVersion, PriceVersion, TimePrice
 
     f = _Finding("R14.sale_prices", "Müügihind = sel hetkel kehtinud kinnitatud hind; neli silma")
     products = {p.id: p for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id))}
@@ -800,6 +800,16 @@ def _sale_prices(s: Session, tenant_id: str) -> _Finding:
                 f.fail(sale_id=sale.id, line_no=ln.line_no, product_id=ln.product_id, location_id=loc,
                        charged_cents=ln.unit_price_cents, valid_price_cents=cache[key],
                        at=sale.created_at.isoformat())
+        if any(ln.combo_version_id for ln in sale.lines) and not combos.proved(s, tenant_id, sale.lines):
+            f.fail(sale_id=sale.id, reason="a combo's lines do not add up to its approved price")
+    for v in s.scalars(select(ComboVersion).where(ComboVersion.tenant_id == tenant_id, ComboVersion.status == "approved")):
+        f.checked += 1
+        if not v.decided_by or v.decided_by == v.created_by:
+            f.fail(combo_version_id=v.id, reason="four eyes broken", proposed_by=v.created_by, approved_by=v.decided_by)
+    for v in s.scalars(select(TimePrice).where(TimePrice.tenant_id == tenant_id, TimePrice.status == "approved")):
+        f.checked += 1
+        if not v.decided_by or v.decided_by == v.created_by:
+            f.fail(time_price_id=v.id, product_id=v.product_id, reason="four eyes broken", proposed_by=v.created_by, approved_by=v.decided_by)
     for v in s.scalars(select(PriceVersion).where(PriceVersion.tenant_id == tenant_id,
                                                   PriceVersion.status == "approved")):
         f.checked += 1

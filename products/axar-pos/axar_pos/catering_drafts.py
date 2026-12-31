@@ -72,7 +72,7 @@ def result(d: CateringDraft, r: CateringDraftRevision, *, include_payload: bool 
            "event_date": r.event_date.isoformat(), "guests": payload["request"]["guests"],
            "status": "estimate_draft", "snapshot_hash": r.payload_hash,
            "created_by": r.created_by, "created_at": r.created_at.isoformat(),
-           "net_cents": payload["estimate"]["net_cents"],
+           "net_cents": payload["estimate"]["net_cents"], "gross_cents": payload["estimate"]["gross_cents"],
            "gross_per_guest_cents": payload["estimate"]["gross_per_guest_cents"],
            "missing_costs": payload["estimate"]["missing_costs"],
            "estimated_result_cents": payload["estimate"]["estimated_result_cents"]}
@@ -159,6 +159,21 @@ def listing(s: Session, who, q: str | None, limit: int, *, when: str = "all", to
     elif when=="past":
         stmt,order=stmt.where(R.event_date<today),(R.event_date.desc(),R.title_search,R.id)
     return [result(d,r,include_payload=False) for d,r in s.execute(stmt.order_by(*order).limit(limit))]
+
+
+def used_sections(s: Session, who) -> dict[int, str]:
+    """The course each dish stood in the last time an event had it: where it is offered to go the next time."""
+    R, D = CateringDraftRevision, CateringDraft
+    stmt = select(R).join(D, (D.tenant_id == R.tenant_id) & (D.id == R.draft_id)).where(R.tenant_id == who.tenant_id)
+    visible = who.visible_locations()
+    if visible is not None:
+        stmt = stmt.where(D.location_id.in_(visible))
+    out: dict[int, str] = {}
+    for r in s.scalars(stmt.order_by(R.created_at.desc(), R.revision.desc(), R.id.desc()).limit(100)):
+        for line in json.loads(r.payload_json).get("request", {}).get("lines", []):
+            if line.get("section"):
+                out.setdefault(line["product_id"], line["section"])
+    return out
 
 
 def detail(s: Session, who, ident: str, revision: int | None):

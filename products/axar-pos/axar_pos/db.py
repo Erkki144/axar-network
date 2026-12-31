@@ -326,6 +326,13 @@ def migrate(engine: Engine) -> None:
                                      ("order_lines", "discount_name", "VARCHAR(40)"), ("sale_lines", "discount_name", "VARCHAR(40)")):
                 if col not in {c["name"] for c in inspect(conn).get_columns(table)}:
                     conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
+            # 0113: nothing was sold as a combo before it.
+            for table in ("order_lines", "sale_lines", "kitchen_ticket_lines"):
+                have = {c["name"] for c in inspect(conn).get_columns(table)}
+                for col, kind in (("combo_no", "INTEGER"), ("combo_version_id", "VARCHAR(36)"), ("combo_name", "VARCHAR(60)"),
+                                  ("combo_off_cents", "BIGINT")):
+                    if col not in have and (col == "combo_name" or table != "kitchen_ticket_lines"):
+                        conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
             _allow_a_product_on_several_lines(conn)
             # 0074: nobody has checked the goods made before it.
             if "allergens" not in {c["name"] for c in inspect(conn).get_columns("items")}:

@@ -13,10 +13,14 @@ export const EVENT_ET = {
   'card.provider_mismatch': 'Kaardimakse lahknevus', 'sync.conflict': 'Võrguühenduseta kirje konflikt',
   'sync.chain_broken': 'Võrguühenduseta kirjete ahel katki', 'sync.added_to_closed_shift': 'Ootel kirje lisati oma suletud vahetusse', 'sync.older_price_accepted': 'Kassa müük võeti vastu varasema kinnitatud hinnaga', 'sync.discount_accepted': 'Kassas antud soodustus kinnitati tagantjärele', 'sync.refund_without_stock': 'Kassa tagastus: raha kirjas, laoseis ei muutunud (müük ei võtnud laost)', 'sync.refund_money_only': 'Kassa tagastus võeti vastu ainult rahana, laoseis ei muutunud', 'sync.quarantine_dismissed': 'Võrguühenduseta kirje tagasi lükatud',
   // products, prices and the till menu
+  'catalog.combo_proposed': 'Komplekt esitatud kinnitamiseks', 'catalog.combo_approved': 'Komplekt kinnitatud',
+  'catalog.combo_rejected': 'Komplekti ettepanek tagasi lükatud', 'catalog.combo_active': 'Komplekt müüki pandud või müügilt võetud',
   'catalog.discount_saved': 'Soodustus salvestatud', 'catalog.discount_limit': 'Toote soodustuse piir muudetud',
   'catalog.extra_added': 'Lisand tootele lisatud', 'catalog.extra_removed': 'Lisand tootelt eemaldatud',
   'catalog.group_saved': 'Tooterühm salvestatud', 'catalog.groups_ordered': 'Tooterühmade järjekord muudetud', 'catalog.headings_adopted': 'Kassa pealkirjadest tehti rühmad',
   'catalog.products_regrouped': 'Tooted tõsteti teise rühma', 'pricing.cost_limit': 'Toorainekulu piir muudetud', 'pricing.lists_imported': 'Müügikohtade hinnad loetud sisse failist',
+  'pricing.time_price_proposed': 'Ajahind esitatud kinnitamiseks', 'pricing.time_price_approved': 'Ajahind kinnitatud',
+  'pricing.time_price_rejected': 'Ajahinna ettepanek tagasi lükatud', 'pricing.time_price_ended': 'Ajahind lõpetatud',
   'pricing.own_list': 'Koht sai oma hinnakirja', 'pricing.prices_proposed': 'Hind esitatud kinnitamiseks', 'product.sold_out': 'Toode märgitud otsas olevaks', 'product.available': 'Toode jälle müügil',
   'menu.draft_saved': 'Kassamenüü mustand salvestatud', 'menu.published': 'Kassamenüü avaldatud', 'menu.reused': 'Kassamenüü võetud teisest kohast', 'catering.offer_saved': 'Cateringi pakkumine salvestatud', 'catering.offer_marked': 'Cateringi pakkumise vastus märgitud', 'catering.menu_saved': 'Cateringi menüü salvestatud', 'catering.draft_revision': 'Cateringu mustand salvestatud',
   // places, days, money

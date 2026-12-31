@@ -41,7 +41,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from . import auth, authority, discounts, edge_sync, journal, sync
+from . import auth, authority, combos, discounts, edge_sync, journal, sync, time_prices
 from .models import (Device, DeviceInbox, Location, PosSettings, PriceList, PriceVersion, Product, ProductBarcode, ProductExtra,
                      ProductGroup, Register, Sale, TaxRate, Tenant)
 from .services import Conflict, DomainError
@@ -162,6 +162,8 @@ def goods(s: Session, device: Device) -> dict:
         "courses": [{"id": i, "course": c} for i, c in s.execute(select(ProductGroup.id, ProductGroup.course).where(
             ProductGroup.tenant_id == tid, ProductGroup.course.is_not(None)).order_by(ProductGroup.id))],
         "discounts": discounts.for_edge(s, tid, loc.id),      # beside the goods for the same reason
+        "combos": combos.for_edge(s, tid, loc.id),
+        "time_prices": time_prices.for_edge(s, tid, loc.id),
         "prices": [_price(v) for v in s.scalars(select(PriceVersion).where(
             PriceVersion.tenant_id == tid, PriceVersion.status == "approved", here).order_by(PriceVersion.id))],
         "limits": _out(limits, _LIMITS) if limits else None,
@@ -345,6 +347,8 @@ def _store(s: Session, *, device: dict, node: dict, token: str, now: datetime) -
     s.add_all(ProductExtra(tenant_id=tid, **r) for r in node.get("extras", []))
     put_courses(s, tid, node)
     discounts.take_from_centre(s, tid, node)
+    combos.take_from_centre(s, tid, node)
+    time_prices.take_from_centre(s, tid, node)
     s.add_all(price_row(tid, r) for r in node["prices"])
     if node["limits"]:
         s.add(PosSettings(tenant_id=tid, updated_at=now, updated_by="central", **node["limits"]))

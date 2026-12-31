@@ -110,10 +110,10 @@ def test_tablet_layout(tablet):
 
 def test_empty_cart_and_closed_drawer_block_payment(phone):
     expect(phone.locator("#pay-button")).to_be_disabled()
-    expect(phone.locator("#quote-state")).to_contain_text("Kassa on suletud")
+    expect(phone.locator("#quote-state")).to_contain_text("Vahetus on suletud")
     add(phone, "Kohv")
     wait_quote_or_closed = phone.locator("#quote-state")
-    expect(wait_quote_or_closed).to_contain_text("Kassa on suletud")
+    expect(wait_quote_or_closed).to_contain_text("Vahetus on suletud")
     expect(phone.locator("#pay-button")).to_be_disabled()
 
 
@@ -124,8 +124,13 @@ def test_insufficient_tender_cannot_be_confirmed(phone, server):
     phone.click("#pay-button")
     phone.fill("#tender-input", "1,00")
     expect(phone.locator("#payment-error")).to_have_text("Sularahast ei piisa.")
-    expect(phone.locator("#confirm-payment")).to_be_disabled()
+    # The button that sells is gone; what is offered is the cash there is and the rest by card (owner 30.12).
+    expect(phone.locator("#confirm-payment")).to_have_count(0)
+    expect(phone.locator("#cash-then-card")).to_contain_text("ülejäänud 4,90 € kaardiga")
     assert sales(server) == []
+    phone.click("#cash-then-card")
+    expect(phone.locator("#bill-remaining")).to_have_text("4,90 €")
+    assert sales(server) == []                # 1,00 € taken is not a sale of 5,90 €
 
 
 def test_cash_rounding_shown_from_server(phone, server):
@@ -313,7 +318,7 @@ def test_close_drawer_requires_confirmation_and_shows_variance(phone, server):
 def test_table_bill_survives_reload_and_is_paid_via_api(phone, server):
     open_drawer(phone)
     phone.click('[data-mode="tables"]')
-    expect(phone.locator(".demo-banner")).to_contain_text("DEMO päised")   # demo mode says so; server mode shows nothing
+    expect(phone.locator("#mode-pill")).to_have_text("● DEMO")             # said once, in plain sight (#417)
     phone.locator("#table-grid .table-card", has_text="Laud 02").click()
     add(phone, "Päevasupp", 2)
     phone.click("#send-button")

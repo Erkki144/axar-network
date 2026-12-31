@@ -447,10 +447,10 @@ def product_new_group(w):
     return "#new-submit"
 
 
-def _card(w, name="KOHV · Kohv"):
+def _card(w, name="KOHV · Kohv", shows="#card-save"):
     office(w, "catalog")
     w.tap(w.p.locator("button.cat-open", has_text=name).first)
-    w.p.wait_for_selector("#card-save")
+    w.p.wait_for_selector(shows)
 
 
 def product_card(w):
@@ -508,6 +508,74 @@ def discount_change(w):
     return "#disc-save"
 
 
+def _part(w, no, words):
+    """Search and take: the words of a search are not kept, so they are not counted as written."""
+    w._at(f"#combo-find-{no}").fill(words)
+    w.hand += 1
+    w.tap(f"#combo-find-{no} >> xpath=ancestor::fieldset >> .combo-found button")
+
+
+def _combo(w, name, **kw):
+    ids = {p["name"]: p["id"] for p in w.api("GET", "/api/v1/catalog/products")}
+    return w.api("POST", "/api/v1/catalog/combos", {"name": name, "price_cents": 720, "location_id": w.here["id"],
+                                                    "parts": [{"products": [ids["Päevasupp"]]}, {"products": [ids["Kohv"]]}], **kw})
+
+
+def combo(w):
+    """Soup and coffee at one price: a name, the price and two products."""
+    office(w, "combos")
+    w.type("#combo-name", f"Lõuna {w.n}")
+    w.type("#combo-price", "7,20")
+    _part(w, 0, "supp")
+    _part(w, 1, "kohv")
+    return "#combo-save"
+
+
+def combo_change(w):
+    c = _combo(w, f"Eine {w.n}")
+    _approved(w, c["version_id"])
+    office(w, "combos")
+    w.go(f"#combo-list button >> text=Eine {w.n}")
+    w.type("#combo-price", "6,90")
+    return "#combo-save"
+
+
+def _approved(w, version):
+    w.api("POST", f"/api/v1/catalog/combos/versions/{version}/approve", {}, head=_approver(w))
+
+
+def _approver(w):
+    """A third person: the owner has proposed, the one at the office is about to change."""
+    if not getattr(w, "approver", None):
+        made = w.api("POST", "/api/v1/admin/staff", {"display_name": "Teine omanik", "roles": [{"role": "owner"}]})["id"]
+        secret = w.api("PUT", f"/api/v1/admin/staff/{made}/credentials", {"login": "teine", "password": PW})["totp_secret"]
+        r = httpx.post(f"{w.srv.base}/api/v1/auth/login", json={"tenant_id": "demo", "login": "teine", "password": PW,
+                                                                 "totp": auth.totp_at(secret, int(time.time()) // 30)}, timeout=10)
+        assert r.status_code == 200, r.text
+        w.approver = {"Authorization": f"Bearer {r.json()['token']}"}
+    return w.approver
+
+
+def combo_approve(w):
+    _combo(w, f"Amps {w.n}")
+    office(w, "combos")
+    return w.p.locator(f"[data-waits='Amps {w.n}']").get_by_role("button", name="Kinnita")
+
+
+def combo_back(w):
+    """A place manager turns down what is meant for the own place."""
+    _combo(w, f"Ei {w.n}")
+    office(w, "combos")
+    return w.p.locator(f"[data-waits='Ei {w.n}']").get_by_role("button", name="Lükka tagasi")
+
+
+def combo_off(w):
+    c = _combo(w, f"Välja {w.n}")
+    _approved(w, c["version_id"])
+    office(w, "combos")
+    return w.p.locator(f"[data-combo='Välja {w.n}']").get_by_role("button", name="Võta müügilt")
+
+
 def variant(w):
     _card(w)
     w.type("#variant-label", f"suur {w.n}")
@@ -526,6 +594,57 @@ def price(w):
     _card(w)
     w.type("tr[data-list=base] .cat-new-price", f"5,{w.n % 100:02d}")
     return "#price-submit"
+
+
+def _dish(w):
+    """A dish of its own: another job may give the shared coffee variants, and then its price stands on their cards."""
+    w.dish = getattr(w, "dish", 0) + 1
+    name = f"Lõunasupp {w.dish:03d}"
+    made = w.api("POST", "/api/v1/catalog/products", {"name": name, "base_price_cents": 590})
+    w.api("POST", f"/api/v1/pricing/prices/{made['price_draft']['id']}/approve", {}, head=_approver(w))
+    return name, made["product"]["id"]
+
+
+def _time_price(w, approved=False):
+    """Of the own place, so the manager of a place has it too. The person scrolls the card to it."""
+    name, dish = _dish(w)
+    v = w.api("POST", f"/api/v1/pricing/products/{dish}/time-prices", {"location_id": w.here["id"], "price_cents": 490, "days": 127,
+                                                                      "from_minute": 660, "to_minute": 840})["id"]
+    if approved:
+        w.api("POST", f"/api/v1/pricing/time-prices/{v}/approve", {}, head=_approver(w))
+    _card(w, name, shows="#time-prices .disc-list")
+    row = w.p.locator(f"#time-prices [data-time-price='{v}']")
+    row.scroll_into_view_if_needed()
+    return row
+
+
+def time_price(w):
+    """Lunch: weekdays and hours are chosen already, only the price is written."""
+    _card(w, _dish(w)[0], shows="#time-add")
+    w.tap("#time-add")
+    w.type("#time-price", "4,90")
+    return "#time-save"
+
+
+def time_price_change(w):
+    w.tap(_time_price(w, True).get_by_role("button", name="Muuda"))
+    w.type("#time-price", "4,50")
+    return "#time-save"
+
+
+def time_price_end(w):
+    return _time_price(w, True).get_by_role("button", name="Lõpeta")
+
+
+def time_price_back(w):
+    return _time_price(w).get_by_role("button", name="Lükka tagasi")
+
+
+def time_price_approve(w):
+    v = _time_price(w).get_attribute("data-time-price")
+    w.hand = 0                                             # looked at on the card only to know which one it is
+    office(w, "catalog")
+    return w.p.locator(f"#time-pending [data-time-price='{v}']").get_by_role("button", name="Kinnita")
 
 
 def cost_limit(w):
@@ -683,17 +802,17 @@ def bank_closed(w):
 
 
 JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, supplier_credit, goods, goods_edit, allergens, goods_group, pack, transfer,
-        write_off, count_start, recipe, dish_words, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, card_count, card_minimum, card_discount, discount, discount_change, variant, extra, price, cost_limit, margin_price,
+        write_off, count_start, recipe, dish_words, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, card_count, card_minimum, card_discount, discount, discount_change, combo, combo_change, combo_approve, combo_back, combo_off, variant, extra, price, time_price, time_price_change, time_price_end, time_price_back, time_price_approve, cost_limit, margin_price,
         product_group, price_list, staff, staff_change, staff_return, device, table, kitchen, timer, place, till, settings, bank_to_invoice, bank_closed]
 
 
 # These hold in every place, so the manager of one place does not see the form at all (F117).
-WHOLE_COMPANY = {card_discount, discount, discount_change, goods_edit, allergens, recipe, dish_words, swap_goods, ready_goods, product, product_new_group, product_card, variant, extra, price, cost_limit, margin_price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
+WHOLE_COMPANY = {card_discount, discount, discount_change, combo_approve, time_price_approve, goods_edit, allergens, recipe, dish_words, swap_goods, ready_goods, product, product_new_group, product_card, variant, extra, price, cost_limit, margin_price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
 MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, supplier_credit: 4, goods: 2, goods_edit: 3, allergens: 2, goods_group: 2,
         pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, dish_words: 3, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
-        product_new_group: 5, product_card: 3, card_count: 3, card_minimum: 3, card_discount: 3, discount: 3, discount_change: 3, variant: 4, extra: 4, price: 3, cost_limit: 2, margin_price: 2, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
+        product_new_group: 5, product_card: 3, card_count: 3, card_minimum: 3, card_discount: 3, discount: 3, discount_change: 3, combo: 7, combo_change: 2, combo_approve: 1, combo_back: 1, combo_off: 1, variant: 4, extra: 4, price: 3, time_price: 4, time_price_change: 4, time_price_end: 2, time_price_back: 2, time_price_approve: 1, cost_limit: 2, margin_price: 2, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
         kitchen: 3, timer: 2, place: 3, till: 2, settings: 2, bank_to_invoice: 2, bank_closed: 3}
 
 
@@ -730,8 +849,8 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 139
-PARTS = 4
+SAVES = 147
+PARTS = 5
 
 
 @pytest.mark.parametrize("part", range(PARTS))
@@ -1011,12 +1130,13 @@ def test_a_new_save_is_looked_at_here():
     shift or a day; receipt series; kitchen routes; many goods moved to a group and headings made into groups
     (test_groups_ui.py; a second press sets the same group again); a place leaves a
     shared price list (test_place_prices_ui.py; a second press finds it done).
-    An offer to a client has its whole job, with a lost answer and a double press, in test_catering_offer_ui.py. Pictures of
+    An offer to a client has its whole job, with a lost answer and a double press, in test_catering_offer_ui.py; its
+    sums while it is written are only asked, nothing is kept. Pictures of
     a dish (test_dish_cards_ui.py) and taking an extra away (test_extras_ui.py; a second press finds it done) are there.
     The till's buttons (a draft is kept by its version, publishing twice changes nothing) are in test_till_buttons_ui.py.
     A setting changed in the product list itself (saved at once, a refused one goes back) is in test_product_card_ui.py.
     PEOPLE (shifts, copy and publish of a week, clock time) has its whole jobs, with a lost answer and a double press,
-    in test_people_week_ui.py and test_people_clock_ui.py.
+    in test_people_week_ui.py and test_people_clock_ui.py; what a shift was for has them in test_people_shares_ui.py.
     """
     from pathlib import Path
 
