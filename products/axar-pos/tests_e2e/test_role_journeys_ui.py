@@ -134,7 +134,8 @@ def test_the_waiter_on_a_phone_has_the_menu_right_after_choosing_a_table(browser
     p = ctx.new_page()
     wrong = []
     p.on("pageerror", lambda e: wrong.append(str(e)))
-    p.on("response", lambda r: wrong.append((r.status, r.url)) if r.status >= 400 else None)
+    # „How many are left“ may be on its way when the till is locked: its late 401 locks nobody out (AUTH.session in api()).
+    p.on("response", lambda r: wrong.append((r.status, r.url)) if r.status >= 400 and not (r.status == 401 and "/left?" in r.url) else None)
     p.goto(f"{b}/one/")
     p.fill("#enroll-code", auth_server.enroll_code())
     p.click("#enroll-submit")
