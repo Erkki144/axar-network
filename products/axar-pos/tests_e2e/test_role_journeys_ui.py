@@ -144,6 +144,7 @@ def test_the_waiter_on_a_phone_has_the_menu_right_after_choosing_a_table(browser
     cards = p.locator(".table-card:visible")
     expect(cards).to_have_count(8)
     expect(p.locator("#table-others")).to_be_hidden()
+    p.evaluate("document.documentElement.style.overflowAnchor = document.body.style.overflowAnchor = 'none'")      # not every phone keeps the place by itself
     p.evaluate("window.scrollTo(0, 300)")
     cards.last.click()                                         # the last one: the page was long, now it begins with the table
     expect(cards).to_have_count(1)
