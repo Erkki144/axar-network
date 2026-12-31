@@ -79,6 +79,9 @@ def test_two_options_stand_side_by_side_and_the_client_takes_one(goods):
     with goods["app"].state.session_factory() as s:
         assert s.query(CateringOfferMark).filter_by(kind="accepted").count() == 1
     rows = {x["draft_id"]: x["offer"] for x in goods["m"].get(P + "/drafts").json()}
+    assert rows[a["draft_id"]]["client"] == rows[b["draft_id"]]["client"] == out["sheet"]["client"]["name"]
+    listed = {x["draft_id"]: x["gross_cents"] for x in goods["m"].get(P + "/drafts").json()}
+    assert [listed[a["draft_id"]], listed[b["draft_id"]]] == [o["gross_cents"] for o in out["sheet"]["options"]]        # no fees: the same sum
     assert (rows[b["draft_id"]]["state"], rows[b["draft_id"]]["chosen"], rows[a["draft_id"]]["chosen"]) == ("accepted", True, False)
     k = goods["m"].get(P + f"/offers/{out['offer_id']}/kitchen?draft_id={b['draft_id']}").json()
     assert k["confirmed"] and k["sections"][0]["lines"][0]["quantity"] == 96

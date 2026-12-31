@@ -110,6 +110,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     open: (tab, day) => { if (tab === 'shifts') { st.shiftDay = day; st.shift = null; } if (tab === 'intelligence') st.intelligenceTool=day; if (tab === 'people-costs') st.peopleSection=day; st.tab = tab; remember(tab); render(root); } });
   const cateringUi = createCateringOffice({call:(...a)=>call(...a),el,stateBox,button,field,errText,recipePanel,
     ownsPay:()=>me()?.demo===true||Boolean(me()?.roles?.includes('owner')),
+    opened:(id,instead)=>{if(st.tab==='catering')at('catering',id,labelOf('catering'),instead);},
     openShares:(day)=>{st.peopleSection='share';st.peopleDay=day;st.tab='people-costs';remember(st.tab);render(root);}});
   const invoicesUi = createInvoicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
@@ -124,7 +125,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     root = container; root.replaceChildren();
     // A view the server would refuse is not offered at all (the server still decides). The menu itself: menu.mjs.
     if (!can(st.tab)) st.tab = 'today';
-    at(st.tab, st.tab === 'catalog' ? catalogUi.openId() : null, labelOf(st.tab));
+    at(st.tab, st.tab === 'catalog' ? catalogUi.openId() : st.tab === 'catering' ? cateringUi.openId() : null, labelOf(st.tab));
     const body = el('section', 'inv-body'); body.id = 'office-body'; root.append(body);
     if (needsLogin()) { renderLogin(body); return; }
     const { receipt, row } = st; st.receipt = null; st.row = null;
@@ -736,6 +737,7 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     if(tab==='intelligence')st.intelligenceTool=at.aiTool||null;
     st.peopleSection=tab==='people-costs'?at.peopleSection||null:null;
     if (at.product !== undefined) catalogUi.show(at.product); else if (at.list && tab === 'catalog') catalogUi.toList();
+    if (tab === 'catering') cateringUi.show(at.event ?? null);
     if (at.day) { st.shiftDay = at.day; st.shift = null; }
     if (at.sales) salesUi.look(at.sales);
     if (at.invoices) invoicesUi.look(at.invoices);

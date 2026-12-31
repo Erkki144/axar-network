@@ -21,7 +21,7 @@ export const offerWords = (o) => (o.state === 'accepted' && !o.chosen ? 'Klient 
 const service = (key) => SERVICE.find(([k]) => k === (key || ''))[1];
 const hours = (s) => [s.starts, s.ends].filter(Boolean).join('–');
 
-export function renderOffer(ui, body, { draftId, today, back }) {
+export function renderOffer(ui, body, { draftId, today, back, backText = '← Menüü ja hind' }) {
   const { call, el, stateBox, button, field, errText } = ui;
   const box = el('div', 'catering-workspace'); box.id = 'catering-offer'; body.replaceChildren(box);
   const photos = pictureStore(async (id, small) => (await call(`/api/v1/inventory/dish-pictures/${id}?small=${small}`, { binary: true })).data);
@@ -31,7 +31,7 @@ export function renderOffer(ui, body, { draftId, today, back }) {
     if (dirty && !sure) { sure = true; said.textContent = 'Pakkumine on salvestamata. Lahkumiseks vajuta veel kord.'; return; }
     dirty = false; go();
   };
-  const fail = (e, again) => { if (box.isConnected) box.replaceChildren(stateBox('error', errText(e)), button('Proovi uuesti', 'secondary-btn', null, again), button('← Tagasi sündmusesse', 'secondary-btn', null, back)); };
+  const fail = (e, again) => { if (box.isConnected) box.replaceChildren(stateBox('error', errText(e)), button('Proovi uuesti', 'secondary-btn', null, again), button(backText, 'secondary-btn', null, back)); };
   const loading = () => box.replaceChildren(el('p', 'muted', 'Laadin pakkumist…'));
 
   /** A save whose answer was lost is asked again with the same key; anything changed is a new request. */
@@ -186,7 +186,7 @@ export function renderOffer(ui, body, { draftId, today, back }) {
       total.textContent = s.options.map((o, i) => `${s.options.length > 1 ? `${LETTER[i]} ` : 'Kokku '}${formatEuro(o.gross_cents)}`).join(' · ');
     }
 
-    const head = el('div', 'catering-bar'); head.append(button(offer ? '← Pakkumine' : '← Menüü ja hind', 'secondary-btn', 'catering-offer-back', goBack(offer ? () => sheet(offer) : back)),
+    const head = el('div', 'catering-bar'); head.append(button(offer ? '← Pakkumine' : backText, 'secondary-btn', 'catering-offer-back', goBack(offer ? () => sheet(offer) : back)),
       el('h1', 'section-label', offer ? `Muuda pakkumist ${offer.number}` : `Pakkumine · ${start.draft.title}`));
     const f = el('div', 'offer-form'); f.id = 'offer-form';
     f.append(part('Klient', whoF, known, grid(...reach.slice(0, 2)), reach[2], bill),
@@ -215,7 +215,7 @@ export function renderOffer(ui, body, { draftId, today, back }) {
     const paper = clientSheet(d, optionName); const acts = el('div', 'offer-acts'); const more = el('div', 'offer-more'); const ask = el('div', 'offer-mark-form');
     const prices = el('input'); prices.type = 'checkbox'; prices.id = 'offer-line-prices'; prices.checked = true; prices.addEventListener('change', () => paper.classList.toggle('no-line-prices', !prices.checked));
     const tick = el('label', 'check-row'); tick.append(prices, el('span', null, 'Näita iga roa hinda'));
-    head.append(button('← Menüü ja hind', 'secondary-btn', 'catering-offer-back', back), el('h1', 'section-label', `Pakkumine ${d.number} · v${d.revision}`), mark);
+    head.append(button(backText, 'secondary-btn', 'catering-offer-back', back), el('h1', 'section-label', `Pakkumine ${d.number} · v${d.revision}`), mark);
     // One step is the next one; the rest is there, but quieter.
     const waits = d.state === 'sent' && !expired;
     acts.append(button('Prindi või salvesta PDF', latest && waits ? 'secondary-btn' : 'primary-btn', 'catering-offer-print', () => printPart(paper, paper.dataset.name)));
