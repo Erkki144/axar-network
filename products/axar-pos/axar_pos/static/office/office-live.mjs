@@ -38,7 +38,7 @@ export function createLive({ button, root, ui, onScreen }) {
   document.addEventListener('visibilitychange', () => { if (due && !document.hidden) quiet(); });
   root.addEventListener('input', (e) => { if (e.target.type !== 'search') typed = true; });
   press(button, 'click', async () => {
-    if (typed && !sure) { sure = true; label(); return; }
+    if (typed && !ui().keeps?.() && !sure) { sure = true; label(); return; }
     const y = window.scrollY; clear();
     await ui().redraw();
     window.scrollTo(0, y);

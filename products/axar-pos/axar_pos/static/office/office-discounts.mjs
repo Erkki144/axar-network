@@ -3,7 +3,7 @@ import { officeLabel } from './office-navigation.mjs';
 //
 // One form for a new one and for a change. A discount is never deleted, only taken out of use: bills and receipts keep
 // its name. What a product takes at most stands on its own card and on its group's; here it is only listed.
-import { enterPresses, wrongField } from './fill.mjs';
+import { createKeptForms, enterPresses, wrongField } from './fill.mjs';
 import { saveBar } from './save-bar.mjs';
 import { countBelow } from './group-tools.mjs';
 
@@ -15,10 +15,12 @@ const SAID = [
 
 export function createDiscountsOffice({ call, wholeCompany, el, stateBox, announce, button, field, errText: plainErr, openProduct }) {
   const st = { msg: null, open: null };
+  const forms = createKeptForms(el); let page = null;             // page: where the view stands now; a form that waited outlives the old one
   const errText = (e) => { for (const [re, say] of SAID) { const m = re.exec(e.message || ''); if (m) return say(m); } return plainErr(e); };
   const size = (d) => `${d.up_to ? 'kuni ' : ''}${d.pct} %`;
 
   async function render(body) {
+    page = body;
     if (!body.querySelector('#discounts')) body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
     let got;
     try {
@@ -33,7 +35,8 @@ export function createDiscountsOffice({ call, wholeCompany, el, stateBox, announ
     box.append(el('div', 'section-label', officeLabel('discounts')), el('p', 'muted', 'Kassas valitakse soodustus nime järgi. Kui palju soodustust toode üldse lubab, määrad toote või rühma kaardil.'));
     if (st.msg) { box.append(stateBox('ok', st.msg)); st.msg = null; }
     const may = wholeCompany();
-    if (may) box.append(form(body, data, rows.find((d) => d.id === st.open) || null));
+    const open = rows.find((d) => d.id === st.open) || null;
+    if (may) box.append(forms.form(open?.id ?? 'uus', () => form(data, open), () => render(page)));
     else box.append(el('p', 'muted', 'Soodustusi muudab omanik või kõigi kohtade juhataja.'));
     box.append(list(body, data, may), limits(data, may));
     body.replaceChildren(box);
@@ -73,7 +76,7 @@ export function createDiscountsOffice({ call, wholeCompany, el, stateBox, announ
     box.append(ul); return box;
   }
 
-  function form(body, { groups, goods, places }, d) {
+  function form({ groups, goods, places }, d) {
     const wrap = el('section', 'cat-box'); wrap.id = 'discount-form';
     const pick = (id, options, value) => { const s = el('select'); s.id = id; for (const [v, t] of options) { const o = el('option', null, t); o.value = v; s.append(o); } s.value = value; return s; };
     const tick = (id, text, on) => { const l = el('label', 'cat-check'); const i = el('input'); i.type = 'checkbox'; i.id = id; i.checked = on; l.append(i, el('span', null, text)); return [i, l]; };
@@ -117,18 +120,18 @@ export function createDiscountsOffice({ call, wholeCompany, el, stateBox, announ
         location_id: place.value ? Number(place.value) : null, everything: !some, active: active.checked, product_ids: ids('p'), group_ids: ids('g') };
       try {
         const { data } = d ? await call(`/api/v1/catalog/discounts/${d.id}`, { method: 'PUT', body: body_ }) : await call('/api/v1/catalog/discounts', { method: 'POST', body: body_ });
-        st.open = null; st.msg = `Soodustus „${data.name}“ ${size(data)} on salvestatud. ${data.active ? 'Kassas on see kohe valida.' : 'Kassas seda enam ei pakuta.'}`;
-        announce(st.msg); await render(body);
+        forms.drop(d?.id ?? 'uus'); st.open = null; st.msg = `Soodustus „${data.name}“ ${size(data)} on salvestatud. ${data.active ? 'Kassas on see kohe valida.' : 'Kassas seda enam ei pakuta.'}`;
+        announce(st.msg); await render(page);
       } catch (e) { refuse(errText(e)); }
     });
     enterPresses([name, pct], save);
     const fields = el('div', 'cat-form');
     fields.append(field('Nimi', name), field('Protsent', pct), field('Mille kohta', what), field('Müügikoht', place), field('Liik aruandes', kind));
     const flags = el('div', 'cat-flags'); flags.append(upToL, asksL); if (d) flags.append(activeL);
-    const bar = saveBar(save); if (d) bar.append(button('Loobu', 'secondary-btn', 'disc-cancel', () => { st.open = null; return render(body); }));
+    const bar = saveBar(save); if (d) bar.append(button('Loobu', 'secondary-btn', 'disc-cancel', () => { forms.drop(d.id); st.open = null; return render(page); }));
     for (const e of ['input', 'change']) wrap.addEventListener(e, () => msg.replaceChildren());      // what it said is being put right
     wrap.append(el('div', 'section-label', d ? `Muuda: ${d.name}` : 'Uus soodustus'), fields, scope, flags, bar, msg);
-    return wrap;
+    return forms.watch(d?.id ?? 'uus', wrap, () => JSON.stringify([name.value, pct.value, kind.value, place.value, what.value, upTo.checked, asks.checked, active.checked, [...chosen].sort()]));
   }
-  return { render };
+  return { render, unfinished: forms.any };
 }

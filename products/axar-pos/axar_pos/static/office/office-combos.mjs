@@ -4,7 +4,7 @@ import { officeLabel } from './office-navigation.mjs';
 // One form for a new combo and for a change. Nothing reaches a till before another person approves it. A combo is never
 // deleted, only taken off sale. The sums beside the form help to choose the price; the server checks them again.
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
-import { enterPresses, wrongField } from './fill.mjs';
+import { createKeptForms, enterPresses, wrongField } from './fill.mjs';
 import { saveBar } from './save-bar.mjs';
 
 const DAYS = [['E', 'esmaspäev'], ['T', 'teisipäev'], ['K', 'kolmapäev'], ['N', 'neljapäev'], ['R', 'reede'], ['L', 'laupäev'], ['P', 'pühapäev']];
@@ -32,9 +32,11 @@ const SAID = [
 
 export function createCombosOffice({ call, wholeCompany, mayApprove, el, stateBox, announce, button, field, errText: plainErr }) {
   const st = { msg: null, open: null };
+  const forms = createKeptForms(el); let page = null;             // page: where the view stands now; a form that waited outlives the old one
   const errText = (e) => { for (const [re, say] of SAID) { const m = re.exec(e.message || ''); if (m) return say(m); } return plainErr(e); };
 
   async function render(body) {
+    page = body;
     if (!body.querySelector('#combos')) body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
     let rows, data;
     try {
@@ -52,7 +54,8 @@ export function createCombosOffice({ call, wholeCompany, mayApprove, el, stateBo
     // What waits for a decision stands first: it is why the other person came.
     const waits = rows.filter((c) => c.waits), all = list(body, rows, data, goods);
     if (waits.length) box.append(pending(body, waits, data, goods));
-    if (rows.length && !open) box.append(all, form(body, data, goods, null)); else box.append(form(body, data, goods, open), all);
+    const own = forms.form(open?.id ?? 'uus', () => form(data, goods, open), () => render(page));
+    if (rows.length && !open) box.append(all, own); else box.append(own, all);
     body.replaceChildren(box);
   }
 
@@ -110,7 +113,7 @@ export function createCombosOffice({ call, wholeCompany, mayApprove, el, stateBo
     box.append(ul, msg); return box;
   }
 
-  function form(body, data, goods, c) {
+  function form(data, goods, c) {
     const v = c && (c.waits?.own ? c.waits : c.now);                      // the own waiting change is gone on with
     const wrap = el('section', 'cat-box'); wrap.id = 'combo-form';
     const name = el('input'); name.id = 'combo-name'; name.maxLength = 60; name.autocomplete = 'off'; name.placeholder = 'nt Lõunapakkumine'; name.value = v?.name || '';
@@ -192,18 +195,18 @@ export function createCombosOffice({ call, wholeCompany, mayApprove, el, stateBo
       try {
         await (c ? call(`/api/v1/catalog/combos/${c.id}`, { method: 'PUT', body: sent })
           : call('/api/v1/catalog/combos', { method: 'POST', body: { ...sent, location_id: place.value ? Number(place.value) : null } }));
-        st.open = null; st.msg = `Komplekt „${sent.name}“ ${formatEuro(cents)} ootab teise inimese kinnitust.${c?.now ? ' Seni müüb kassa seda nagu varem.' : ''}`;
-        announce(st.msg); await render(body);
+        forms.drop(c?.id ?? 'uus'); st.open = null; st.msg = `Komplekt „${sent.name}“ ${formatEuro(cents)} ootab teise inimese kinnitust.${c?.now ? ' Seni müüb kassa seda nagu varem.' : ''}`;
+        announce(st.msg); await render(page);
       } catch (e) { refuse(errText(e)); }
     });
     enterPresses([name, price], save);
     const when = el('div', 'inv-field'); when.append(el('span', null, 'Müügipäevad'), days);
     const fields = el('div', 'cat-form'); fields.append(field('Nimi', name), field('Komplekti hind', price), field('Müügikoht', place), when);
-    const bar = saveBar(save); if (c) bar.append(button('Loobu', 'secondary-btn', 'combo-cancel', () => { st.open = null; return render(body); }));
+    const bar = saveBar(save); if (c) bar.append(button('Loobu', 'secondary-btn', 'combo-cancel', () => { forms.drop(c.id); st.open = null; return render(page); }));
     for (const e of ['input', 'change']) wrap.addEventListener(e, () => msg.replaceChildren());
     draw();
     wrap.append(el('div', 'section-label', c ? `Muuda: ${v.name}` : 'Uus komplekt'), fields, holder, sum, msg, bar);
-    return wrap;
+    return forms.watch(c?.id ?? 'uus', wrap, () => JSON.stringify([name.value, price.value, place.value, on, parts]));
   }
-  return { render };
+  return { render, unfinished: forms.any };
 }
