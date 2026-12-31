@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import create_engine, select, text
 
 from axar_pos.models import AppendOnlyViolation, CateringGoodsEntry, OutboxEvent, Payment, Sale, StockMovement
 from test_catering_drafts import request
@@ -243,18 +243,17 @@ def test_a_late_invoice_leaves_the_event_and_stays_open_to_be_seen(party):
     assert v["reason"] == "event_use"
 
 
-def test_reconciliation_sees_a_row_that_does_not_match_its_goods(party, app):
+def test_reconciliation_sees_a_row_that_does_not_match_its_goods(party, database_urls):
     k = party
     t = take(k, [(k["potato"], KG)])["goods"]["takes"][0]["entry_id"]
-    if app.state.session_factory.kw["bind"].dialect.name != "sqlite":
-        pytest.skip("the row is falsified in a file database")
-    with app.state.session_factory.kw["bind"].begin() as c:
+    past = create_engine(database_urls[1] or database_urls[0])                          # past the app role and its grants
+    with past.begin() as c:
         c.execute(text("UPDATE catering_goods_entries SET value_cents = 499 WHERE id = :t"), {"t": t})
     got = k["m"].get("/api/v1/inventory/reconciliation").json()
     assert not got["ok"] and {"event_goods": t, "value_cents": 499, "movements": [1, 500]} in got["mismatches"]
-    with app.state.session_factory.kw["bind"].begin() as c:
-        c.execute(text("PRAGMA foreign_keys=OFF"))
+    with past.begin() as c:
         c.execute(text("DELETE FROM catering_goods_entries"))
+    past.dispose()
     got = k["m"].get("/api/v1/inventory/reconciliation").json()
     assert {"event_goods": t, "value_cents": None, "movements": [1, 500]} in got["mismatches"]
 
