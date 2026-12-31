@@ -22,6 +22,7 @@ import { guideSetting, initGuide } from './guide.mjs';
 import { MOST_PARKED, park, readParked, take } from './parked.mjs';
 import { pressOver, whenReleased } from './press.mjs';
 import { listenForScans } from './scan.mjs';
+import { numberKeys, usesScreenKeys } from './keypad.mjs';
 
 // Identity. In "server" mode (RFC-0002) every request carries the device
 // token (this enrolled till) and the staff session token from the PIN login.
@@ -625,6 +626,7 @@ function addScanned(code) {
   addProduct(p.id);
 }
 
+numberKeys($('modal-content'));
 listenForScans((code) => {
   if (!$('auth-screen').hidden) return;
   if (!$('modal').hidden) { announce('Sulge enne aken, siis skaneeri.'); return; }
@@ -3234,7 +3236,7 @@ function openModal(build) {
   overlay.hidden = false; syncInert();
   const content = $('modal-content'); content.replaceChildren();
   build(content);
-  const focusable = content.querySelector('input, button.primary-btn, button');
+  const focusable = content.querySelector('input[data-first]') || content.querySelector('input, button.primary-btn, button');
   if (focusable) focusable.focus();
 }
 // The second press of a double one belongs to the dialog that the first press closed, not to the product that was under it.
@@ -3273,7 +3275,7 @@ function openDrawerDialog() {
     c.append(el('h2', null, 'Ava kassavahetus')); c.firstChild.id = 'dialog-title';
     const row = el('div', 'form-row');
     const label = el('label', 'section-label', 'Vahetusraha kassas (€)'); label.htmlFor = 'float-input';
-    const input = el('input'); input.id = 'float-input'; input.inputMode = 'decimal'; input.value = '50,00';
+    const input = el('input'); input.id = 'float-input'; input.inputMode = 'decimal'; input.value = '50,00'; typeOver(input);
     row.append(label, input);
     const msg = el('div', 'dialog-error'); msg.setAttribute('role', 'alert');
     const ok = el('button', 'primary-btn', 'Ava kassavahetus'); ok.type = 'button'; ok.id = 'confirm-open-drawer';
@@ -4180,6 +4182,7 @@ function renderBill(c) {
     const tr = el('div', 'form-row');
     const tl = el('label', 'section-label', 'Kliendilt saadud (€)'); tl.htmlFor = 'bill-tendered';
     tender = el('input', 'tender-input'); tender.id = 'bill-tendered'; tender.inputMode = 'decimal'; tender.disabled = locked;
+    if (b.how !== 'sum' || !b.split) tender.dataset.first = '1';           // the share is known: what is typed is the client's money
     tender.value = centsToInput(b.tendered ?? billDue(b));
     tr.append(tl, tender);
     cashQuick = el('div', 'quick-amounts'); cashQuick.id = 'cash-quick';
@@ -5061,7 +5064,7 @@ async function showPinLogin(note = '') {
       }
     };
     ok.addEventListener('click', submit);
-    pin.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    pin.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); else if (/^\d$/.test(e.key)) usesScreenKeys(false); });
     pin.placeholder = pinOnly ? 'Sisesta oma PIN' : 'PIN'; // existing longer codes remain usable until deliberately renewed
     // Large on-screen keypad for shared touch tills (the field still accepts a keyboard).
     const pad = el('div', 'pin-pad');
@@ -5073,6 +5076,7 @@ async function showPinLogin(note = '') {
         if (k === '⌫') pin.value = pin.value.slice(0, -1);
         else if (k === '✓') submit();
         else if (pin.value.length < 8) pin.value += k;
+        usesScreenKeys(true);
       });
       pad.append(kb);
     }
