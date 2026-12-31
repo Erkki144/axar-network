@@ -605,3 +605,8 @@ Eeskuju: [Odoo restoran](https://www.odoo.com/documentation/20.0/applications/sa
 - **Juhataja rolli annab ja võtab ainult omanik**, ka koha muutmisel. Muidu saaks PIN-i reeglist mööda (roll ära, uus PIN, roll tagasi) või lisada endale teise juhataja. Nime, muid rolle ja kassasid muudab juhataja oma koha inimestel nagu enne.
 - **Kui omanik teeb kassapidajast juhataja,** tuleb talle teha ka uus PIN: vana võib teada see, kes selle andis. Vorm ütleb seda.
 - Juhataja saab teise sama koha juhataja endiselt kohe deaktiveerida (näiteks kadunud telefoni puhul); tagasi toob ta omanik.
+
+### 4.26 Telefonis üks makserida korraga (01.01)
+
+- Toodete vahel seisab all riba summa ja makseviisidega. Kui päris maksenupud on ekraanil, riba kaob: enne olid „Sularaha“ ja „Kaart“ korraga kaks korda ja riba kattis „Osamaksed“ ja „Arve soodustus“.
+- Riba ei kao vajutava sõrme alt: ta ootab, kuni sõrm tõuseb, ja vajutus loeb.
