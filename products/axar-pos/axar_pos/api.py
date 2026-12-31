@@ -2784,8 +2784,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/admin/staff")
     def admin_staff(who: Who, s: Db):
         auth.require_admin(who)
-        return [staff_out(x) for x in s.scalars(select(auth.Staff).where(auth.Staff.tenant_id == who.tenant_id)
-                                                 .order_by(auth.Staff.display_name))]
+        return [{**staff_out(x), "may_set_pin": auth.may_set_pin(who, x)}
+                for x in s.scalars(select(auth.Staff).where(auth.Staff.tenant_id == who.tenant_id)
+                                   .order_by(auth.Staff.display_name))]
 
     @app.post("/api/v1/admin/staff", status_code=201)
     def admin_create_staff(body: StaffIn, who: Who, s: Db):

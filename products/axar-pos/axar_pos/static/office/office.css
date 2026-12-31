@@ -1296,3 +1296,8 @@ td > .cnt-at { margin-left: 8px; }
 .office-app .combo-pick .people-chip { margin: 0; width: auto; } #combos .cat-box, #combo-list { margin-top: 20px; }
 #combo-sum { font-weight: 700; } #combo-sum.combo-bad { color: var(--bad); }
 #combo-list .q-actions, #combo-pending .q-actions { grid-column: 1 / -1; align-items: center; margin: 0 0 4px; }
+
+/* The name of who is signed in and their own till PIN (F213). */
+.office-who .link-btn { min-height: 44px; padding: 0 6px; border: 0; background: none; color: var(--brand); font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.own-pin { width: min(440px, calc(100vw - 24px)); }
+@media (min-width: 641px) and (max-width: 1100px) { .office-who { line-height: 1.2; text-align: center; } .office-who .who-company { display: none; } .office-who .link-btn { display: block; margin: 0 auto; min-height: 32px; } }
