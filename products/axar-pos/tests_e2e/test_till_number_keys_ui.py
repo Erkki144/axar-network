@@ -81,7 +81,7 @@ def test_a_day_of_cash_without_a_keyboard(touch, server, size):
     press(page, ["⌫", "⌫", "5"])
     expect(page.locator("#change-preview")).to_have_text("2,50 €")
     page.tap("#confirm-payment")
-    page.wait_for_selector("#modal-content >> text=Tagasi")
+    page.wait_for_selector("#change-due")
     expect(page.locator(KEYS)).to_have_count(0)                     # nothing more to type
     assert [s["tendered_cents"] for s in sales(server)] == [500]
     page.tap("#close-modal")

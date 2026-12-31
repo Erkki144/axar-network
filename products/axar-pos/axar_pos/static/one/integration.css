@@ -720,7 +720,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .dialog:has(.sum-keys) input[data-keys]{font-size:22px;font-weight:700}
 
 /* Paying: what to take and what to give back are the two largest things in the window (31.12) */
-.cash-hero,.paid-hero{display:flex;gap:12px;align-items:center;justify-content:space-between;background:linear-gradient(120deg,var(--brand),var(--night) 85%);color:var(--white);border-radius:16px;padding:18px 20px;margin:14px 0}
+.cash-hero,.paid-hero{display:flex;gap:12px;align-items:center;justify-content:space-between;background:var(--night) linear-gradient(120deg,var(--brand),var(--night) 85%);color:var(--white);border-radius:16px;padding:18px 20px;margin:14px 0}
 .cash-hero>div{flex:1 1 0;min-width:0}.cash-hero>div+div{text-align:right}
 .cash-hero small,.paid-change small{display:block;font-size:14px;font-weight:700;color:var(--brand-soft)}
 .cash-hero strong{display:block;font-size:30px;line-height:1.15;letter-spacing:-.03em;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -739,7 +739,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .quick-amounts button[data-note="200"]{background:var(--sand);border-color:var(--warn-strong)}
 .change-big{background:var(--night);color:var(--brand-soft)}.change-big strong{color:var(--mint)}
 #bill-confirm:has(small){display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;line-height:1.2}#bill-confirm small{font-size:14px;font-weight:600}
-.pay-hero{background:linear-gradient(120deg,var(--brand),var(--night) 85%);align-items:center}.pay-hero small,.pay-hero .pay-hero-side{color:var(--brand-soft);letter-spacing:0;font-size:14px}.pay-hero>div:first-child strong,.pay-hero .pay-hero-side strong{color:var(--white)}
+.pay-hero{background:var(--night) linear-gradient(120deg,var(--brand),var(--night) 85%);align-items:center}.pay-hero small,.pay-hero .pay-hero-side{color:var(--brand-soft);letter-spacing:0;font-size:14px}.pay-hero>div:first-child strong,.pay-hero .pay-hero-side strong{color:var(--white)}
 #modal-content:has(>.sum-keys)>:is(.cash-hero,.bill-sums){grid-column:1/-1}
 #modal-content:has(>:is(.cash-hero,.bill-sums))>.sum-keys{grid-row:4/span 40}
 /* The order's number is said aloud: a ticket. The receipt: paper. */

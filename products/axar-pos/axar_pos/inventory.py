@@ -2279,7 +2279,7 @@ def sell_item(s: Session, tenant_id: str, *, product_id: int, item_id: int | Non
             return p, None
         set_stock_mode(s, tenant_id, p, "item", item_id, now)
     p.version += 1
-    catalog._emit_product(s, p, now, "updated")        # the tills re-read it (refund choices depend on it)
+    catalog.emit_product(s, p, now, "updated")        # the tills re-read it (refund choices depend on it)
     return p, {"product_id": p.id, "before": before, "after": {"mode": p.stock_mode, "item": p.stock_item_id}}
 
 
