@@ -17,6 +17,7 @@ import { countBelow, groupMover, groupTree } from './group-tools.mjs';
 import { pressOver } from '../one/press.mjs';
 import { ALLERGENS, allergen } from '../ui-shared/allergen-words.mjs';
 import { printSheet } from './print.mjs';
+import { saveBar } from './save-bar.mjs';
 
 const SCALE = 1_000_000n;
 const UOM_ET = { kg: 'kg', l: 'l', pcs: 'tk' };
@@ -205,13 +206,16 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
     let gen = 0; let timer = null;
     return () => {
       const mine = ++gen; clearTimeout(timer);
+      out.style.minHeight = `${out.offsetHeight}px`;           // F207: what stands under it does not jump at every key
       out.replaceChildren(el('p', 'muted', 'Arvutan omahinda…'));
       timer = setTimeout(async () => {
         const { body, problems = [] } = read();
+        if (!body) out.style.minHeight = '';
         if (!body) { out.replaceChildren(...problems.map((x) => el('p', 'dialog-error', x))); return; }
         let data = null; let error = null;
         try { ({ data } = await api('/api/v1/inventory/recipes/preview', { method: 'POST', body })); } catch (e) { error = e; }
         if (mine !== gen) return;
+        out.style.minHeight = '';
         if (error) { out.replaceChildren(el('p', 'dialog-error', errText(error))); return; }
         show(data);
         if (!wholeCompany()) out.append(el('p', 'muted', 'Arvutatud sinu koha lao hindadega.'));
@@ -3065,7 +3069,7 @@ export function createInventory({ api, el, stateBox, announce, ApiError, wholeCo
       } catch (e) { msg.textContent = errText(e); save.disabled = false; }
     });
     rows.addEventListener('input', () => { msg.textContent = ''; });      // what it said is being put right
-    editor.append(rows, add, lossNote(), fresh, result, msg, save, dish.node);
+    editor.append(rows, add, lossNote(), fresh, result, msg, saveBar(save), dish.node);
     preview(); const before = JSON.stringify(readRecipeLines(rows));
     return () => dish.touched() || JSON.stringify(readRecipeLines(rows)) !== before;
   }
