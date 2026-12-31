@@ -60,6 +60,7 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
     fig('net', 'Müük täna', formatEuro(t.net_cents), sales(d.business_date));
     fig('count', 'Müüke', String(t.sale_count), () => go('invoices', { invoices: { from: d.business_date, to: d.business_date } }));
     if (t.refund_count) fig('refunds', 'Tagastusi', `${t.refund_count} (${formatEuro(-t.refunds_cents)})`, () => go('invoices', { invoices: { from: d.business_date, to: d.business_date } }));
+    if (d.open_bills.count) fig('open_bills', 'Avatud arveid', `${d.open_bills.count} · ${formatEuro(d.open_bills.remaining_cents)}`, () => open('open-bills'));
     fig('same', `${day(w.business_date)} samaks ajaks`, formatEuro(w.same_time_cents));
     fig('change', 'Vahe', `${signed(w.change_cents)}${w.change_pct == null ? '' : ` (${w.change_pct > 0 ? '+' : w.change_pct < 0 ? '−' : ''}${Math.abs(w.change_pct)} %)`}`);
     fig('whole', `${day(w.business_date)} terve päev`, formatEuro(w.whole_day_cents), sales(w.business_date));
@@ -71,6 +72,7 @@ export function createTodayOffice({ call, el, stateBox, button, errText, open, o
     const row = (key, text, detail, go) => rows.push({ key, text, detail, go });
     const first = (list) => list.slice(0, 3).map((x) => `${day(x.business_date)} ${x.place}${x.register ? `, ${x.register}` : ''}`).join('; ')
       + (list.length > 3 ? ` ja veel ${list.length - 3}` : '');
+    if (w.old_bills) row('old_bills', `${many(w.old_bills, 'arve', 'arvet')} on eelmisest päevast maksmata`, 'Külaline on lahkunud või makse jäi tegemata', () => open('open-bills'));
     if (w.old_shifts.length) row('old_shifts', `${many(w.old_shifts.length, 'vahetus', 'vahetust')} on eelmisest päevast sulgemata`, first(w.old_shifts), () => open('shifts', w.old_shifts[0].business_date));
     if (w.unclosed_days.length) row('unclosed_days', `${many(w.unclosed_days.length, 'päev', 'päeva')} on lõpetamata (Z)`, first(w.unclosed_days), () => open('shifts', w.unclosed_days[0].business_date));
     if (w.till_entries) row('till_entries', `${many(w.till_entries, 'kassa kirje', 'kassa kirjet')} vajab ülevaatamist`, 'Võrguühenduseta tehtud kirjed, mida server ei saanud ise vastu võtta', () => open('quarantine'));

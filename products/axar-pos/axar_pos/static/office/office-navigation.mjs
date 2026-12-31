@@ -8,6 +8,7 @@ const sections = [
   ['Müük ja finantsid', 'coins', 'Müük ja raha', [
     ['sales', 'Müügiaruanded', 'Müük'],
     ['invoices', 'Müügiarved', 'Arved'],
+    ['open-bills', 'Avatud arved', 'Maksmata arved; Avatud lauad'],
     ['receivables', 'Ülekandearved ja laekumised', 'Ülekanded; Ülekandega arved; Laekumised'],
     ['shifts', 'Kassavahetused', 'Vahetused'],
     ['losses', 'Müügikaod', 'Kaod; Tagastused ja kaod'],

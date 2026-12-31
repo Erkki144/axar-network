@@ -4,7 +4,8 @@
 // Where a person types, nothing moves under the hands: a button in the top bar offers the new data, and asks once
 // more when something typed would be lost. What this person saved here is not news to them.
 const TOUCHES = {
-  today: /^(pos|drawer|stock|pricing)\.|^catalog\.availability\./,
+  'open-bills': /^(pos|order)\./,
+  today: /^(pos|order|drawer|stock|pricing)\.|^catalog\.availability\./,
   sales: /^pos\./,
   invoices: /^(pos|order\.closed)/,
   receivables: /^pos\./,

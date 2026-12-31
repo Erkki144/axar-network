@@ -849,7 +849,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 145
+SAVES = 147
 PARTS = 5
 
 
@@ -1130,12 +1130,13 @@ def test_a_new_save_is_looked_at_here():
     shift or a day; receipt series; kitchen routes; many goods moved to a group and headings made into groups
     (test_groups_ui.py; a second press sets the same group again); a place leaves a
     shared price list (test_place_prices_ui.py; a second press finds it done).
-    An offer to a client has its whole job, with a lost answer and a double press, in test_catering_offer_ui.py. Pictures of
+    An offer to a client has its whole job, with a lost answer and a double press, in test_catering_offer_ui.py; its
+    sums while it is written are only asked, nothing is kept. Pictures of
     a dish (test_dish_cards_ui.py) and taking an extra away (test_extras_ui.py; a second press finds it done) are there.
     The till's buttons (a draft is kept by its version, publishing twice changes nothing) are in test_till_buttons_ui.py.
     A setting changed in the product list itself (saved at once, a refused one goes back) is in test_product_card_ui.py.
     PEOPLE (shifts, copy and publish of a week, clock time) has its whole jobs, with a lost answer and a double press,
-    in test_people_week_ui.py and test_people_clock_ui.py.
+    in test_people_week_ui.py and test_people_clock_ui.py; what a shift was for has them in test_people_shares_ui.py.
     """
     from pathlib import Path
 

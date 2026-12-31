@@ -7,14 +7,28 @@ import { offerWords, renderOffer } from './catering-offer.mjs';
 import { missingWords } from './catering-result.mjs';
 
 export { displayScaledInteger } from './catering-result.mjs';
-const P = '/api/v1/inventory/catering';
+const P = '/api/v1/inventory/catering', OFFER = '/pakkumine';
 
 export function createCateringOffice(ui) {
   const { call, el, stateBox, button, field, errText } = ui;
   let when = 'upcoming', asked = '';
+  let now = null;                                          // what is being written: { page, work, at } where work knows if it is unsaved
+  // Where the person is: null the list, 'uus' a new event, a number an event, number/pakkumine its offer. It stands in the
+  // address too, so Back on a phone goes one step back and a reload stays.
+  let place = null, made = null;                           // made: the event the last new one became
+  const go = (to, instead = false) => { place = to; if (now) now.at = to; ui.opened(to, instead); };
+  const saved = (id) => { if (place === 'uus') { made = id; go(id, true); } };
 
-  /** ``open``: an event to go straight to. */
-  async function render(body, open = null) {
+  /** ``open``: where to go straight to (see place). */
+  async function render(body, open = place) {
+    // Looking at another view does not lose what was typed: the same page comes back, with what it had.
+    if (now?.work.unsaved()) {
+      const { page, work } = now; const bar = el('div', 'inv-kept'); bar.id = 'catering-kept'; bar.setAttribute('role', 'status');
+      bar.append(el('span', null, 'Sinu pooleli töö on alles. See ei ole veel salvestatud.'),
+        button('Loobu ja ava sündmused', 'secondary-btn', 'catering-start-over', () => { now = null; return render(body, null); }));
+      body.replaceChildren(bar, page); work.resumed(); return;
+    }
+    now = null;
     body.replaceChildren(el('div', 'section-label', 'Catering · sündmused'), el('p', 'muted', 'Laadin sündmusi…'));
     let base;
     try {
@@ -22,17 +36,29 @@ export function createCateringOffice(ui) {
         call(`${P}/meta`), call(`${P}/menus`)]);
       base = { offers: offers.data, warehouses: warehouses.data.filter((x) => x.can_receive), meta: meta.data, menus: menus.data };
     } catch (e) {
-      if (body.isConnected) body.replaceChildren(stateBox('error', errText(e)), button('Proovi uuesti', 'secondary-btn', 'catering-retry', () => render(body)));
+      if (body.isConnected) body.replaceChildren(stateBox('error', errText(e)), button('Proovi uuesti', 'secondary-btn', 'catering-retry', () => render(body, open)));
       return;
     }
-    if (body.isConnected) { if (open) edit(body, base, { id: open }); else await list(body, base); }
+    if (body.isConnected) { if (open) edit(body, base, open === 'uus' ? {} : open.endsWith(OFFER) ? { offer: open.slice(0, -OFFER.length) } : { id: open }); else await list(body, base); }
   }
 
-  const edit = (body, base, start) => createEditor(ui, base, {
-    back: () => render(body), offer: (id) => renderOffer(ui, body, { draftId: id, today: base.meta.today, back: () => render(body, id) }),
-  }).show(body, start);
+  function edit(body, base, start) {
+    if (!start.id && !start.offer) made = null;
+    now = null; go(start.offer ? start.offer + OFFER : start.id || 'uus');
+    const page = el('div'); body.replaceChildren(page);
+    const leave = (id = null) => { const at = page.parentElement; now = null; if (at) render(at, id); };          // the page may stand in a newer body by now
+    const offer = (id) => {
+      page.parentElement?.querySelector(':scope > .inv-kept')?.remove();
+      go(id + OFFER);
+      now = { page, at: place, work: renderOffer(ui, page, { draftId: id, today: base.meta.today, back: () => leave(start.offer ? null : id), backText: start.offer ? '← Sündmused' : '← Menüü ja hind' }) };
+    };
+    if (start.offer) { offer(start.offer); return null; }
+    const editor = createEditor(ui, base, { back: () => leave(), offer, saved, copied: () => { made = null; go('uus'); } });
+    now = { page, at: place, work: editor }; return editor.show(page, start);
+  }
 
   async function list(body, base) {
+    go(null);
     const box = el('div', 'catering-workspace'); box.id = 'catering';
     const add = button('+ Uus sündmus', 'primary-btn', 'catering-draft-new', () => edit(body, base, {}));
     const head = el('div', 'catering-bar'); head.append(el('h1', 'section-label', 'Catering · sündmused'), add);
@@ -56,7 +82,7 @@ export function createCateringOffice(ui) {
       try {
         const { data } = await call(`${P}/drafts?when=${when}&q=${encodeURIComponent(asked)}`);
         if (mine !== turn || !rows.isConnected) return;
-        rows.replaceChildren(...data.map((d) => eventRow(d, () => edit(body, base, { id: d.draft_id }))));
+        rows.replaceChildren(...data.map((d) => eventRow(d, () => edit(body, base, { id: d.draft_id }), () => edit(body, base, { offer: d.draft_id }))));
         if (!data.length) rows.append(stateBox('empty', asked ? 'Sellise nimega sündmust ei leitud.'
           : when === 'past' ? 'Möödunud sündmusi ei ole.' : 'Tulevasi sündmusi ei ole. Alusta nupust „Uus sündmus“.'));
       } catch (e) { if (mine === turn && rows.isConnected) rows.replaceChildren(stateBox('error', errText(e)), button('Proovi uuesti', 'secondary-btn', null, load)); }
@@ -64,15 +90,24 @@ export function createCateringOffice(ui) {
     await load();
   }
 
-  function eventRow(d, open) {
-    const row = el('article', 'catering-event'); row.dataset.draft = d.draft_id;
-    const on = el('span', 'catering-day', shortDay(d.event_date)); on.title = dayText(d.event_date);
+  /** One event: when, what and for whom, what it is worth, how far its offer is, and the way straight to that offer. */
+  function eventRow(d, open, openOffer) {
+    const row = el('article', 'catering-event event-row'); row.dataset.draft = d.draft_id;
+    const on = el('span', 'event-date'); on.title = dayText(d.event_date); const [weekday, date] = shortDay(d.event_date).split(', '); on.append(el('strong', null, date), el('small', null, weekday));
     const name = button(d.title, 'row-link', null, open); name.dataset.open = d.draft_id;
     const priced = d.net_cents != null; const full = priced && !d.missing_costs.length;
-    row.append(on, name, el('span', null, `${d.guests} külalist`),
-      el('span', 'num', priced ? `${formatEuro(d.gross_per_guest_cents)} inimene` : 'Hind puudub'),
-      full ? el('span', 'num', `Tulemus ${formatEuro(d.estimated_result_cents)}`) : el('span', 'catering-lack', `Puudub: ${missingWords(d.missing_costs, priced)}`),
-      d.offer ? el('strong', 'offer-event-state', `${d.offer.number} · ${offerWords(d.offer)}`) : el('small', 'muted', 'Pakkumist ei ole'));
+    const what = el('div', 'event-what'); what.append(name, el('span', 'muted', [d.offer?.client, `${d.guests} külalist`].filter(Boolean).join(' · ')));
+    const worth = el('div', 'event-worth'); worth.append(el('strong', 'num', priced ? formatEuro(d.gross_cents) : 'Hind puudub'));
+    if (priced) worth.append(el('span', 'muted num', `${formatEuro(d.gross_per_guest_cents)} inimene`));
+    const ours = el('span', full ? 'event-ours num' : 'event-ours muted', full ? `Tulemus ${formatEuro(d.estimated_result_cents)}` : 'Tulemus arvutamata');
+    if (!full) ours.title = `Puudub: ${missingWords(d.missing_costs, priced)}`;
+    const stands = el('div', 'event-offer'); const o = d.offer;
+    if (o) {
+      const pill = el('span', 'offer-state', offerWords(o)); pill.dataset.state = o.expired ? 'expired' : o.state === 'accepted' && !o.chosen ? 'declined' : o.state;
+      stands.append(pill, el('small', 'muted', o.state === 'sent' && !o.expired ? `${o.number} · kehtib ${shortDay(o.valid_until)}` : o.number));
+    }
+    if (o || priced) { const go = button(o ? 'Ava pakkumine' : 'Tee pakkumine', 'secondary-btn', null, openOffer); go.dataset.offer = d.draft_id; go.setAttribute('aria-label', `${go.textContent}: ${d.title}`); row.append(on, what, worth, ours, stands, go); }
+    else row.append(on, what, worth, ours, stands, el('span'));
     return row;
   }
 
@@ -92,7 +127,7 @@ export function createCateringOffice(ui) {
           try {
             await call(`${P}/menus`, { method: 'POST', body: { menu_id: m.menu_id, expected_revision: m.revision, request_key: key, location_id: m.location_id,
               name: m.name, active: false, lines: m.lines.map(({ name: _n, sold: _s, ...ln }) => ln) } });
-            await render(body);
+            await render(body, null);
           } catch (e) { said.textContent = errText(e); }
         });
         row.append(off, said);
@@ -101,5 +136,6 @@ export function createCateringOffice(ui) {
     }
     return box;
   }
-  return { render };
+  return { render, unfinished: () => Boolean(now?.work.unsaved()),
+    show: (to) => { place = to === 'uus' && made ? made : to; }, openId: () => (now?.work.unsaved() ? now.at : place) };
 }

@@ -51,6 +51,18 @@ export function money(value, signed = false) {
 export const eur = (n) => (n == null ? 'Puudub' : formatEuro(n));
 export const hours = (seconds) => (seconds == null ? 'Puudub' : `${(seconds / 3600).toLocaleString('et-EE', { maximumFractionDigits: 2 })} h`);
 
+/** Hours of a part of a shift: "2", "2,5" or "2:30" → seconds; anything else, nothing and more than a day → null. */
+export function partSeconds(raw) {
+  const text = String(raw).trim(); const m = /^(\d{1,2}):([0-5]\d)$/.exec(text); const n = /^\d{1,2}(?:[.,]\d{1,4})?$/.test(text) ? Number(text.replace(',', '.')) : null;
+  const seconds = m ? Number(m[1]) * 3600 + Number(m[2]) * 60 : n === null ? 0 : Math.round(n * 3600);
+  return seconds > 0 && seconds <= 86400 ? seconds : null;
+}
+/** The same back into the field: whole minutes as they are said, 2,5 or 2:20. */
+export function hoursText(seconds) {
+  const quarter = seconds / 900; if (Number.isInteger(quarter)) return String(quarter / 4).replace('.', ',');
+  const minutes = Math.floor(seconds / 60); return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
 export const STATUS = { draft: 'Mustand', approved: 'Kinnitatud', cancelled: 'Tühistatud', missing: 'Puudub', estimated: 'Hinnang',
   estimate: 'Hinnang', confirmed: 'Kinnitatud sisend', confirmed_input: 'Kinnitatud sisend', observed_working: 'Tööl · kellast',
   observed_break: 'Pausil · kellast', incomplete: 'Puudulik', working: 'Tööl', on_break: 'Pausil',
@@ -63,6 +75,11 @@ const REFUSALS = [
   ['shift end must follow start', 'Vahetuse lõpp peab olema algusest hilisem.'],
   ['actual work cannot be in the future', 'Tegelikku tööaega ei saa tulevikku sisestada. Kasuta graafikut.'],
   ['work changed; refresh before saving', 'Vahetust muudeti vahepeal. Vaata uus seis üle ja proovi uuesti.'],
+  ['the shares are more than the paid time', 'Osad on kokku pikemad kui vahetus.'],
+  ['the same work is written twice', 'Sama töö on kirjas kaks korda. Pane tunnid kokku ühele reale.'],
+  ['a shift that still goes on cannot be divided', 'Töö kestab veel. Jaga vahetus siis, kui see on lõppenud.'],
+  ['cancelled work is not divided', 'Tööaeg on tühistatud. Vaata uus seis üle.'],
+  ['event not found', 'Sündmust ei leitud. Vaata uus seis üle.'],
   ['result evidence changed; refresh and review the new amount', 'Päeva andmed muutusid. Värskenda ja kontrolli uus summa enne kinnitamist.'],
   ['finish open attendance before closing the result', 'Lõpeta registreeritud avatud tööaeg enne päeva kinnitamist.'],
   ['actual attendance exists; cannot declare no work', 'Töötunnid on juba registreeritud. Nulltööaega ei saa kinnitada.'],
