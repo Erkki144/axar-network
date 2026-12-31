@@ -211,7 +211,7 @@ def test_guests_and_what_one_spent_say_how_many_tables_were_counted(page, width)
     expect(page.locator('#sales-totals [data-fig="net"] dd')).to_have_text("11,80 €")
     expect(page.locator('#sales-totals [data-fig="guests"]')).to_have_count(0)            # nobody counted: nothing is guessed
     at_table(srv, one, 4)
-    expect(page.locator('#sales-totals [data-fig="guests"] dd')).to_have_text("4")         # comes by itself
+    expect(page.locator('#sales-totals [data-fig="guests"] dd')).to_have_text("4", timeout=15000)   # by itself, at most once in 5 s
     expect(page.locator('#sales-totals [data-fig="per-guest"] dd')).to_have_text("2,95 €")
     expect(page.locator("#sales-guests-some")).to_contain_text("loetud 1 lauas 2-st")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
