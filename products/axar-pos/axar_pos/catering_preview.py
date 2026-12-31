@@ -13,7 +13,7 @@ from datetime import date, datetime, time
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -63,12 +63,40 @@ class Costs(Strict):
     overhead: Cents | None = None
 
 
+class WorkLine(Strict):
+    """Planned work of one stage: how many people, how long each, what an hour costs us with taxes. Nobody's own pay."""
+    stage: Literal["preparing", "cooking", "packing", "driving", "serving", "cleaning"]
+    people: Annotated[int, Field(strict=True, ge=1, le=500)]
+    seconds: Annotated[int, Field(strict=True, ge=1, le=86400)]
+    hourly_cents: Annotated[int, Field(strict=True, ge=0, le=100_000)] | None = None
+
+
 class PreviewIn(Strict):
     warehouse_id: Id
     event_date: date
     guests: Count
     lines: Annotated[list[MenuLine], Field(min_length=1, max_length=100)]
     costs: Costs = Field(default_factory=Costs)
+    work: Annotated[list[WorkLine], Field(max_length=20)] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _as_before(self, plain):
+        """An event without planned hours is written as it always was: saved requests and their marks stay the same."""
+        out = plain(self)
+        if not self.work:
+            out.pop("work", None)
+        return out
+
+
+def planned_work(lines: list[WorkLine]) -> dict | None:
+    """The hours and the cost of the planned work. An hour without a price leaves the cost unknown, never nothing."""
+    if not lines:
+        return None
+    rows = [{**x.model_dump(), "total_seconds": x.people * x.seconds, "cost_cents": None if x.hourly_cents is None
+             else inventory.muldiv(x.people * x.seconds, x.hourly_cents, 3600)} for x in lines]
+    unknown = any(r["cost_cents"] is None for r in rows)
+    return {"lines": rows, "seconds": sum(r["total_seconds"] for r in rows),
+            "cost_cents": None if unknown else sum(r["cost_cents"] for r in rows)}
 
 
 def preview(s: Session, tenant_id: str, *, body: PreviewIn, warehouse: Warehouse,
@@ -132,20 +160,20 @@ def preview(s: Session, tenant_id: str, *, body: PreviewIn, warehouse: Warehouse
         b = balances.get(item_id)
         have = _browser_int(b.qty_micro if b else 0)
         shortage = _browser_int(max(need - max(have, 0), 0))
-        cost = None
         # A non-zero carrying value or last unit cost is the available evidence.
         # Valuation is the exact current aggregate demand estimate, not recorded consumption.
-        if b and have > 0 and have >= need and b.value_cents > 0:
-            cost = inventory.muldiv(b.value_cents, need, have)
-        elif b and shortage and b.last_unit_cost_micro > 0 and (have <= 0 or b.value_cents > 0):
-            cost = (b.value_cents if have > 0 else 0) + inventory.muldiv(
-                b.last_unit_cost_micro, shortage, inventory.QTY_SCALE**2)
+        cost = inventory.known_cost(b, need)
         if cost is not None and not 0 <= cost <= 10**12:
             raise inventory.InvalidInventory("ingredient estimate outside supported range")
         goods.append({"item_id": item_id, "name": item.name, "uom": item.uom, "required_micro": need,
                       "on_hand_micro": have, "shortage_micro": shortage, "estimated_cost_cents": cost,
                       "direct_allergen_mark": item.allergens, "active": item.active})
     cost_lines = body.costs.model_dump()
+    work = planned_work(body.work)
+    if work:
+        if cost_lines["labour"] is not None:
+            raise inventory.InvalidInventory("planned hours already give the cost of work")
+        cost_lines["labour"] = work["cost_cents"]
     missing = (["stock_source"] if unsourced else []) + [
         category for category in COST_CATEGORIES if cost_lines[category] is None]
     if any(row["estimated_cost_cents"] is None for row in goods):
@@ -177,5 +205,7 @@ def preview(s: Session, tenant_id: str, *, body: PreviewIn, warehouse: Warehouse
             "food_cost_bp": food_share,
             "gross_per_guest_cents": None if gross_total is None else inventory.muldiv(gross_total, 1, body.guests),
             "capacity_checked": False, "allergen_lineage_checked": False, "reserved": False}
+    if work:
+        out["work"] = work
     out["estimate_hash"] = estimate_hash(out)
     return out

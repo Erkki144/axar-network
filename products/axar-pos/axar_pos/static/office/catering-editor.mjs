@@ -1,7 +1,9 @@
 // One event: who and when, the menu by courses, the other costs; what it costs and leaves is always beside it.
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 import { createHistory } from './catering-history.mjs';
+import { offerPill } from './catering-offer.mjs';
 import { createWorkDone } from './catering-work-done.mjs';
+import { createWorkPlan } from './catering-work.mjs';
 import { COSTS, SECTIONS, showResult } from './catering-result.mjs';
 import { groupOrder } from './lists.mjs';
 
@@ -12,6 +14,7 @@ const whole = (input) => (/^\d+$/.test(input.value) && Number(input.value) > 0 &
 export function createEditor({ call, el, stateBox, button, field, errText, recipePanel, ownsPay, openShares }, { offers, warehouses, meta, menus }, { back, offer, saved: gotNumber, copied }) {
   const box = el('div', 'catering-workspace'); box.id = 'catering';
   const rows = []; const costInputs = new Map();
+  let stands = null;                                       // the offer this event stands in
   let saved = null;                                        // { id, revision } of the event on the server
   let version = 0, estimate = null, dirty = false, saving = false, pendingSave = null, timer = 0, section = '', group = null, asking = null;
 
@@ -162,13 +165,20 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   for (const [key, label] of COSTS) {
     const i = watch(input(`catering-cost-${key}`, '')); i.inputMode = 'decimal'; i.placeholder = 'Teadmata'; costInputs.set(key, i); costs.append(field(label, i));
   }
-  const zero = button('Teisi kulusid ei ole', 'secondary-btn', 'catering-zero-costs', () => { for (const i of costInputs.values()) if (!i.value.trim()) i.value = '0'; changed(); });
+  // Planned hours give the cost of work; the plain field stays for who knows only the sum. Never both.
+  const labour = costInputs.get('labour'); const plan = createWorkPlan({ el, button, field }, { changed: () => { labourCents = undefined; byHours(); changed(); } });
+  let labourCents;                                         // the server's sum of the hours; undefined until it answers
+  const byHours = () => { labour.closest('.inv-field').hidden = plan.any(); };
+  const typed = () => [...costInputs].filter(([key]) => key !== 'labour' || !plan.any()).map(([, i]) => i);
+  const zero = button('Teisi kulusid ei ole', 'secondary-btn', 'catering-zero-costs', () => { for (const i of typed()) if (!i.value.trim()) i.value = '0'; changed(); });
   zero.title = 'Kirjutab tühjadesse kulude lahtritesse 0';
   const costNow = el('span', 'offer-holds'); const costHead = el('summary', null, 'Töö ja muud kulud'); costHead.append(costNow);
-  const costCard = el('details', 'offer-fold catering-card catering-costs'); costCard.id = 'catering-costs'; costCard.append(costHead, el('p', 'muted', 'Eurodes, käibemaksuta. Klient neid ei näe.'), costs, zero);
+  const costCard = el('details', 'offer-fold catering-card catering-costs'); costCard.id = 'catering-costs'; costCard.append(costHead, el('p', 'muted', 'Eurodes, käibemaksuta. Klient neid ei näe.'), plan.box, costs, zero);
   /** What the closed line holds: the sum of what is typed and how many are still unknown. */
   function costsSaid() {
-    const all = [...costInputs.values()].map((i) => i.value.trim()); const known = all.filter(Boolean); const cents = known.map(parseEuroInput);
+    if (plan.any() && labourCents === undefined) { costNow.textContent = 'arvutan'; return; }
+    const all = typed().map((i) => i.value.trim()); const known = all.filter(Boolean); const cents = known.map(parseEuroInput);
+    if (plan.any()) { all.push('hours'); if (labourCents !== null) { known.push('hours'); cents.push(labourCents); } }
     costNow.textContent = !known.length ? 'lisamata, ainult meile näha' : cents.includes(null) ? 'kontrolli summasid' : `${formatEuro(cents.reduce((a, b) => a + b, 0))}${known.length < all.length ? ` · ${all.length - known.length} teadmata` : ''}`;
   }
 
@@ -180,6 +190,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   const calc = el('p', 'muted'); calc.id = 'catering-calc'; calc.setAttribute('role', 'status');
   const msg = el('div', 'dialog-error'); msg.id = 'catering-msg'; msg.setAttribute('role', 'alert');
   const status = el('span', 'muted'); status.id = 'catering-draft-status';
+  const client = el('p', 'event-stands'); client.id = 'catering-client'; client.setAttribute('role', 'status'); client.hidden = true;
 
   let note = null;                                         // "saved" is true only until the next change
   function tell(kind, text) { note?.remove(); note = stateBox(kind, text); result.prepend(note); }
@@ -198,13 +209,14 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     if (!date.value) throw Error('Vali sündmuse kuupäev.');
     if (date.value < meta.today) throw Error('Sündmus on möödas: seda ei arvutata ümber. Näha on salvestatud arvestus.');
     const n = whole(guests); if (!n) throw Error('Kirjuta külaliste arv.');
-    const lines = linesNow(); const other = {};
+    const lines = linesNow(); const work = plan.now(); const other = {};
     for (const [key, i] of costInputs) {
+      if (key === 'labour' && work.length) { other[key] = null; continue; }
       const c = i.value.trim() ? parseEuroInput(i.value) : null;
       if (i.value.trim() && (c === null || c > 100000000)) throw Error('Kontrolli kulude summasid.');
       other[key] = c;
     }
-    return { warehouse_id: Number(warehouse.value), event_date: date.value, guests: n, lines, costs: other };
+    return { warehouse_id: Number(warehouse.value), event_date: date.value, guests: n, lines, costs: other, ...(work.length ? { work } : {}) };
   }
   function changed() {
     version++; dirty = true; estimate = null; leaving = false; note?.remove(); msg.textContent = ''; clearTimeout(timer); state();
@@ -238,7 +250,8 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   }
   function show(d) {
     miniText.textContent = `${formatEuro(d.gross_per_guest_cents)} inimene ${d.estimated_result_cents == null ? '' : `· tulemus ${formatEuro(d.estimated_result_cents)}`}`.trim(); mini.hidden = false;
-    showResult({ el, stateBox, button, timezone: meta.timezone, addCosts: () => { costCard.open = true; costCard.scrollIntoView({ block: 'center' }); [...costInputs.values()].find((i) => !i.value.trim())?.focus({ preventScroll: true }); } }, d, result); result.removeAttribute('aria-busy');
+    showResult({ el, stateBox, button, timezone: meta.timezone, addCosts: () => { costCard.open = true; costCard.scrollIntoView({ block: 'center' }); typed().find((i) => !i.value.trim())?.focus({ preventScroll: true }); } }, d, result); result.removeAttribute('aria-busy');
+    plan.show(d.work); if (d.work) labourCents = d.work.cost_cents; costsSaid();
     const left = [...rows];                                // the answer comes in the order the lines were asked
     for (const l of d.menu) {
       const at = left.findIndex((r) => r.p.id === l.product_id && (r.section.value === (l.section || 'other')) && whole(r.count) === l.count && r.basis.value === l.basis);
@@ -262,7 +275,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     try {
       const { data: d } = await call(`${P}/drafts`, { method: 'POST', body: pendingSave });
       box.parentElement?.parentElement?.querySelector(':scope > .inv-kept')?.remove();      // said true only until it is saved
-      pendingSave = null; dirty = false; identity(d.draft_id, d.revision); gotNumber(d.draft_id); estimate = d.estimate; show(d.estimate); workDone.show(d);
+      pendingSave = null; dirty = false; identity(d.draft_id, d.revision, d.offer); gotNumber(d.draft_id); estimate = d.estimate; show(d.estimate); workDone.show(d);
       tell('ok', `Sündmus v${d.revision} salvestatud.`);
       save.textContent = 'Salvesta'; lock(false); return true;
     } catch (e) {
@@ -291,8 +304,9 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     if ((dirty || pendingSave || !saved) && !await saveNow()) return;                                     // the offer is of a saved version: one press does both
     offer(saved.id);
   });
-  const workDone = createWorkDone({ call, el, stateBox, button, errText, ownsPay }, { today: meta.today, openShares: (day) => {
+  const workDone = createWorkDone({ call, el, stateBox, button, field, errText, ownsPay }, { today: meta.today, openShares: (day) => {
     if (dirty || pendingSave) { msg.textContent = 'Salvesta enne: sündmuse muudatused läheksid muidu kaotsi.'; return; }
+    if (workDone.unsaved()) { msg.textContent = 'Kulu või kaup on kirjutamata: kirjuta see enne või loobu.'; return; }
     openShares(day);
   } });
   const copy = button('Tee koopia', 'secondary-btn', 'catering-copy', () => {
@@ -301,14 +315,25 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   let leaving = false;
   const leave = button('← Sündmused', 'secondary-btn', 'catering-back', () => {
     if (pendingSave) { msg.textContent = 'Viimase salvestuse vastus on teadmata. Vajuta enne „Proovi salvestamist uuesti“.'; return; }
-    if (dirty && rows.length && !leaving) { leaving = true; msg.textContent = 'Muudatused on salvestamata. Lahkumiseks vajuta „← Sündmused“ veel kord.'; return; }
+    if (((dirty && rows.length) || workDone.unsaved()) && !leaving) { leaving = true; msg.textContent = 'Muudatused on salvestamata. Lahkumiseks vajuta „← Sündmused“ veel kord.'; return; }
     back();
   });
-  function identity(id, revision) {
+  function identity(id, revision, offered = null) {
     if (saved?.id !== id) { history.close(); workDone.clear(); }
-    saved = id ? { id, revision } : null; warehouse.disabled = Boolean(id); state();
+    stands = offered; saved = id ? { id, revision } : null; warehouse.disabled = Boolean(id); state();
+  }
+  /** Whose event it is, what the client has said and what a change means to them and to the kitchen. */
+  function standing() {
+    client.hidden = !stands; if (!stands) return;
+    const old = stands.event_revision < saved.revision, yes = stands.state === 'accepted' && stands.chosen;
+    const warn = yes && old ? `Klient kinnitas versiooni v${stands.event_revision}. Köök teeb selle järgi, kuni klient on uue kinnitanud.`
+      : yes && dirty ? 'Muudad kinnitatud sündmust. Köök teeb senise järgi, kuni klient on muudatuse kinnitanud.'
+        : old ? `Pakkumises on versioon v${stands.event_revision}, uuemat klient ei näe.` : '';
+    const key = `${stands.offer_id} ${stands.revision} ${stands.state} ${stands.expired} ${warn}`; if (client.dataset.key === key) return;      // said once, not at every letter
+    client.dataset.key = key; client.replaceChildren(offerPill(el, stands), el('strong', null, stands.client), el('span', 'muted', stands.number), el('span', 'stands-warn', warn));
   }
   function state() {
+    standing();
     status.textContent = `${saved ? `Salvestatud v${saved.revision}` : 'Salvestamata'}${saved && dirty ? ' · muudatused salvestamata' : ''} · sisemine arvestus`;
     save.disabled = saving; offerOpen.disabled = saving; offerOpen.textContent = saved && !dirty && !pendingSave ? 'Kliendi pakkumine →' : 'Salvesta ja tee pakkumine'; for (const b of [historyOpen, copy]) b.hidden = !saved; costsSaid();
   }
@@ -322,7 +347,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   side.append(calc, result, msg, actions, workDone.box);
   const head = el('div', 'catering-bar'); head.append(leave, status);
   const page = el('div', 'catering-page'); page.append(work, side);
-  box.append(head, history.panel, page, mini);
+  box.append(head, client, history.panel, page, mini);
 
   /** ``start``: { id } a saved event, { menu } a new one from a menu, {} an empty one. */
   async function show_(body, start) {
@@ -336,12 +361,13 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
       title.value = d.title; warehouse.value = String(d.warehouse_id); guests.value = String(d.guests); date.value = d.event_date;
       if (d.event_date < meta.today) date.min = d.event_date;
       for (const [key, i] of costInputs) { const n = d.request.costs[key]; i.value = n == null ? '' : centsToInput(n); }
+      plan.fill(d.request.work); byHours();
       for (const ln of d.request.lines) addLine(offers.find((x) => x.id === ln.product_id)
         || { id: ln.product_id, name: d.estimate.menu.find((x) => x.product_id === ln.product_id)?.name || 'Toodet enam ei müüda' }, ln);
-      clearTimeout(timer); dirty = false; identity(d.draft_id, d.revision); show(d.estimate); workDone.show(d); calc.textContent = '';
+      clearTimeout(timer); dirty = false; identity(d.draft_id, d.revision, d.offer); show(d.estimate); workDone.show(d); calc.textContent = '';
       tell('empty', `Salvestatud arvestus v${d.revision}. Tänaste hindadega arvutan uuesti, kui midagi muudad.`);
       estimate = null; lock(false); actions.inert = false;
     } catch (e) { if (box.isConnected) box.replaceChildren(stateBox('error', errText(e)), button('← Sündmused', 'secondary-btn', null, back)); }
   }
-  return { show: show_, unsaved: () => dirty || Boolean(pendingSave), resumed: () => state() };
+  return { show: show_, unsaved: () => dirty || Boolean(pendingSave) || workDone.unsaved(), resumed: () => state() };
 }

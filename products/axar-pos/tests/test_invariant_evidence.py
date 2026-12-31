@@ -1,4 +1,5 @@
 """Regression tests for the CI evidence gate, including false-green reports."""
+import ast
 import json
 from pathlib import Path
 import re
@@ -123,3 +124,20 @@ def test_baseline_accepts_equal_or_stronger_evidence_floor():
     assert baseline_errors(old, new) == []
     new["invariants"][0]["backend"][0]["minimum_cases"] += 1
     assert baseline_errors(old, new) == []
+
+
+def test_no_required_backend_evidence_skips_itself():
+    """The same list is asked of SQLite and of PostgreSQL: evidence that skips on one of them is red only at the end of the CI."""
+    asked: dict[str, set[str]] = {}
+    for _, node, *_ in requirements(registry(), "postgres"):
+        path, *_, name = node.split("[")[0].split("::")
+        asked.setdefault(path, set()).add(name)
+    assert asked
+    found = {}
+    for path, names in asked.items():
+        for f in ast.walk(ast.parse((MANIFEST.parents[1] / path).read_text(encoding="utf-8"))):
+            if isinstance(f, ast.FunctionDef) and f.name in names:
+                used = {n.attr for n in ast.walk(f) if isinstance(n, ast.Attribute)}
+                found[f"{path}::{f.name}"] = bool(used & {"skip", "skipif", "xfail"})
+    assert len(found) == sum(map(len, asked.values()))
+    assert [n for n, skips in found.items() if skips] == []
