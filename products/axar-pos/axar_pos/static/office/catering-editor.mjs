@@ -1,6 +1,7 @@
 // One event: who and when, the menu by courses, the other costs; what it costs and leaves is always beside it.
 import { centsToInput, formatEuro, parseEuroInput } from '../one/format.mjs';
 import { createHistory } from './catering-history.mjs';
+import { offerPill } from './catering-offer.mjs';
 import { createWorkDone } from './catering-work-done.mjs';
 import { createWorkPlan } from './catering-work.mjs';
 import { COSTS, SECTIONS, showResult } from './catering-result.mjs';
@@ -13,6 +14,7 @@ const whole = (input) => (/^\d+$/.test(input.value) && Number(input.value) > 0 &
 export function createEditor({ call, el, stateBox, button, field, errText, recipePanel, ownsPay, openShares }, { offers, warehouses, meta, menus }, { back, offer, saved: gotNumber, copied }) {
   const box = el('div', 'catering-workspace'); box.id = 'catering';
   const rows = []; const costInputs = new Map();
+  let stands = null;                                       // the offer this event stands in
   let saved = null;                                        // { id, revision } of the event on the server
   let version = 0, estimate = null, dirty = false, saving = false, pendingSave = null, timer = 0, section = '', group = null, asking = null;
 
@@ -188,6 +190,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   const calc = el('p', 'muted'); calc.id = 'catering-calc'; calc.setAttribute('role', 'status');
   const msg = el('div', 'dialog-error'); msg.id = 'catering-msg'; msg.setAttribute('role', 'alert');
   const status = el('span', 'muted'); status.id = 'catering-draft-status';
+  const client = el('p', 'event-stands'); client.id = 'catering-client'; client.setAttribute('role', 'status'); client.hidden = true;
 
   let note = null;                                         // "saved" is true only until the next change
   function tell(kind, text) { note?.remove(); note = stateBox(kind, text); result.prepend(note); }
@@ -272,7 +275,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     try {
       const { data: d } = await call(`${P}/drafts`, { method: 'POST', body: pendingSave });
       box.parentElement?.parentElement?.querySelector(':scope > .inv-kept')?.remove();      // said true only until it is saved
-      pendingSave = null; dirty = false; identity(d.draft_id, d.revision); gotNumber(d.draft_id); estimate = d.estimate; show(d.estimate); workDone.show(d);
+      pendingSave = null; dirty = false; identity(d.draft_id, d.revision, d.offer); gotNumber(d.draft_id); estimate = d.estimate; show(d.estimate); workDone.show(d);
       tell('ok', `Sündmus v${d.revision} salvestatud.`);
       save.textContent = 'Salvesta'; lock(false); return true;
     } catch (e) {
@@ -314,11 +317,22 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     if (dirty && rows.length && !leaving) { leaving = true; msg.textContent = 'Muudatused on salvestamata. Lahkumiseks vajuta „← Sündmused“ veel kord.'; return; }
     back();
   });
-  function identity(id, revision) {
+  function identity(id, revision, offered = null) {
     if (saved?.id !== id) { history.close(); workDone.clear(); }
-    saved = id ? { id, revision } : null; warehouse.disabled = Boolean(id); state();
+    stands = offered; saved = id ? { id, revision } : null; warehouse.disabled = Boolean(id); state();
+  }
+  /** Whose event it is, what the client has said and what a change means to them and to the kitchen. */
+  function standing() {
+    client.hidden = !stands; if (!stands) return;
+    const old = stands.event_revision < saved.revision, yes = stands.state === 'accepted' && stands.chosen;
+    const warn = yes && old ? `Klient kinnitas versiooni v${stands.event_revision}. Köök teeb selle järgi, kuni klient on uue kinnitanud.`
+      : yes && dirty ? 'Muudad kinnitatud sündmust. Köök teeb senise järgi, kuni klient on muudatuse kinnitanud.'
+        : old ? `Pakkumises on versioon v${stands.event_revision}, uuemat klient ei näe.` : '';
+    const key = `${stands.offer_id} ${stands.revision} ${stands.state} ${stands.expired} ${warn}`; if (client.dataset.key === key) return;      // said once, not at every letter
+    client.dataset.key = key; client.replaceChildren(offerPill(el, stands), el('strong', null, stands.client), el('span', 'muted', stands.number), el('span', 'stands-warn', warn));
   }
   function state() {
+    standing();
     status.textContent = `${saved ? `Salvestatud v${saved.revision}` : 'Salvestamata'}${saved && dirty ? ' · muudatused salvestamata' : ''} · sisemine arvestus`;
     save.disabled = saving; offerOpen.disabled = saving; offerOpen.textContent = saved && !dirty && !pendingSave ? 'Kliendi pakkumine →' : 'Salvesta ja tee pakkumine'; for (const b of [historyOpen, copy]) b.hidden = !saved; costsSaid();
   }
@@ -332,7 +346,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   side.append(calc, result, msg, actions, workDone.box);
   const head = el('div', 'catering-bar'); head.append(leave, status);
   const page = el('div', 'catering-page'); page.append(work, side);
-  box.append(head, history.panel, page, mini);
+  box.append(head, client, history.panel, page, mini);
 
   /** ``start``: { id } a saved event, { menu } a new one from a menu, {} an empty one. */
   async function show_(body, start) {
@@ -349,7 +363,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
       plan.fill(d.request.work); byHours();
       for (const ln of d.request.lines) addLine(offers.find((x) => x.id === ln.product_id)
         || { id: ln.product_id, name: d.estimate.menu.find((x) => x.product_id === ln.product_id)?.name || 'Toodet enam ei müüda' }, ln);
-      clearTimeout(timer); dirty = false; identity(d.draft_id, d.revision); show(d.estimate); workDone.show(d); calc.textContent = '';
+      clearTimeout(timer); dirty = false; identity(d.draft_id, d.revision, d.offer); show(d.estimate); workDone.show(d); calc.textContent = '';
       tell('empty', `Salvestatud arvestus v${d.revision}. Tänaste hindadega arvutan uuesti, kui midagi muudad.`);
       estimate = null; lock(false); actions.inert = false;
     } catch (e) { if (box.isConnected) box.replaceChildren(stateBox('error', errText(e)), button('← Sündmused', 'secondary-btn', null, back)); }

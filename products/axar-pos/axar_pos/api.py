@@ -5299,6 +5299,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return catering_preview.preview(s, who.tenant_id, body=body, warehouse=wh,
                                         now=settings.clock(), timezone=settings.business_timezone)
 
+    def _with_offer(s: Session, who: auth.Principal, event: dict) -> dict:
+        """The event and the offer it stands in: whoever changes it sees whose it is and what the client has said."""
+        today = settings.clock().astimezone(ZoneInfo(settings.business_timezone)).date()
+        return {**event, "offer": catering_offers.of_events(s, who, [event["draft_id"]], today).get(event["draft_id"])}
+
     @app.post("/api/v1/inventory/catering/drafts", status_code=201)
     def catering_draft_save(body: catering_drafts.SaveIn, who: Stockkeeper, s: Db, response: Response):
         wh = _own_warehouse(s, who, body.preview.warehouse_id, "save estimate in your own location")
@@ -5309,7 +5314,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s.commit()
         else:
             response.status_code = 200
-        return out
+        return _with_offer(s, who, out)
 
     @app.get("/api/v1/inventory/catering/drafts")
     def catering_draft_list(who: Stockkeeper, s: Db, q: Annotated[str | None, Query(max_length=100)] = None,
@@ -5323,7 +5328,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/inventory/catering/drafts/{draft_id}")
     def catering_draft_detail(draft_id: str, who: Stockkeeper, s: Db,
                               revision: Annotated[int | None, Query(ge=1,le=DB_INT_MAX)] = None):
-        return catering_drafts.detail(s, who, draft_id, revision)
+        return _with_offer(s, who, catering_drafts.detail(s, who, draft_id, revision))
 
     @app.get("/api/v1/inventory/catering/drafts/{draft_id}/history")
     def catering_draft_history(draft_id: str, who: Stockkeeper, s: Db,
