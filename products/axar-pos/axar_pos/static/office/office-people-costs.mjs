@@ -222,9 +222,10 @@ export function createPeopleCostsOffice({call,el,stateBox,button,field,errText,c
       for(const [label,value] of [['Netomüük',eur(total('net_revenue_cents'))],['Tööjõukulu',eur(total('labour_cents'))],
           ['Päevatulemus',incomplete?incomplete+' koha andmed puuduvad':unallocatedExists?'Jaotus puudulik':eur(total('operating_result_cents'))],['Jaotamata jagatud kulu',eur(unallocated)]]){
         const box=el('div','fig');box.append(el('dt',null,label),el('dd',null,value));totals.append(box);}
-      box.append(totals,table(['Koht','Müük KM-ta','Kaubakulu','Tööjõukulu','Rent','Muud kulud','Laokadu','Tulemus','Seis'],result.places.map(r=>[
+      const events=result.places.some(r=>r.event_goods_cents);              // most days have none: no empty column then
+      box.append(totals,table(['Koht','Müük KM-ta','Kaubakulu','Tööjõukulu','Rent','Muud kulud',...(events?['Sündmuste kaup']:[]),'Laokadu','Tulemus','Seis'],result.places.map(r=>[
         r.name,eur(r.net_revenue_cents),eur(r.cogs_cents),eur(r.labour_cents),
-        eur(r.rent_cents)+(r.rent_source==='recurring'?' · hinnang':''),eur(r.other_cents),eur(r.stock_loss_cents),
+        eur(r.rent_cents)+(r.rent_source==='recurring'?' · hinnang':''),eur(r.other_cents),...(events?[eur(r.event_goods_cents)]:[]),eur(r.stock_loss_cents),
         eur(r.operating_result_cents),r.clock_pending_count?'Kella tõendid üle vaatamata':r.zero_work_conflict?'Tööaja vastuolu':r.last_close&&r.last_close.snapshot.review_hash===r.review_hash?
           (r.last_close.status==='confirmed'?'Kinnitatud':'Kinnitatud hinnang'):r.last_close?'Muudetud pärast kinnitamist':STATUS[r.status]||r.status]),'people-result'));
       if(result.shared_cost_sources?.length) box.append(heading('Jagatud kulud päevaks'),

@@ -500,6 +500,17 @@ def _consume(s: Session, bal: StockBalance, qty: int, *, kind: str, ref_type: st
     return cost
 
 
+def known_cost(bal: StockBalance | None, need: int) -> int | None:
+    """What ``need`` of these goods costs now (cents), or None when nobody knows their price. A tiny dose may cost 0."""
+    if bal is None:
+        return None
+    if bal.qty_micro >= need:
+        return muldiv(bal.value_cents, need, bal.qty_micro) if bal.value_cents > 0 else None
+    if bal.last_unit_cost_micro > 0 and (bal.qty_micro <= 0 or bal.value_cents > 0):
+        return _negative_cost(bal, need)
+    return None
+
+
 def _negative_cost(bal: StockBalance, qty: int) -> int:
     avail = max(bal.qty_micro, 0)
     cost = bal.value_cents if avail > 0 else 0
@@ -2761,6 +2772,8 @@ def reconcile(s: Session, tenant_id: str) -> dict:
     mismatches.extend(inspect_discounts(s, tenant_id))
     from .opening_stock import mismatches as opening_mismatches
     mismatches.extend(opening_mismatches(s, tenant_id))
+    from .event_goods import mismatches as event_mismatches
+    mismatches.extend(event_mismatches(s, tenant_id))
     return {"ok": not mismatches, "mismatches": mismatches, "negative_stock": negative,
             "stock_value_cents": value, "cogs_cents": cogs(s, tenant_id),
             "price_variance_open_cents": int(open_variance), "purchase_cost_evidence": purchase}

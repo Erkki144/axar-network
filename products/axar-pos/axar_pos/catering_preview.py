@@ -160,14 +160,9 @@ def preview(s: Session, tenant_id: str, *, body: PreviewIn, warehouse: Warehouse
         b = balances.get(item_id)
         have = _browser_int(b.qty_micro if b else 0)
         shortage = _browser_int(max(need - max(have, 0), 0))
-        cost = None
         # A non-zero carrying value or last unit cost is the available evidence.
         # Valuation is the exact current aggregate demand estimate, not recorded consumption.
-        if b and have > 0 and have >= need and b.value_cents > 0:
-            cost = inventory.muldiv(b.value_cents, need, have)
-        elif b and shortage and b.last_unit_cost_micro > 0 and (have <= 0 or b.value_cents > 0):
-            cost = (b.value_cents if have > 0 else 0) + inventory.muldiv(
-                b.last_unit_cost_micro, shortage, inventory.QTY_SCALE**2)
+        cost = inventory.known_cost(b, need)
         if cost is not None and not 0 <= cost <= 10**12:
             raise inventory.InvalidInventory("ingredient estimate outside supported range")
         goods.append({"item_id": item_id, "name": item.name, "uom": item.uom, "required_micro": need,

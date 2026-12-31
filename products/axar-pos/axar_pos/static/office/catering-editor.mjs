@@ -306,7 +306,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   });
   const workDone = createWorkDone({ call, el, stateBox, button, field, errText, ownsPay }, { today: meta.today, openShares: (day) => {
     if (dirty || pendingSave) { msg.textContent = 'Salvesta enne: sündmuse muudatused läheksid muidu kaotsi.'; return; }
-    if (workDone.unsaved()) { msg.textContent = 'Kulu on kirjutamata: kirjuta see enne või loobu.'; return; }
+    if (workDone.unsaved()) { msg.textContent = 'Kulu või kaup on kirjutamata: kirjuta see enne või loobu.'; return; }
     openShares(day);
   } });
   const copy = button('Tee koopia', 'secondary-btn', 'catering-copy', () => {
