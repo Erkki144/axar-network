@@ -827,7 +827,14 @@ td > .cnt-at { margin-left: 8px; }
 .event-worth strong { font-size: 16px; } .event-ours { font-size: 14px; }
 .event-offer .offer-state { font-size: 13px; padding: 3px 10px; }
 .event-row > .secondary-btn { width: 100%; margin: 0; grid-column: -2 / -1; }
-#catering-menus .catering-event { grid-template-columns: minmax(140px, 1.4fr) 90px minmax(110px, 1fr) auto auto; }
+.catering-card.catering-menus { display: block; padding: 12px 16px; }
+.saved-menu { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.saved-menu .event-what strong { font-size: 16px; } .saved-menu .event-what > span { overflow-wrap: anywhere; }
+.saved-menu-gone { color: var(--bad); }
+.saved-menu-acts { display: flex; flex-wrap: wrap; gap: 8px; } .office-app .saved-menu-acts .secondary-btn { width: auto; margin: 0; }
+.saved-menu > .dialog-error { grid-column: 1 / -1; } .saved-menu > .dialog-error:empty { display: none; }
+@media (max-width: 760px) { .saved-menu { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
+.saved-menu > .event-what { grid-column: 1; }
 .catering-page { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 18px; align-items: start; }
 .catering-work { display: grid; gap: 14px; min-width: 0; }
 .catering-card { background: var(--white); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: grid; gap: 10px; min-width: 0; }
@@ -943,7 +950,7 @@ td > .cnt-at { margin-left: 8px; }
   .catering-about { grid-template-columns: 1fr 1fr; } .catering-about > :first-child, .catering-about > :last-child { grid-column: 1 / -1; }
   .catering-side { position: static; max-height: none; scroll-margin-top: 70px; }
   .catering-find { grid-template-columns: minmax(0, 1fr); }
-  .catering-event, #catering-menus .catering-event { grid-template-columns: 1fr auto; padding: 10px 0; }
+  .catering-event { grid-template-columns: 1fr auto; padding: 10px 0; }
   .catering-event .row-link { grid-column: 1 / -1; }
   #catering-events .event-row { grid-template-columns: 56px minmax(0, 1fr) auto; gap: 8px 12px; padding: 12px 0; }
   .event-worth { justify-items: end; text-align: right; } .event-ours { display: none; }
