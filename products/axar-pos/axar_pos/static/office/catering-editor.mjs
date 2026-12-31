@@ -304,8 +304,9 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
     if ((dirty || pendingSave || !saved) && !await saveNow()) return;                                     // the offer is of a saved version: one press does both
     offer(saved.id);
   });
-  const workDone = createWorkDone({ call, el, stateBox, button, errText, ownsPay }, { today: meta.today, openShares: (day) => {
+  const workDone = createWorkDone({ call, el, stateBox, button, field, errText, ownsPay }, { today: meta.today, openShares: (day) => {
     if (dirty || pendingSave) { msg.textContent = 'Salvesta enne: sündmuse muudatused läheksid muidu kaotsi.'; return; }
+    if (workDone.unsaved()) { msg.textContent = 'Kulu on kirjutamata: kirjuta see enne või loobu.'; return; }
     openShares(day);
   } });
   const copy = button('Tee koopia', 'secondary-btn', 'catering-copy', () => {
@@ -314,7 +315,7 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
   let leaving = false;
   const leave = button('← Sündmused', 'secondary-btn', 'catering-back', () => {
     if (pendingSave) { msg.textContent = 'Viimase salvestuse vastus on teadmata. Vajuta enne „Proovi salvestamist uuesti“.'; return; }
-    if (dirty && rows.length && !leaving) { leaving = true; msg.textContent = 'Muudatused on salvestamata. Lahkumiseks vajuta „← Sündmused“ veel kord.'; return; }
+    if (((dirty && rows.length) || workDone.unsaved()) && !leaving) { leaving = true; msg.textContent = 'Muudatused on salvestamata. Lahkumiseks vajuta „← Sündmused“ veel kord.'; return; }
     back();
   });
   function identity(id, revision, offered = null) {
@@ -368,5 +369,5 @@ export function createEditor({ call, el, stateBox, button, field, errText, recip
       estimate = null; lock(false); actions.inert = false;
     } catch (e) { if (box.isConnected) box.replaceChildren(stateBox('error', errText(e)), button('← Sündmused', 'secondary-btn', null, back)); }
   }
-  return { show: show_, unsaved: () => dirty || Boolean(pendingSave), resumed: () => state() };
+  return { show: show_, unsaved: () => dirty || Boolean(pendingSave) || workDone.unsaved(), resumed: () => state() };
 }

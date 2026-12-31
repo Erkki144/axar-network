@@ -1847,7 +1847,7 @@
     },
     {
       "id": "I15",
-      "rule": "What a shift was for divides its approved paid time and cost and adds none: the parts never exceed the shift, the carriers add up to the day's result to the cent, an event's result takes the same sums, and a missing pay rate is unknown, never zero.",
+      "rule": "What a shift was for divides its approved paid time and cost and adds none: the parts never exceed the shift, the carriers add up to the day's result to the cent, an event's result takes the same sums, and a missing pay rate is unknown, never zero. Its other costs are written once with a source, are taken back by a row of their own, and a kind nobody wrote is unknown, never zero.",
       "failure_catalog_ids": [
         "F205"
       ],
@@ -1873,6 +1873,22 @@
           "minimum_cases": 1
         },
         {
+          "node": "tests/test_event_costs.py::test_the_actual_result_takes_the_written_costs_and_the_work_once",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_costs.py::test_a_second_press_writes_nothing_and_the_same_cost_again_is_asked_about",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_costs.py::test_a_mistake_is_taken_back_and_both_stay",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_auth.py::test_only_who_runs_the_place_writes_an_events_costs",
+          "minimum_cases": 1
+        },
+        {
           "node": "tests/test_people_auth.py::test_an_events_work_shows_its_cost_to_the_owner_alone",
           "minimum_cases": 1
         }
@@ -1888,6 +1904,10 @@
         },
         {
           "node": "tests_e2e/test_event_result_ui.py::test_a_failed_answer_can_be_asked_again_and_no_right_hides_it",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_event_result_ui.py::test_a_lost_answer_a_double_press_and_the_same_bill_twice",
           "minimum_cases": 1
         }
       ]

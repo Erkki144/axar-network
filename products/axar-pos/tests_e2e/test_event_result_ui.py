@@ -43,7 +43,8 @@ def test_the_work_done_is_read_beside_the_plan(shop, w, h):  # noqa: F811
 def test_an_event_without_hours_leads_to_the_day_and_one_ahead_is_silent(shop):  # noqa: F811
     page = shop.page  # noqa: F811
     open_event(page, "Kevadpidu")
-    expect(page.locator("#catering-done")).to_be_hidden()
+    expect(page.locator("#event-cost-rental")).to_be_visible()                     # ahead of the day only a bill can come
+    expect(page.locator("#catering-done")).not_to_contain_text("Tegelik töö")
     open_event(page, "Kase pulmad")
     expect(page.locator("#catering-done")).to_contain_text("Kellegi tööaega ei ole")
     page.fill("#catering-guests", "120")
@@ -94,3 +95,100 @@ def test_planned_and_done_hours_are_read_by_stage(shop, w, h):  # noqa: F811
     page.locator("#catering-done").scroll_into_view_if_needed()
     fits(page)
     shot(page, f"event-stages-{w}")
+
+
+def cost(page, kind, cents, source):  # noqa: F811
+    page.click(f"#event-cost-{kind}")
+    expect(page.locator("#event-cost-sum")).to_be_focused()
+    page.keyboard.type(cents)
+    page.keyboard.press("Enter")                                                   # to the empty field, and from there it is saved
+    expect(page.locator("#event-cost-source")).to_be_focused()
+    page.keyboard.type(source)
+    page.keyboard.press("Enter")
+
+
+def table(page):  # noqa: F811
+    return {r.locator("th").text_content(): [t.replace("\xa0", " ") for t in r.locator("td").all_text_contents()]
+            for r in page.locator("#catering-compare tbody tr").all()}
+
+
+@pytest.mark.parametrize("w,h", [(1366, 768), (820, 1180), (390, 844)], ids=["laptop", "tablet", "phone"])
+def test_the_bills_of_an_event_are_written_beside_its_plan(shop, w, h):  # noqa: F811
+    """The invoice of the carrier and of the tables: two fields and Enter each. A wrong one is taken back and stays to be read."""
+    page = shop.page  # noqa: F811
+    page.set_viewport_size({"width": w, "height": h})
+    ident = shop.ids["Kase pulmad"]
+    old = shop.c.get(f"{C}/drafts/{ident}").json()
+    asked = {**old["request"], "costs": {"labour": 10000, "transport": 20000, "rental": None, "packaging": 6000, "other": 0, "overhead": 0}}
+    seen = shop.post(C + "/preview", asked, 200)
+    shop.post(C + "/drafts", {"draft_id": ident, "expected_revision": 1, "request_key": str(uuid.uuid4()), "title": "Kase pulmad", "preview": asked,
+                              "estimate_hash": seen["estimate_hash"]})
+    give(shop, "Kase pulmad", 6 * 3600)
+    open_event(page, "Kase pulmad")
+    expect(page.locator("#catering-done")).to_contain_text("Kaup ja kirjutamata kulud on plaani (v2) järgi.")
+    cost(page, "transport", "180,50", "Kiirvedu, arve 17")
+    rows = page.locator(".event-cost-list li")
+    expect(rows).to_have_count(1)
+    expect(page.locator(".event-cost-form")).to_have_count(0)
+    page.click("#event-cost-rental")
+    page.fill("#event-cost-sum", "4x")
+    page.click("#event-cost-save")
+    expect(page.locator(".event-cost-form")).to_contain_text("Kirjuta summa eurodes")
+    page.fill("#event-cost-sum", "400")
+    page.click("#event-cost-save")
+    expect(page.locator(".event-cost-form")).to_contain_text("kellelt või mis arve")
+    page.fill("#event-cost-source", "Lauad ja toolid OÜ, arve 3")
+    expect(page.locator(".event-cost-form [role=alert]")).to_be_empty()            # what was said is put right
+    fits(page)
+    page.locator(".event-cost-form").scroll_into_view_if_needed()
+    shot(page, f"event-cost-form-{w}")
+    page.click("#event-cost-save")
+    expect(rows).to_have_count(2)
+    now = table(page)
+    assert (now["Transport"], now["Rent ja inventar"], now["Pakendid"]) == (["200,00 €", "180,50 €"], ["—", "400,00 €"], ["60,00 €", "—"])
+    page.get_by_role("button", name="Võta tagasi: Rent ja inventar, Lauad ja toolid OÜ, arve 3").click()
+    page.fill("#event-cost-why", "vale sündmus")
+    page.keyboard.press("Enter")
+    expect(rows.filter(has_text="Tagasi võetud: vale sündmus")).to_have_count(1)
+    assert "Rent ja inventar" not in table(page)
+    page.locator("#catering-done").scroll_into_view_if_needed()
+    fits(page)
+    shot(page, f"event-cost-{w}")
+
+
+def test_a_lost_answer_a_double_press_and_the_same_bill_twice(shop):  # noqa: F811
+    page = shop.page  # noqa: F811
+    open_event(page, "Kase pulmad")
+    rows = page.locator(".event-cost-list li")
+    page.route("**/costs", lambda r: (r.fetch(), r.abort()))                       # it was written, the answer was lost
+    cost(page, "transport", "180", "Kiirvedu, arve 17")
+    expect(page.locator(".event-cost-form")).to_contain_text("Vastus jäi saamata")
+    expect(page.locator("#event-cost-source")).to_have_value("Kiirvedu, arve 17")
+    page.unroute("**/costs")
+    page.click("#event-cost-save")
+    expect(rows).to_have_count(1)
+    cost(page, "transport", "180", "kiirvedu, arve 17")                            # is it the same paper again?
+    expect(page.locator(".event-cost-form")).to_contain_text("juba kirjas")
+    expect(rows).to_have_count(1)
+    page.click("#event-cost-twice")
+    expect(rows).to_have_count(2)
+    page.click("#event-cost-other")
+    page.fill("#event-cost-sum", "0")
+    page.fill("#event-cost-source", "ei olnud")
+    page.locator("#event-cost-save").evaluate("(b) => { b.click(); b.click(); }")
+    expect(rows).to_have_count(3)
+    page.wait_for_timeout(300)
+    expect(rows).to_have_count(3)
+    page.click("#event-cost-packaging")                                            # half-written words are not lost on the way out
+    page.fill("#event-cost-sum", "12")
+    page.click("#catering-back")
+    expect(page.locator("#catering")).to_contain_text("Lahkumiseks vajuta")
+    expect(page.locator("#event-cost-sum")).to_have_value("12")
+    page.fill("#catering-guests", "120")                                           # nor when the event itself is saved meanwhile
+    expect(page.locator("#catering-draft-save")).to_be_enabled()
+    with page.expect_response(lambda r: r.url.endswith("/result")):
+        page.click("#catering-draft-save")
+    expect(page.locator("#event-cost-sum")).to_have_value("12")
+    page.fill("#event-cost-source", "Pakend OÜ")
+    page.click("#event-cost-save")
+    expect(rows).to_have_count(4)

@@ -88,6 +88,8 @@ def test_ui_has_no_client_side_money_authority():
     paths = sorted(p for p, _ in writes)
     assert paths == sorted([
         "rec.path",
+        # what an event really cost, and taking it back (catering-costs.mjs): written down with its source, nothing is paid
+        "path",
         # catering offers: a version, or what became of it (the sender takes its path; no money moves)
         "path",
         # the till's buttons: a draft of how they stand, and its publication

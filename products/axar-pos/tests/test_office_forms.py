@@ -110,6 +110,7 @@ SETUP = {
     "catering_drafts.py": ["_scope", "draft", "_verified_payload", "_replay", "save", "detail"],
     "catering_preview.py": ["_browser_int", "preview"],
     "catering_menus.py": ["save"],
+    "event_costs.py": ["_text", "_replay", "add", "event_of", "void"],
     "catering_offer.py": ["offer"],
     "catering_offers.py": ["_seen", "_payload", "_sums", "_sheet", "_replay", "save", "mark"],
 }

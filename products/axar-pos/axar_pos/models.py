@@ -3177,6 +3177,34 @@ class CateringDraftRevision(Base):
     )
 
 
+class CateringCostEntry(Base):
+    """What an event really cost beside work and goods, with its source. Taking back is a row of its own."""
+    __tablename__ = "catering_cost_entries"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    draft_id: Mapped[str] = mapped_column(String(36))
+    kind: Mapped[str] = mapped_column(String(16))
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    cost_date: Mapped[date] = mapped_column(Date)
+    source: Mapped[str] = mapped_column(String(200))
+    reverses_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "draft_id"], ["catering_drafts.tenant_id", "catering_drafts.id"]),
+        ForeignKeyConstraint(["tenant_id", "draft_id", "kind", "reverses_id"],
+                             ["catering_cost_entries.tenant_id", "catering_cost_entries.draft_id", "catering_cost_entries.kind", "catering_cost_entries.id"]),
+        UniqueConstraint("tenant_id", "draft_id", "kind", "id", name="uq_catering_cost_entry"),
+        UniqueConstraint("tenant_id", "reverses_id", name="uq_catering_cost_reversal"),
+        UniqueConstraint("tenant_id", "request_key", name="uq_catering_cost_request"),
+        CheckConstraint("kind IN ('transport','rental','packaging','other','overhead')", name="ck_catering_cost_kind"),
+        CheckConstraint("(reverses_id IS NULL AND amount_cents >= 0) OR (reverses_id IS NOT NULL AND amount_cents <= 0)", name="ck_catering_cost_amount"),
+        Index("ix_catering_cost_entries_event", "tenant_id", "draft_id"),
+    )
+
+
 class CateringMenuRevision(Base):
     """One version of a named catering menu; the newest one is in use. No price list, stock or money."""
     __tablename__ = "catering_menu_revisions"
@@ -3253,7 +3281,7 @@ class CateringOfferMark(Base):
     )
 
 
-APPEND_ONLY = (PeopleWorkShareRevision, PeopleWorkShare, CateringOfferRevision, CateringOfferMark, CateringMenuRevision, CateringDraft, CateringDraftRevision, SafeDeviationEvent, SafePublication, SafeObservation, SafeDocument, SafeFormRevision, PeopleAccessTemplateRevision, PeopleAccessRevision, StockOpeningIntent, StockOpeningDecision, PeopleContractRevision, PeopleContractAcknowledgment, PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
+APPEND_ONLY = (CateringCostEntry, PeopleWorkShareRevision, PeopleWorkShare, CateringOfferRevision, CateringOfferMark, CateringMenuRevision, CateringDraft, CateringDraftRevision, SafeDeviationEvent, SafePublication, SafeObservation, SafeDocument, SafeFormRevision, PeopleAccessTemplateRevision, PeopleAccessRevision, StockOpeningIntent, StockOpeningDecision, PeopleContractRevision, PeopleContractAcknowledgment, PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, BankLineDecision, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
                PriceVariance, LateCostShare, PermissionSnapshot, MenuPublication, MenuDeviceAck, SaleGroupReceiptProof, SaleGroupProof)

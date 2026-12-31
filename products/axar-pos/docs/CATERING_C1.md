@@ -69,5 +69,14 @@ allergens are printed as unchecked, and a sheet of an offer nobody has accepted 
 **Paper.** "Prindi" in the office bar prints any view with company, view, time and whether a list is filtered or cut short;
 forms, buttons and searches stay out. Offers, kitchen sheets, supplier orders, transfer notes, invoices and Z reports print alone.
 
-Not here yet: calendar and capacity, booking stock and people, invoice and actual result, sending from the program. The terms are
+## What the event really took (#415 W2)
+
+`GET /admin/catering/drafts/{id}/result` puts the plan of the newest saved version beside what was done. Work comes from approved
+working time that was divided to the event. The other costs (transport, rent, packaging, other, overhead) come from
+`catering_cost_entries` (migration 0116): one row for each bill, without VAT, with its day and source. Rows are only added; a mistake is
+taken back by a row of its own with a reason. A kind nobody wrote stays as planned and is said to be so; "there was none" is a
+row of 0 with a reason. The same sum from the same source is asked about once more. Nothing is bought, paid or posted, and the
+place's own accounts do not change: a supplier's bill is still entered under Invoices. Goods are still the planned cost.
+
+Not here yet: calendar and capacity, booking stock and people, client's invoice, actual goods, sending from the program. The terms are
 the user's own text; legal and tax review comes before production.
