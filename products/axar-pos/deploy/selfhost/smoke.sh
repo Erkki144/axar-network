@@ -101,6 +101,20 @@ done
 [ "$code" = 200 ] && ok "LAN HTTPS /health 200 with the exported root certificate" || bad "LAN HTTPS returned $code"
 if curl -s -o /dev/null "https://localhost:$LPORT/health" 2>/dev/null; then bad "LAN HTTPS trusted without the root certificate"
 else ok "LAN HTTPS untrusted without the root certificate"; fi
+
+# while AXAR does not answer, Caddy logs each failed request: without the till's token and what was searched for (F209)
+dc stop app >/dev/null 2>&1; TOK=$(rnd)
+code=$(curl -sk -o /dev/null -w '%{http_code}' -H "X-Device-Token: $TOK" "https://localhost:$LPORT/api/v1/admin/search?q=Maasikas" || true)
+dc logs --no-color caddy-lan >"$WORK/caddy-lan.log" 2>&1
+dc run --rm --no-deps -T -e AXAR_SITES=http://localhost:8080 -e TOK="$TOK" caddy sh -c 'caddy run --config /etc/caddy/Caddyfile & sleep 3
+  wget -q -O /dev/null --header "X-Device-Token: $TOK" "http://localhost:8080/api/v1/admin/search?q=Maasikas"; sleep 1; kill $!' >"$WORK/caddy.log" 2>&1 || true
+docker volume rm "${P}_caddydata" >/dev/null 2>&1 || true      # its profile is not in cleanup
+for w in caddy-lan caddy; do
+  if ! grep http.log.error "$WORK/$w.log" | grep -q '"uri":"/api/v1/admin/search"'; then bad "$w: the failed request is not in the log ($code): $(tail -2 "$WORK/$w.log")"
+  elif grep -qF -e "$TOK" -e Maasikas "$WORK/$w.log"; then bad "$w: the log holds the till's token or the search"
+  else ok "$w: a failed request is logged without the token and the search"; fi
+done
+dc up -d --no-build --wait --wait-timeout 120 app >/dev/null 2>&1
 rm -f axar-kohtvork-root.crt
 
 # 8 no secret appears in any container log

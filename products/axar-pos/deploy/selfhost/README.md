@@ -132,6 +132,11 @@ git pull && ./update.sh
   - see ei oma ühtki tabelit.
   Seetõttu kehtib igale päringule PostgreSQL-i reataseme turve.
 - Konteiner töötab tavakasutajana (uid 10001).
+- Logid (`docker compose logs`): iga konteiner hoiab kuni 5 × 20 MB, vanem kustub ise. Säilitusaeg päevades ei ole määratud.
+- Kui `Caddyfile` või `compose.yaml` uuendusega muutub, käivita pärast `./update.sh` ka
+  `docker compose --profile lan up -d --force-recreate caddy-lan` (avaliku aadressi korral `--profile public` ja `caddy`).
+  `update.sh` ise Caddyt ei uuenda.
+  Uus konteiner alustab tühja logiga: vana logi, kus võis olla kassa seadmevõti, kustub.
 - Maksed on simuleeritud. Päris terminali ühendamine vajab omaniku eraldi luba.
 
 ## Kontroll: `./smoke.sh`
@@ -155,6 +160,7 @@ git pull && ./update.sh
 | 14 | kohtvõrgu HTTPS-i ei usaldata ilma juursertifikaadita |
 | 15 | ükski saladus ei ilmu konteinerite logidesse |
 | 16 | andmebaas ei kirjuta tagasi lükatud rida oma logisse |
+| 17–18 | kui AXAR ei vasta, ei kirjuta Caddy logisse kassa seadmevõtit ega otsitut (kohtvõrk ja avalik) |
 
 Ettevõtte TLS-i kontrolliva puhverserveri taga anna pip-ile CA build-saladusena:
 `docker build --secret id=pip_ca,src=/tee/ca.crt ...`. Saladus ei jää image'isse.
