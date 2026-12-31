@@ -128,5 +128,21 @@ rm -f axar-kohtvork-root.crt
 # 8 no secret appears in any container log
 if dc logs --no-color 2>&1 | grep -qF -e "$KEY" -e "$BKEY" -e "$OWNERPW" -e "$APPPW"; then bad "a secret appears in logs"; else ok "no secret in logs"; fi
 
+# 16 the image holds the libraries of requirements.lock, these versions and no others
+cat > "$WORK/libs.py" <<'PY'
+import re
+from importlib.metadata import distributions
+def name(raw): return re.sub(r"[-_.]+", "-", raw).lower()
+lock = dict(re.findall(r"^([A-Za-z0-9._-]+)==([^\s;\\]+)", open("requirements.lock").read(), re.M))
+lock = {name(k): v for k, v in lock.items()}
+have = {name(d.metadata["Name"]): d.version for d in distributions()}
+tools = {"pip", "setuptools", "wheel"}                      # come with the Python image itself
+wrong = {k: (v, lock.get(k)) for k, v in have.items() if k not in tools and lock.get(k) != v}
+missing = sorted(set(lock) - set(have))
+print("wrong:", wrong, "missing:", missing) if wrong or missing or not lock else print("libraries as locked:", len(lock))
+PY
+r=$(dc run --rm --no-deps -T app python - < "$WORK/libs.py" 2>/dev/null || true)
+case "$r" in "libraries as locked:"*) ok "$r";; *) bad "libraries: $r";; esac
+
 echo "smoke: $pass passed, $fail failed"
 [ "$fail" = 0 ]

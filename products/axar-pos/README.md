@@ -31,7 +31,7 @@ evidence: [`docs/SLICE_3_UI_INTEGRATION.md`](docs/SLICE_3_UI_INTEGRATION.md).
 Browser tests (headless Chromium, fresh server per test):
 
 ```bash
-pip install -r requirements-e2e.txt && python -m playwright install chromium
+pip install --require-hashes -r requirements-test.lock && python -m playwright install chromium
 python -m pytest tests_e2e
 ```
 
@@ -40,7 +40,7 @@ python -m pytest tests_e2e
 ```bash
 cd products/axar-pos
 python -m venv .venv && . .venv/bin/activate
-pip install -r requirements-dev.txt
+pip install --require-hashes -r requirements-test.lock   # after a change in requirements*.txt: scripts/update_locks.sh
 python -m pytest
 
 # Whole suite on PostgreSQL (each test gets its own database; the app runs as
