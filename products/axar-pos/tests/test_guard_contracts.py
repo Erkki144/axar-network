@@ -178,6 +178,7 @@ NOT_A_LEDGER: dict[str, str] = {
     "item_groups": "stock classification tree (PRODUCT CORE G1): master data, no money or stock; archived not deleted, audited",
     "receiving_checks": "receiving review (PRODUCT CORE S2): what arrived per invoice line; append-only, audited; stock moves only when the invoice posts",
     "supplier_item_names": "learned lookup (PRODUCT CORE S1): which item a supplier's wording means; no money or stock, audited",
+    "buildings": "names of houses (#32); which place stands in which is audited, no money or stock",
     "suppliers": "reference data", "product_groups": "sales reporting classification; no direct money or stock",
     "menu_drafts": "editable display configuration only; no price, stock or money; changes audited",
     "menu_device_acks": "append-only device report of applied configuration; not stock, money, display or current connectivity evidence",

@@ -13,7 +13,7 @@ import { createDrafts, enterSteps, onEnter, wrongField } from './fill.mjs';
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 
 export function createPlacesOffice({ call, el, stateBox, announce, button, field, errText, go }) {
-  const st = { locations: [], canAdd: false, edit: null, flash: null, next: null };
+  const st = { locations: [], buildings: [], canAdd: false, edit: null, flash: null, next: null };
   const drafts = createDrafts(el);
   /** The reason beside the button; the field it is about is marked and gets the cursor. */
   const refuse = (msg, text, input) => { msg.replaceChildren(stateBox('error', text)); if (input) wrongField(input); };
@@ -25,7 +25,7 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
 
   async function load() {
     const { data } = await call('/api/v1/admin/locations');
-    st.locations = data.locations; st.canAdd = data.can_add_location;
+    st.locations = data.locations; st.buildings = data.buildings; st.canAdd = data.can_add_location;
   }
 
   async function render(body) {
@@ -48,6 +48,7 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
     if (st.flash) { body.append(stateBox('ok', st.flash)); st.flash = null; }
     if (st.canAdd) body.append(addPlaceForm(body));
     if (!st.locations.length) { body.append(stateBox('none', 'Ühtegi kohta pole veel lisatud.')); return; }
+    if (st.canAdd && st.buildings.length) body.append(buildingList(body));
     for (const p of st.locations) body.append(placeBox(p, body));
     if (st.next) { body.querySelector(st.next)?.focus(); st.next = null; }
   }
@@ -106,6 +107,7 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
         button('Muuda nime', 'secondary-btn place-edit', null, () => { st.edit = `l${p.id}`; st.next = '.place-edit-name'; draw(body); }));
       box.append(top, msg);
     }
+    if (st.canAdd || p.building) box.append(buildingOf(p, body));
     const wh = (p.warehouses || []).find((w) => w.is_default);
     box.append(el('p', `muted place-warehouse${wh ? '' : ' warn'}`, wh
       ? `Ladu: ${wh.name} (${wh.code}) – müük võtab kaubad siit.`
@@ -114,6 +116,61 @@ export function createPlacesOffice({ call, el, stateBox, announce, button, field
     for (const r of p.registers) list.append(registerRow(r, body));
     if (!p.registers.length) list.append(el('li', 'muted', 'Kassasid pole veel. Lisa esimene kassa.'));
     box.append(list, addRegisterForm(p, body));
+    return box;
+  }
+
+  /** Places of one building can be read together in the sales report (#32). */
+  function buildingOf(p, body) {
+    const row = el('div', 'inv-head place-building'); const form = `h${p.id}/`;
+    if (st.edit !== `h${p.id}`) {
+      row.append(el('span', 'muted', p.building ? `Hoone: ${p.building}` : 'Hoonet pole määratud.'));
+      if (st.canAdd) row.append(button(p.building ? 'Muuda hoonet' : 'Määra hoone', 'secondary-btn building-edit', null,
+        () => { st.edit = `h${p.id}`; st.next = '.place-building-name'; draw(body); }));
+      return row;
+    }
+    const msg = el('div'); msg.setAttribute('role', 'status');
+    const name = drafts.hold(input('place-building-name', p.building, 120, 'nt Loomaaia peamaja'), `${form}name`);
+    const known = el('datalist'); known.id = `buildings-${p.id}`; known.append(...st.buildings.map((b) => new Option('', b.name)));
+    name.setAttribute('list', known.id);
+    const save = button('Salvesta', 'primary-btn building-save', null, async () => {
+      const n = name.value.trim() || null;
+      try {
+        const { data } = await call(`/api/v1/admin/locations/${p.id}/building`, { method: 'PUT', body: { building: n } });
+        drafts.drop(form); st.edit = null; announce(data.building ? `${p.name}: hoone ${data.building}` : `${p.name}: hoonet pole`); await render(body);
+      } catch (e) { refuse(msg, why(e), name); }
+    });
+    enterSteps([name], save);
+    row.append(field('Hoone (tühi: hoonet pole)', name), known, save,
+      button('Loobu', 'secondary-btn', null, () => { drafts.drop(form); st.edit = null; draw(body); }),
+      el('p', 'muted', 'Sama hoone kohti saab müügiaruandes vaadata koos. Muudatus kehtib ka varasemate päevade koondile; koha enda müük ei muutu.'), msg);
+    return row;
+  }
+
+  function buildingList(body) {
+    const box = el('section', 'kitchen-place building-list'); box.id = 'building-list';
+    const list = el('ul', 'recon-list');
+    for (const b of st.buildings) {
+      const li = el('li', 'recon-row ok one-line'); li.dataset.building = b.name;
+      const msg = el('div'); msg.setAttribute('role', 'status');
+      if (st.edit === `b${b.id}`) {
+        const form = `b${b.id}/`; const name = drafts.hold(input('building-new-name', b.name, 120), `${form}name`);
+        const save = button('Salvesta', 'primary-btn building-rename-save', null, async () => {
+          if (!checked(null, name, msg)) return;
+          try {
+            const { data } = await call(`/api/v1/admin/buildings/${b.id}`, { method: 'PUT', body: { name: name.value.trim() } });
+            drafts.drop(form); st.edit = null; announce(`Hoone ${data.name} salvestatud`); await render(body);
+          } catch (e) { refuse(msg, why(e), name); }
+        });
+        enterSteps([name], save);
+        li.append(field('Hoone nimi', name), save, button('Loobu', 'secondary-btn', null, () => { drafts.drop(form); st.edit = null; draw(body); }), msg);
+      } else {
+        const top = el('div', 'recon-top');
+        top.append(el('strong', null, b.name), el('small', null, st.locations.filter((p) => b.location_ids.includes(p.id)).map((p) => p.name).join(', ')));
+        li.append(top, button('Muuda nime', 'secondary-btn building-rename', null, () => { st.edit = `b${b.id}`; st.next = '.building-new-name'; draw(body); }));
+      }
+      list.append(li);
+    }
+    box.append(el('h3', null, 'Hooned'), list);
     return box;
   }
 
