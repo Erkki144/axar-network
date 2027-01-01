@@ -87,6 +87,7 @@ def test_names_moves_and_what_is_written_down(shop, world):  # noqa: F811
     r = adm.put(f"/api/v1/admin/buildings/{got['Tall']['id']}", {"name": "õueaia maja"})
     assert r.status_code == 409 and "already exists" in r.text
     assert ok(adm.put(f"/api/v1/admin/buildings/{got['Tall']['id']}", {"name": "Vana  tall"}))["name"] == "Vana tall"
+    assert ok(adm.put(f"/api/v1/admin/buildings/{got['Tall']['id']}", {"name": "Vana tall"}))["name"] == "Vana tall"   # pressed again
     put_in(adm, b, None)
     assert set(houses(adm)) == {"Õueaia maja"}                                # an empty house is not offered
     for bad in ("", "   ", "x" * 121, "a\nb", 7):

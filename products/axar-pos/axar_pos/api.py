@@ -3834,7 +3834,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         auth.require_admin(who, None)
         tenant_wide(who)
         b, before = buildings.rename(s, who.tenant_id, building_id, body.name)
-        _place_audit(s, who, "building.changed", {"building_id": b.id, "before": before, "after": b.name})
+        if b.name != before:
+            _place_audit(s, who, "building.changed", {"building_id": b.id, "before": before, "after": b.name})
         s.commit()
         return {"id": b.id, "name": b.name}
 
