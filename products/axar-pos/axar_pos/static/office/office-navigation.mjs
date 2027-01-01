@@ -24,6 +24,7 @@ const sections = [
     ['discounts', 'Soodustused', 'Allahindlused; Kampaaniad'],
     ['margins', 'Toorainekulu ja müügikate', 'Toorainekulu; Marginaal'],
     ['menu', 'Kassamenüü', 'Kassa menüü'],
+    ['labels', 'Hinnasildid', 'Sildid'],
     ['inventory:allergens', 'Allergeenid', ''],
   ]],
   ['Ladu', 'box', 'Riiul; Ost; Nimekirjad', [

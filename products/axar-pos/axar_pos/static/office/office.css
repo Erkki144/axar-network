@@ -1301,3 +1301,24 @@ td > .cnt-at { margin-left: 8px; }
 .office-who .link-btn { min-height: 44px; padding: 0 6px; border: 0; background: none; color: var(--brand); font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 .own-pin { width: min(440px, calc(100vw - 24px)); }
 @media (min-width: 641px) and (max-width: 1100px) { .office-who { line-height: 1.2; text-align: center; } .office-who .who-company { display: none; } .office-who .link-btn { display: block; margin: 0 auto; min-height: 32px; } }
+/* Price labels (office-labels.mjs): on the left whose labels, on the right the sheet as it prints. The sizes are those of an A4 sheet; a long
+   name makes its label taller, nothing is cut off. */
+.label-page { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); gap: 16px; margin-top: 12px; align-items: start; }
+.office-app .label-left { margin: 0; } .office-app .label-left .q-actions { margin: 0 0 8px; flex-wrap: wrap; } .office-app .label-left input[type=search] { width: 100%; min-height: var(--ctl, 48px); border: 1px solid var(--edge); border-radius: 12px; padding: 0 12px; font-family: inherit; font-size: 16px; background: var(--white); color: var(--ink); } .office-app .label-quick .secondary-btn { margin: 0; padding: 8px 10px; }
+.label-picks { max-height: 60vh; overflow-y: auto; } .label-picks h3 { margin: 12px 0 0; font-size: 14px; color: var(--muted); }
+.office-app .label-picks .cat-check { border-bottom: 1px solid var(--line); } .office-app .label-picks .cat-check[hidden] { display: none; }
+.label-words { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; } .label-words small { display: block; color: var(--muted); } .label-picks .num { white-space: nowrap; }
+.label-acts { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; } .office-app .label-acts .primary-btn { width: auto; margin: 0; }
+.label-open { display: flex; flex-wrap: wrap; gap: 0 16px; align-items: center; }
+.label-sheet { display: flex; flex-wrap: wrap; align-content: flex-start; background: var(--white); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-top: 12px; }
+.price-label { display: flex; flex-direction: column; gap: 4px; width: 62mm; max-width: 100%; min-height: 38mm; padding: 3mm; border: 1px dashed var(--edge); overflow-wrap: anywhere; color: var(--ink); }
+.price-label p { margin: 0; } .label-name { font-size: 16px; line-height: 1.2; } .label-price { margin-top: auto; font-size: 26px; line-height: 1.1; white-space: nowrap; } .label-food { font-size: 12px; line-height: 1.25; } .label-about { font-size: 14px; }
+.label-sheet[data-size=middle] .price-label { width: 93mm; min-height: 67mm; padding: 5mm; } .label-sheet[data-size=middle] .label-name { font-size: 22px; } .label-sheet[data-size=middle] .label-price { font-size: 38px; }
+.label-sheet[data-size=middle] .label-food { font-size: 14px; }
+.label-sheet[data-size=large] .price-label { width: 186mm; min-height: 134mm; padding: 10mm; gap: 12px; } .label-sheet[data-size=large] .label-name { font-size: 38px; } .label-sheet[data-size=large] .label-price { font-size: 50px; }
+.label-sheet[data-size=large] :is(.label-food, .label-about) { font-size: 18px; }
+@media (max-width: 1000px) { .label-page { grid-template-columns: minmax(0, 1fr); } .label-picks { max-height: 320px; } }
+@media print {
+  .office-app .office-main .label-sheet { display: grid; grid-template-columns: repeat(3, 1fr); } .office-app .office-main .label-sheet[data-size=middle] { grid-template-columns: 1fr 1fr; } .office-app .office-main .label-sheet[data-size=large] { grid-template-columns: 1fr; }
+  .office-app .office-main .label-sheet .price-label { width: auto; max-width: none; break-inside: avoid; }
+}

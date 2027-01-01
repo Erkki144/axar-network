@@ -25,6 +25,10 @@ def test_every_view_prints_as_a_sheet_that_says_what_it_is(browser, auth_server)
             shown = p.evaluate("[...document.querySelectorAll('.office-main .cat-open')].filter((x) => x.checkVisibility()).map((x) => x.innerText.trim())")
             out = on_paper(p, SEEN)
             views += 1
+            if p.locator(".office-main .paper").count():                 # the view is a sheet itself: it prints alone, without a head
+                if name != "Hinnasildid" or out["head"] or out["buttons"]:
+                    bad.append((name, "not a sheet alone", out["head"], out["buttons"][:5]))
+                continue
             if name not in out["head"] or "Prinditud" not in out["head"]:
                 bad.append((name, "head", out["head"]))
             if out["buttons"] or out["wide"]:

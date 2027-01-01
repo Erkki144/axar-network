@@ -52,7 +52,7 @@ tööjõukulu, SAFE, kassamenüü, cateringi sündmused, menüüd ja pakkumised,
 | T9 | Inventuur teksti ja häälega | kiirem lugemine, inimene kinnitab iga koguse | ehitatud 30.12 ilma tasulise AI-ta (`STOCKTAKE_WRITE_OFF.md`); fotolt lugemine ootab omaniku otsust |
 | T10 | Inventuur fotolt | | omanik: tasulise AI luba |
 | T11 | Kõlblikkusaeg ja partii | mis läheb enne vanaks | hiljem, koos SAFE-ga |
-| T12 | Hinnasildid | pood ja vitriin | hiljem |
+| T12 | Hinnasildid | pood ja vitriin | tehtud 01.01 (Tooted ja retseptid → Hinnasildid); ühikuhind puudub |
 | T13 | Kohtade võrdlus kõrvuti, eelarve | omaniku ülevaade | hiljem |
 | T14 | Tarnija hinna ajalugu ühes vaates | iga ost, ühiku hind ja muutus | tehtud 30.12 (Laoseis → kaup → Ostuhinnad) |
 | T15 | Kirja saatmine programmist | pakkumine ja arve kliendile | omanik: teenus ja aadress |

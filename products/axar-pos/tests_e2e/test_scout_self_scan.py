@@ -24,7 +24,7 @@ from conftest import Server  # noqa: E402
 
 TILL_MENU = ["Kiirmüük", "Lauad", "Köök", "Väljastus", "Tehingud ja vahetus"]
 OFFICE_TABS = ["Ülevaade", "AI-assistent", "Müügiaruanded", "Müügiarved", "Avatud arved", "Ülekandearved ja laekumised", "Kassavahetused", "Raamatupidaja kuu", "Müügikaod",
-               "Sündmused ja kalkulatsioonid", "Tooted ja hinnad", "Komplektid", "Soodustused", "Toorainekulu ja müügikate", "Kassamenüü", "Töötajad",
+               "Sündmused ja kalkulatsioonid", "Tooted ja hinnad", "Komplektid", "Soodustused", "Toorainekulu ja müügikate", "Kassamenüü", "Hinnasildid", "Töötajad",
                "Meeskond ja graafikud", "Tööaeg ja töötasu", "Müügikohad ja kassad", "Saaliplaan ja lauad", "Köögid", "Seadmed",
                "Kassaseaded", "Registrite kontroll", "Sünkroonimise erandid"]
 STOCK_TABS = ["Retseptid", "Allergeenid", "Laoseis", "Inventuur", "Ostuarved", "Tootmine", "Liikumised", "Mahakandmine", "Kaubad", "Laod"]
