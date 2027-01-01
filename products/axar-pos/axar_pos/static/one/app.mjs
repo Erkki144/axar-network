@@ -5019,6 +5019,11 @@ function showEnroll(note = '') {
 // connection drop). It used to show only the reason, with no button and no retry, so the till stayed
 // dead until the page was reloaded. Now it keeps the reason, offers a retry and retries on its own.
 const PIN_RETRY_MS = 5000;
+// F215: the browser says `online` before the network really carries. For a few seconds after it a failed try is
+// repeated soon, so that the till does not stand for 5 s though the connection is back.
+let backOnline = -Infinity;
+window.addEventListener('online', () => { backOnline = performance.now(); });
+const retryAfter = (ms) => (performance.now() - backOnline < 5000 ? 1000 : ms);
 const PIN_RETRY = { timer: null, busy: false, note: '' };
 
 function stopPinRetry() { clearTimeout(PIN_RETRY.timer); PIN_RETRY.timer = null; }
@@ -5034,7 +5039,7 @@ function showPinLoadError(e, note) {
     retry.addEventListener('click', retryPinLogin);
     c.append(h, box, retry);
   });
-  PIN_RETRY.timer = setTimeout(retryPinLogin, PIN_RETRY_MS);
+  PIN_RETRY.timer = setTimeout(retryPinLogin, retryAfter(PIN_RETRY_MS));
 }
 
 /** One attempt at a time: the button, the timer and the `online` event must not start two. */
@@ -5374,7 +5379,7 @@ function showLoadError(e, fn, context="") {
   retry.addEventListener('click', () => runLoad(fn));
   $('view-root').replaceChildren(
     stateBox('error', `${context ? context+". " : ""}Serveriga ei saanud ühendust: ${e.message} Kassa proovib ise uuesti iga ${BOOT_RETRY_MS / 1000} s järel.`), retry);
-  BOOT.timer = setTimeout(() => runLoad(fn), BOOT_RETRY_MS);
+  BOOT.timer = setTimeout(() => runLoad(fn), retryAfter(BOOT_RETRY_MS));
 }
 
 function loadOk() { clearTimeout(BOOT.timer); BOOT.retry = null; }

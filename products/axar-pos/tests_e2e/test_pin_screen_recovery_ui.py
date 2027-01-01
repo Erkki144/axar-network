@@ -90,6 +90,50 @@ def test_browser_back_online_shows_the_keypad_at_once(till, auth_server):
     expect(p.locator("#cashier-name")).to_have_text("Kati")
 
 
+def _first_fails(page, path):
+    """The browser says `online` before the network really carries: the first request after it still fails."""
+    left = [1]
+
+    def once(route):
+        if left[0]:
+            left[0] = 0
+            route.abort()
+        else:
+            route.continue_()
+
+    page.route(path, once)
+    return left
+
+
+def test_the_network_comes_a_moment_after_the_browser_says_online(till, auth_server):
+    """F215: one try at once and then 5 s of "ei saanud ühendust", though the connection was back."""
+    p = till
+    login(p, "Kati", "4829")
+    expect(p.locator("#auth-screen")).to_be_hidden()
+    p.context.set_offline(True)
+    p.click("#lock-button")
+    expect(p.locator("#pin-retry")).to_be_visible()
+    left = _first_fails(p, "**/api/v1/auth/device")
+    p.context.set_offline(False)
+    expect(p.locator("#pin-input")).to_be_visible(timeout=3000)
+    assert left == [0]
+    login(p, "Kati", "4829")
+    expect(p.locator("#auth-screen")).to_be_hidden()
+
+
+def test_a_till_still_loading_comes_back_a_moment_after_online(till, auth_server):
+    p = till
+    p.route("**/api/v1/registers", lambda r: r.abort())
+    login(p, "Kati", "4829")
+    expect(p.locator("#boot-retry")).to_be_visible()
+    p.context.set_offline(True)
+    p.unroute("**/api/v1/registers")
+    left = _first_fails(p, "**/api/v1/registers")
+    p.context.set_offline(False)
+    expect(p.locator("#product-grid .product").first).to_be_visible(timeout=3500)
+    assert left == [0]
+
+
 def test_pin_typed_during_an_outage_is_not_checked_and_works_after(till, auth_server):
     p = till
     posts: list[str] = []
