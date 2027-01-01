@@ -3810,6 +3810,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.put("/api/v1/admin/locations/{location_id}")
     def admin_location_update(location_id: int, body: LocationPatchIn, who: Who, s: Db):
         loc = _admin_location(s, who, location_id)
+        # Two at once take turns, so each logs the name it really replaced (old receipts read it, F144).
+        s.refresh(loc, with_for_update={"key_share": True})
         before = loc.name
         loc.name = body.name.strip()
         _place_audit(s, who, "location.changed", {"location_id": loc.id, "before": before, "after": loc.name})
