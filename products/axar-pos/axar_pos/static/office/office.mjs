@@ -80,7 +80,8 @@ export function createOffice({ api, el, stateBox, announce, ApiError, authMode, 
     errText: (e) => errText(e), opened: (id) => { if (st.tab === 'catalog') at('catalog', id, labelOf('catalog')); }, openStock: (id) => openStock({ card: id }) });
   const menuUi = createMenuStudio({ call: (...a) => call(...a), el, stateBox, button, field, errText, openProduct: (id) => go('catalog', { product: id }) });
   const staffUi = createStaffOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
-    errText: (e) => errText(e),canPolicy:()=>!me()?.demo&&me()?.roles?.includes('owner') });
+    errText: (e) => errText(e),canPolicy:()=>!me()?.demo&&me()?.roles?.includes('owner'),
+    asOwner: () => Boolean(me()?.demo || me()?.roles?.includes('owner')) });
   const devicesUi = createDevicesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,
     errText: (e) => errText(e) });
   const tablesUi = createTablesOffice({ call: (...a) => call(...a), el, stateBox, announce, button, field,

@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import allergens, inventory, services
+from . import allergens, catalog, inventory, services
 from .models import DishCard, DishPicture, Item, Product, ProductGroup, Recipe
 
 PICTURES = 8
@@ -168,7 +168,16 @@ def add_picture(s: Session, who, body: PictureIn, now: datetime) -> tuple[str, b
                     sha256=digest, width=width, height=height, content=raw, thumb=thumb, created_by=who.staff_id, created_at=now)
     s.add(p)
     s.flush()
+    _tell_tills(s, who.tenant_id, c.id, now)
     return p.id, True
+
+
+def _tell_tills(s: Session, tenant_id: str, card_id: int, now: datetime) -> None:
+    """The picture stands on the button of the till: every till reads its menu again."""
+    p = s.scalar(select(Product).join(DishCard, DishCard.product_id == Product.id).where(
+        DishCard.tenant_id == tenant_id, DishCard.id == card_id, Product.tenant_id == tenant_id))
+    if p is not None:
+        catalog.emit_product(s, p, now, "updated")
 
 
 def _picture(s: Session, tenant_id: str, ident: str) -> DishPicture:
@@ -178,20 +187,22 @@ def _picture(s: Session, tenant_id: str, ident: str) -> DishPicture:
     return p
 
 
-def remove_picture(s: Session, tenant_id: str, ident: str) -> DishPicture:
+def remove_picture(s: Session, tenant_id: str, ident: str, now: datetime) -> DishPicture:
     p = _picture(s, tenant_id, ident)
     s.delete(p)
     s.flush()
+    _tell_tills(s, tenant_id, p.card_id, now)
     return p
 
 
-def first_picture(s: Session, tenant_id: str, ident: str) -> DishPicture:
+def first_picture(s: Session, tenant_id: str, ident: str, now: datetime) -> DishPicture:
     """The first picture is the one lists show."""
     p = _picture(s, tenant_id, ident)
     s.scalar(select(DishCard.id).where(DishCard.tenant_id == tenant_id, DishCard.id == p.card_id).with_for_update(key_share=True))
     lowest = s.scalar(select(func.min(DishPicture.position)).where(DishPicture.tenant_id == tenant_id, DishPicture.card_id == p.card_id))
     p.position = lowest - 1
     s.flush()
+    _tell_tills(s, tenant_id, p.card_id, now)
     return p
 
 

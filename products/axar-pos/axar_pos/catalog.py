@@ -185,7 +185,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
     """What a till may sell: active, not hidden, with an approved price here
     (an open-price product needs none: the cashier types the amount).
     ``sold_out``: marked "otsas" at this place."""
-    from . import availability, extras
+    from . import availability, dishes, extras
 
     gone = availability.sold_out_ids(s, tenant_id, location_id)
     limit = availability.open_price_limit(s, tenant_id)
@@ -238,6 +238,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
         if p.stock_mode == "none" and p.variant_of_id in by_id:
             return by_id[p.variant_of_id].stock_mode
         return p.stock_mode
+    pictures = dishes.first_pictures(s, tenant_id, list(by_id))
     for p in rows:
         if p.hidden_at_till or (product_ids is not None and p.id not in product_ids):
             continue
@@ -255,7 +256,7 @@ def till_catalog(s: Session, tenant_id: str, location_id: int | None, at: dateti
                     "price_cents": price, "price_until": ends[p.id][0] if not chooser and found.get(p.id, (0, ""))[1] == "time" else None,
                     "at_time_price": not chooser and found.get(p.id, (0, ""))[1] == "time",
                     "price_changes_in_s": ends.get(p.id, (None, None))[1], "tax_category": p.tax_category, "barcodes": codes.get(p.id, []),
-                    "category": groups.get(p.group_id) or p.category, "category_place": place.get(p.group_id), "version": p.version,
+                    "category": groups.get(p.group_id) or p.category, "category_place": place.get(p.group_id), "version": p.version, "picture": pictures.get(p.id),
                     "stock_mode": stock_mode_of(p), "prep_station": p.prep_station})   # #48: the refund dialog offers only allowed dispositions
     return out
 
@@ -421,7 +422,7 @@ def regroup_products(s: Session, tenant_id: str, product_ids: list[int], group_i
         for p in moved:
             p.group_id = group_id
             p.version += 1
-            _emit_product(s, p, now, "updated")
+            emit_product(s, p, now, "updated")
         s.flush()
     return changes
 
@@ -647,7 +648,7 @@ def _set_barcodes(s: Session, tenant_id: str, product_id: int, codes: list[str])
         s.add(ProductBarcode(tenant_id=tenant_id, product_id=product_id, code=c))
 
 
-def _emit_product(s: Session, p: Product, now: datetime, change: str) -> None:
+def emit_product(s: Session, p: Product, now: datetime, change: str) -> None:
     events.emit(s, tenant_id=p.tenant_id, type="catalog.product.changed",
                 payload={"product_id": p.id, "sku": p.sku, "name": p.name, "group_id": p.group_id, "kind": p.kind,
                          "active": p.active, "hidden_at_till": p.hidden_at_till, "tax_category": p.tax_category,
@@ -718,7 +719,7 @@ def create_product(s: Session, tenant_id: str, *, actor: str, now: datetime, nam
     v = None if kind == "open_price" else propose_price(
         s, tenant_id, actor=actor, now=now, product_id=p.id, price_list_id=None,
         price_cents=base_price_cents, reason=reason or "uus toode")
-    _emit_product(s, p, now, "created")
+    emit_product(s, p, now, "created")
     return p, v
 
 
@@ -831,7 +832,7 @@ def add_extra(s: Session, tenant_id: str, product_id: int, *, actor: str, now: d
     if not any((r.extra_id, r.product_id, r.group_id) == (x.id, place["product_id"], place["group_id"]) for r in rows):
         s.add(ProductExtra(tenant_id=tenant_id, extra_id=x.id, **place))
         s.flush()
-        _emit_product(s, dish, now, "updated")               # the tills read their menu again
+        emit_product(s, dish, now, "updated")               # the tills read their menu again
     return x, version
 
 
@@ -849,7 +850,7 @@ def remove_extra(s: Session, tenant_id: str, link_id: int, *, now: datetime) -> 
     was = {"extra": r.extra_id, "product": r.product_id, "group": r.group_id}
     s.delete(r)
     s.flush()
-    _emit_product(s, _product(s, tenant_id, was["extra"]), now, "updated")
+    emit_product(s, _product(s, tenant_id, was["extra"]), now, "updated")
     return was
 
 
@@ -912,7 +913,7 @@ def update_product(s: Session, tenant_id: str, product_id: int, *, now: datetime
         _set_barcodes(s, tenant_id, p.id, barcodes)
     p.version += 1
     change = "deactivated" if was_active and not p.active else "activated" if not was_active and p.active else "updated"
-    _emit_product(s, p, now, change)
+    emit_product(s, p, now, change)
     return p
 
 

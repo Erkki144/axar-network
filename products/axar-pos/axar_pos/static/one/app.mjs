@@ -22,6 +22,7 @@ import { guideSetting, initGuide } from './guide.mjs';
 import { MOST_PARKED, park, readParked, take } from './parked.mjs';
 import { pressOver, whenReleased } from './press.mjs';
 import { listenForScans } from './scan.mjs';
+import { createTilePictures } from './tile-pictures.mjs';
 import { numberKeys, usesScreenKeys } from './keypad.mjs';
 
 // Identity. In "server" mode (RFC-0002) every request carries the device
@@ -1866,6 +1867,27 @@ function renderMiniCart(lines, amounts) {
   $('mini-count').textContent = `${n} ${n === 1 ? 'toode' : 'toodet'}`;
   $('mini-total').textContent = amounts.miniTotal;
 }
+/** On a phone the bar holds the payment while the real buttons are out of sight. When they are seen, it goes: the same
+    two buttons twice, one row over the other, hid what stands under them. */
+function watchPayButtons() {
+  const bar = $('mini-cart'), pay = $('pay-button'), nav = document.querySelector('nav');
+  let watch = null, seen = false;
+  const draw = () => {
+    const held = bar.contains(document.activeElement);
+    bar.classList.toggle('seen', seen);
+    if (seen && held) pay.focus({ preventScroll: true });
+  };
+  const start = () => {
+    watch?.disconnect();
+    if (innerWidth > 640) { seen = false; draw(); return; }
+    const under = Math.max(0, Math.round(innerHeight - nav.getBoundingClientRect().top));
+    watch = new IntersectionObserver((all) => { seen = all.at(-1).intersectionRatio > 0.95; whenReleased(draw); },
+      { rootMargin: `0px 0px -${under}px 0px`, threshold: [0, 0.95, 1] });
+    watch.observe(pay);
+  };
+  addEventListener('resize', start);
+  start();
+}
 
 function renderTotals() {
   const lines = cartLines();
@@ -2094,7 +2116,10 @@ const tileSize = () => {
   return TILE_SIZES.some(([k]) => k === chosenSize) ? chosenSize : 'medium';
 };
 
+const photos = createTilePictures(async (id) => (await api(`/api/v1/kitchen/pictures/${id}?small=true`, { binary: true })).data);
+
 function renderProductGrid(root) {
+  photos.start();
   menuDrawn = menuShape();
   const wrapper = el('section'); wrapper.id = 'product-module';
   const toolbar = el('div', 'toolbar');
@@ -2197,6 +2222,7 @@ function renderProductGrid(root) {
     b.dataset.codes = [p, ...(p.variants ? variantsOf(p) : [])].flatMap((x) => x.barcodes).join(' ');
     b.append(softName(label), el('span', 'product-price'), el('span', 'product-left'));
     b.addEventListener('click', () => addProduct(p.id));
+    if (p.picture) photos.put(b, p.picture);
     paintProduct(p, b);
     return b;
   };
@@ -3230,6 +3256,18 @@ function waitWindow(text = 'Valmistan arvet…') {
   openModal((c) => c.replaceChildren(box));
   return () => $('modal').hidden || !box.isConnected;
 }
+/** The counter's hidden bill is written for one window at a time. A window closed early leaves its writing behind:
+    the next press waits for it and is not lost (F214). True when the bill is free and the person still wants it. */
+async function counterFree() {
+  if (!S.orderBusy) return true;
+  const left = waitWindow(), asked = saleSig();
+  for (let i = 0; i < 200 && S.orderBusy && !left(); i++) await new Promise((r) => setTimeout(r, 50));
+  if (left()) return false;
+  if (S.orderBusy) openModal((c) => c.replaceChildren(stateBox('error', 'Server ei ole veel vastanud. Sulge aken ja proovi uuesti.')));
+  else if (saleSig() !== asked || !S.quote) { closeModal(); announce('Summa muutus – vaata see üle ja vajuta uuesti.'); }
+  else return true;
+  return false;
+}
 function openModal(build) {
   const overlay = $('modal');
   if (overlay.hidden) { const a = document.activeElement; modalOpener = a && a !== document.body && !overlay.contains(a) ? a : null; }
@@ -3511,9 +3549,12 @@ function renderPayment(c) {
   const p = S.payment;
   c.replaceChildren();
   const title = el('h2', null, 'Sularahamakse'); title.id = 'dialog-title';
-  c.append(title, el('p', 'muted', 'DEMO: päris raha ei liigu.'));
-  const amount = el('div', 'amount', formatEuro(p.due)); amount.id = 'payment-due';
-  c.append(amount);
+  // The two numbers a cashier works with, side by side: what to take and what to give back.
+  const hero = el('div', 'cash-hero');
+  const due = el('strong', null, formatEuro(p.due)); due.id = 'payment-due';
+  const changeValue = el('strong'); changeValue.id = 'change-preview';
+  for (const [name, value] of [['Tasuda', due], ['Tagasi', changeValue]]) { const half = el('div'); half.append(el('small', null, name), value); hero.append(half); }
+  c.append(title, el('p', 'muted', 'DEMO: päris raha ei liigu.'), hero);
   const locked = p.state === 'sending' || p.state === 'unconfirmed';
   const row = el('div', 'form-row');
   const label = el('label', 'section-label', 'Kliendilt saadud (€)'); label.htmlFor = 'tender-input';
@@ -3523,16 +3564,13 @@ function renderPayment(c) {
   const quick = el('div', 'quick-amounts'); quick.id = 'payment-quick';
   cashSuggestions(p.due).forEach((cents, i) => {
     const b = el('button', null, i === 0 ? `Täpne ${formatEuro(cents)}` : formatEuro(cents));
-    b.type = 'button'; b.disabled = locked; b.dataset.cents = String(cents);
+    b.type = 'button'; b.disabled = locked; b.dataset.cents = String(cents); asNote(b, cents, i);
     b.addEventListener('click', () => { input.value = centsToInput(cents); update(); });
     quick.append(b);
   });
-  const change = el('div', 'summary-line');
-  const changeValue = el('strong'); changeValue.id = 'change-preview';
-  change.append(el('span', null, 'Tagastusraha (eelvaade)'), changeValue);
   const msg = el('div', 'dialog-error'); msg.id = 'payment-error'; msg.setAttribute('role', 'alert');
   const confirm = el('button', 'primary-btn'); confirm.type = 'button'; confirm.id = 'confirm-payment';
-  c.append(row, quick, change, msg);
+  c.append(row, quick, msg);
 
   if (p.state === 'sending') c.append(stateBox('busy', 'Salvestan makset…'));
   if (p.state === 'unconfirmed') {
@@ -3557,6 +3595,9 @@ function renderPayment(c) {
   confirm.addEventListener('click', submitPayment);
   update();
 }
+
+/** A suggested sum that is one banknote has the colour of that note: the hand knows it before the eye has read it. */
+function asNote(b, cents, i) { if (i > 0 && [500, 1000, 2000, 5000, 10000, 20000].includes(cents)) b.dataset.note = String(cents / 100); }
 
 /** The suggested sum gives way to what is typed: nobody has to erase it first. A second touch sets the cursor as usual. */
 function typeOver(input) {
@@ -3953,7 +3994,7 @@ async function writeCounterOrder() {
 async function openDiscountedCash() {
   const sig = cartSig(cartLines());
   if (S.payment?.sig === sig && S.payment.state === 'unconfirmed') { openModal(renderPayment); return; }
-  if (S.orderBusy || !S.quote || S.quoteSig !== sig) return;
+  if (!(await counterFree()) || !S.quote || S.quoteSig !== sig) return;
   const due = S.quote.cash_due_cents, total = S.quote.total_cents;
   S.orderBusy = true;
   const left = waitWindow();
@@ -3977,7 +4018,7 @@ async function openDiscountedCash() {
  * its frozen lines and simply continues.
  */
 async function openExpressBill(method = 'card', split = false, how = 'sum') {
-  if (S.mode !== 'express' || !S.registerId || S.orderBusy) return;
+  if (S.mode !== 'express' || !S.registerId || !(await counterFree())) return;
   if (S.bill?.state === 'unconfirmed' && S.bill.orderId === S.expressOrderId) { openModal(renderBill); await loadBill(); return; }
   S.orderBusy = true;
   const left = waitWindow();
@@ -4069,20 +4110,21 @@ function renderBill(c) {
   const heading = (b.split || partly ? (partly ? 'Tasumata jääk' : S.mode === 'tables' ? 'Jaga arve' : 'Osamaksed ja makseviisid') : b.method === 'card' ? 'Kaardimakse' : 'Arve tasumine')
     + (nr ? ` · arve ${nr}` : '');
   const title = el('h2', null, heading); title.id = 'dialog-title';
-  c.append(title, el('p', 'muted', 'DEMO: kaart ja pank on simuleeritud, päris raha ei liigu.'));
+  c.append(title, el('p', 'muted', 'DEMO: päris raha ei liigu.'));
   if (!d) { c.append(b.state === 'error' ? stateBox('error', `Arvet ei saanud laadida: ${b.error}`) : stateBox('busy', 'Laadin arvet…')); return; }
 
   // The one number the cashier needs: what is still to pay.
   const hero = el('div', 'pay-hero');
   const left = el('div'); const rem = el('strong', null, formatEuro(d.remaining_cents)); rem.id = 'bill-remaining';
-  left.append(el('small', null, 'JÄÄK TASUDA'), rem);
+  left.append(el('small', null, 'Jääk tasuda'), rem);
   const side = el('div', 'pay-hero-side');
   const tot = el('strong', null, formatEuro(d.total_cents)); tot.id = 'bill-total';
   const paid = el('strong', null, formatEuro(d.paid_cents)); paid.id = 'bill-paid';
   const l1 = el('div'); l1.append('Arve kokku ', tot);
   const l2 = el('div'); l2.append('Tasutud ', paid);
-  side.append(l1, l2);
+  side.append(l1, l2); l1.hidden = l2.hidden = d.remaining_cents === d.total_cents;       // nothing paid yet: the same sum twice
   if (d.each_cents) { const l3 = el('div'); const each = el('strong', null, formatEuro(d.each_cents)); each.id = 'bill-each'; l3.append(`${d.guests} külalist, igaüks `, each); side.append(l3); }
+  side.hidden = l1.hidden && !d.each_cents;
   hero.append(left, side);
   const sums = el('div', 'bill-sums'); sums.id = 'bill-sums';
   sums.append(hero);
@@ -4136,9 +4178,6 @@ function renderBill(c) {
     c.append(tabs);
   }
   if (b.how === 'items') { renderPick(c, b); return; }
-  if (b.how === 'sum' && b.split && !d.payments.length) {
-    c.append(el('p', 'muted bill-steps', 'Vali makseviis ja summa. Ülejäänu maksab klient järgmise maksega.'));
-  }
   if (partly) c.append(el('p', 'muted', 'Osaliselt tasutud arve ridu enam ei muudeta.'));
 
   const locked = ['sending', 'unconfirmed', 'refreshing', 'refresh_error'].includes(b.state);
@@ -4160,39 +4199,41 @@ function renderBill(c) {
     const more = el('button', null, '+'); more.type = 'button'; more.id = 'people-more'; more.setAttribute('aria-label', 'Rohkem inimesi');
     less.disabled = locked || b.people <= Math.max(2, b.done + 1); more.disabled = locked || b.people >= Math.max(20, d.guests || 0);
     less.addEventListener('click', () => set(b.people - 1)); more.addEventListener('click', () => set(b.people + 1));
-    const who = el('span', 'muted', `Praegu maksab ${b.done + 1}. inimene`); who.id = 'people-now';
+    const who = el('span', 'muted', `${b.done + 1}. maksab`); who.id = 'people-now';
     const many = el('strong', null, `${b.people} inimest`); many.id = 'people';
     row.append(less, many, more, who);
     c.append(row);
   }
   const row = el('div', 'form-row');
-  const lab = el('label', 'section-label', `Summa, mida klient maksab ${b.method === 'cash' ? 'sularahas' : b.method === 'card' ? 'kaardiga' : 'ülekandega'} (€)`);
+  const lab = el('label', 'section-label', `Maksab ${b.method === 'cash' ? 'sularahas' : b.method === 'card' ? 'kaardiga' : 'ülekandega'}`);
   lab.htmlFor = 'bill-amount';
   const amount = el('input', 'tender-input'); amount.id = 'bill-amount'; amount.inputMode = 'decimal';
   amount.value = centsToInput(b.amount ?? d.remaining_cents); amount.disabled = locked;
   row.append(lab, amount);
   const quick = el('div', 'quick-amounts');
-  const allBtn = el('button', null, `Kogu jääk ${formatEuro(d.remaining_cents)}`); allBtn.type = 'button'; allBtn.disabled = locked;
+  const allBtn = el('button', null, 'Kogu jääk '); allBtn.append(el('span', 'sum', formatEuro(d.remaining_cents))); allBtn.type = 'button'; allBtn.disabled = locked;
   allBtn.addEventListener('click', () => setAmount(d.remaining_cents));
   quick.append(allBtn);
-  c.append(row, ...(b.how === 'even' ? [] : [quick]));
+  // Cash asks for two sums: side by side, so that both, the notes and the button are seen at once.
+  const fields = el('div', b.method === 'cash' ? 'bill-fields two' : 'bill-fields'), first = el('div');
+  first.append(row, ...(b.how === 'even' ? [] : [quick])); fields.append(first); c.append(fields);
 
   let tender = null, change = null, cust = null, sim = null, cashQuick = null;
   if (b.method === 'cash') {
     const tr = el('div', 'form-row');
-    const tl = el('label', 'section-label', 'Kliendilt saadud (€)'); tl.htmlFor = 'bill-tendered';
+    const tl = el('label', 'section-label', 'Kliendilt saadud'); tl.htmlFor = 'bill-tendered';
     tender = el('input', 'tender-input'); tender.id = 'bill-tendered'; tender.inputMode = 'decimal'; tender.disabled = locked;
     if (b.how !== 'sum' || !b.split) tender.dataset.first = '1';           // the share is known: what is typed is the client's money
     tender.value = centsToInput(b.tendered ?? billDue(b));
     tr.append(tl, tender);
     cashQuick = el('div', 'quick-amounts'); cashQuick.id = 'cash-quick';
-    const cl = el('div', 'change-big'); change = el('strong'); change.id = 'bill-change';
-    cl.append(el('span', null, 'Tagasi anda'), change);
-    c.append(tr, cashQuick, cl);
+    const back = el('div', 'pay-hero-back'); change = el('strong'); change.id = 'bill-change';
+    back.append(el('small', null, 'Tagasi'), change); left.after(back);
+    const second = el('div'); second.append(tr, cashQuick); fields.append(second);
   } else if (b.method === 'card') {
-    c.append(el('p', 'muted', 'Summa läheb makseterminali, klient maksab kaardi või telefoniga. Kassa ootab terminali vastust.'));
+    c.append(el('p', 'muted', 'Klient maksab terminalis kaardi või telefoniga.'));
     const sr = el('div', 'demo-terminal');
-    const sl = el('label', null, 'DEMO terminal vastab:'); sl.htmlFor = 'bill-simulate';
+    const sl = el('label', null, 'DEMO: vastus'); sl.htmlFor = 'bill-simulate';
     sim = el('select'); sim.id = 'bill-simulate'; sim.disabled = locked;
     for (const [v, txt] of [['approved', 'Kinnitatud'], ['declined', 'Keeldutud'], ['timeout', 'Vastus kadus (side katkes)']]) {
       const o = el('option', null, txt); o.value = v; o.selected = v === b.simulate; sim.append(o);
@@ -4204,7 +4245,7 @@ function renderBill(c) {
     const cl = el('label', 'section-label', 'Maksja (ettevõte või isik)'); cl.htmlFor = 'bill-customer';
     cust = el('input'); cust.id = 'bill-customer'; cust.autocomplete = 'off'; cust.value = b.customer; cust.disabled = locked;
     cr.append(cl, cust);
-    c.append(cr, el('p', 'muted', 'Server koostab arve viitenumbriga. Summa loetakse laekunuks alles pangaväljavõtte sobitamisel.'));
+    c.append(cr, el('p', 'muted', 'Arve saab viitenumbri. Tasutuks loetakse see, kui raha on pangas.'));
   }
   const msg = el('div', 'dialog-error'); msg.id = 'bill-error'; msg.setAttribute('role', 'alert');
   c.append(msg);
@@ -4227,8 +4268,7 @@ function renderBill(c) {
     if (b.state === 'refreshing') return 'Värskendan arvet…';
     if (b.state === 'refresh_error') return 'Värskenda enne maksmist';
     const a = b.amount != null ? formatEuro(b.method === 'cash' ? billDue(b) : b.amount) : '';
-    const last = b.amount === d.remaining_cents;
-    if (b.method === 'cash') return `Võta sularaha ${a}${last ? '' : ' · jääk jääb'}`;
+    if (b.method === 'cash') return `Võta sularaha ${a}`;
     if (b.method === 'card') return `Saada terminali ${a}`;
     return `Koosta arve ${a}`;
   }
@@ -4244,7 +4284,7 @@ function renderBill(c) {
     const due = billDue(b);
     if (!due) return;
     cashSuggestions(due).forEach((v, i) => {
-      const qb = el('button', null, i === 0 ? `Täpne ${formatEuro(v)}` : formatEuro(v)); qb.type = 'button';
+      const qb = el('button', null, i === 0 ? `Täpne ${formatEuro(v)}` : formatEuro(v)); qb.type = 'button'; asNote(qb, v, i);
       qb.addEventListener('click', () => { tender.value = centsToInput(v); update(); });
       cashQuick.append(qb);
     });
@@ -4276,6 +4316,10 @@ function renderBill(c) {
       if (cust.value.trim().length < 2) return fail('Sisesta maksja nimi.');
     }
     msg.textContent = ''; confirm.disabled = false; confirm.textContent = confirmLabel();
+    // What happens next stands on the button itself: what goes back, and what the next one still pays.
+    const back = b.method === 'cash' ? b.tendered - billDue(b) : 0, rests = d.remaining_cents - cents;
+    const after = [back > 0 && `tagasi ${formatEuro(back)}`, rests > 0 && `tasuda jääb ${formatEuro(rests)}`].filter(Boolean);
+    if (after.length) confirm.append(el('small', null, after.join(' · ')));
   }
   amount.addEventListener('input', () => {
     const x = parseEuroInput(amount.value);
@@ -4467,7 +4511,7 @@ async function sendSaleToKitchen(sale, box) {
     const t = data.ticket;
     const where = stationWord(t.lines.map((l) => ({ product: { prep_station: l.station } })));
     const no = el('strong', null, `#${t.ticket_no}`); no.id = 'order-number';
-    box.replaceChildren(el('span', null, 'Tellimus '), no, el('span', null, ` saadeti ${where}. Ütle kliendile number.`));
+    box.replaceChildren(no, el('span', null, ` Tellimus saadeti ${where}. Ütle kliendile number.`));
     announce(`Tellimus ${t.ticket_no} saadeti ${where}`);
   } catch (e) {
     await pressOver();
@@ -4495,7 +4539,10 @@ async function showReceipt(sale, warning = '', opts = {}) {
   const c = $('modal-content');
   c.replaceChildren();
   const title = el('h2', null, 'Makse kinnitatud'); title.id = 'dialog-title';
-  const change = el('div', 'amount', `Tagasi ${formatEuro(sale.change_cents)}`); change.id = 'change-due';
+  const paid = el('div', 'paid-hero');
+  const change = el('div', 'paid-change'); change.id = 'change-due';
+  change.append(el('small', null, 'Tagasi '), el('strong', null, formatEuro(sale.change_cents)));
+  paid.append(change, el('span', 'paid-tick'));
   const receipt = el('pre', 'receipt', 'Laadin tšekki…'); receipt.id = 'receipt';
   const done = el('button', 'primary-btn', next ? (next.counter ? 'Järgmine maksja' : 'Järgmine maksja samas lauas') : 'Järgmine klient'); done.type = 'button'; done.id = 'next-customer';
   done.addEventListener('click', async () => {
@@ -4511,7 +4558,7 @@ async function showReceipt(sale, warning = '', opts = {}) {
     const units = S.order.lines.reduce((n, ln) => n + ln.quantity, 0);
     openBillPayment('cash', units > 1, next.items && units > 1 ? 'items' : 'sum');
   });
-  c.append(title, el('p', 'muted', `Tšekk nr ${sale.receipt_label || sale.receipt_no} · makse on kinnitatud.`), change);
+  c.append(title, el('p', 'muted', `Tšekk nr ${sale.receipt_label || sale.receipt_no} · makse on kinnitatud.`), paid);
   if (warning) c.append(stateBox('unconfirmed', warning));
   // Above everything that arrives later (and the dialog hangs from the top): the button stands still from the first
   // moment. Below the receipt it moved under the hand twice, and on a phone it was a scroll away.
@@ -5463,6 +5510,7 @@ $('dine-here').addEventListener('click', () => setAway(false));
 $('guests-button').addEventListener('click', () => { guestsOpen = guestsOpen ? null : S.order?.id || null; drawGuests(); });
 $('dine-away').addEventListener('click', () => setAway(true));
 $('mini-away').addEventListener('click', () => setAway(!S.away));
+watchPayButtons();
 $('mini-view').addEventListener('click', () => $('checkout-panel').scrollIntoView({ behavior: 'smooth', block: 'start' }));
 $('send-button').addEventListener('click', sendToKitchen);
 $('fire-course-button').addEventListener('click', (e) => sendToKitchen(Number(e.currentTarget.dataset.course)));

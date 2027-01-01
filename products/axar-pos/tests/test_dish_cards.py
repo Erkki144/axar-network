@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from sqlalchemy import select
 
-from axar_pos.models import AuthEvent
+from axar_pos.models import AuthEvent, OutboxEvent
 from test_allergens import I, KG, k, mark, ok, recipe  # noqa: F401  (k: a fixture)
 from test_auth import settings, shop, world  # noqa: F401  (fixtures)
 from test_office_places import manager_office
@@ -159,3 +159,26 @@ def test_two_people_add_the_first_picture_at_the_same_moment(k):  # noqa: F811
         codes = [r.status_code for r in pool.map(lambda n: add(k["a"], photo(n), **p), range(4))]
     assert codes == [201] * 4
     assert len(set(ok(k["a"].get(f"{I}/dish-card?product_id={k['product']}"))["pictures"])) == 4
+
+
+def test_the_picture_stands_on_the_button_of_every_till_and_the_tills_are_told(k, shop, world, cook):  # noqa: F811
+    a, base, till = k["a"], k["product"], shop["till"]
+    tile = lambda pid=base: next(p for p in ok(till.get("/api/v1/products")) if p["id"] == pid)["picture"]  # noqa: E731
+
+    def told():
+        with world.app.state.session_factory() as s:
+            return sum(json.loads(e.payload)["product_id"] == base if isinstance(e.payload, str) else e.payload["product_id"] == base
+                       for e in s.scalars(select(OutboxEvent).where(OutboxEvent.type == "catalog.product.changed")))
+    assert tile() is None
+    n = told()
+    one, two = ok(add(a, photo(1), product_id=base))["pictures"][0], ok(add(a, photo(2), product_id=base))["pictures"][1]
+    assert (tile(), told()) == (one, n + 2)
+    add(a, photo(1), product_id=base)                                              # the same press again changes nothing
+    assert told() == n + 2
+    assert till.get(f"{K}/pictures/{one}?small=true").content == JPEG              # the till itself may read it
+    ok(a.post(f"{I}/dish-pictures/{two}/first", {}))
+    assert (tile(), told()) == (two, n + 3)
+    ok(a.post(f"{I}/dish-pictures/{two}/remove", {}))
+    assert (tile(), told()) == (one, n + 4)
+    ok(a.post(f"{I}/dish-pictures/{one}/remove", {}))
+    assert (tile(), told()) == (None, n + 5)

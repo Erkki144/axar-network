@@ -866,7 +866,10 @@ def require_admin(who: Principal, location_id: int | None = None) -> None:
         raise Forbidden("managers may administer only their own locations")
 
 
-def _check_roles(s: Session, who: Principal, roles: list[tuple[str, int | None]]) -> None:
+def _check_roles(s: Session, who: Principal, roles: list[tuple[str, int | None]],
+                 have: set[tuple[str, int | None]] = frozenset()) -> None:
+    """``have`` is what the person holds already. Being a manager, and where, is given and taken only by the owner
+    (owner's decision 31.12): otherwise a manager could make a second person of their own (F213)."""
     for role, loc in roles:
         if role not in ROLES:
             raise WeakSecret(f"unknown role {role}")
@@ -876,6 +879,9 @@ def _check_roles(s: Session, who: Principal, roles: list[tuple[str, int | None]]
         if role == "owner" and "owner" not in who.roles:
             raise Forbidden("only an owner can grant the owner role")
         require_admin(who, loc)
+    if not who.demo and "owner" not in who.roles and ({x for x in roles if x[0] == "manager"}
+                                                      != {x for x in have if x[0] == "manager"}):
+        raise Forbidden("only an owner can give or take the manager role")
 
 
 def create_staff(s: Session, who: Principal, *, display_name: str, roles: list[tuple[str, int | None]],
@@ -962,6 +968,18 @@ def _managed_staff(s: Session, who: Principal, staff_id: str) -> Staff:
     return st
 
 
+def may_set_pin(who: Principal, st: Staff) -> bool:
+    """F213 (owner's decision 31.12): a manager's PIN is a second person's word for a refund or a cash-out, so only the
+    owner and that manager may change it. A cashier's, waiter's and cook's PIN is given by their manager as before."""
+    return (who.demo or "owner" in who.roles or st.id == who.staff_id
+            or not any(r.role in MANAGER_ROLES for r in st.roles))
+
+
+def _require_pin_right(who: Principal, st: Staff) -> None:
+    if not may_set_pin(who, st):
+        raise Forbidden("only an owner or the manager themself can change the PIN of a manager")
+
+
 def _assign_pin(st: Staff, pin: str, pepper: bytes | None) -> None:
     st.pin_hash, st.failed_pin_attempts, st.pin_locked_until = hash_secret(pin), 0, None
     st.pin_index = pin_index(pepper, st.tenant_id, pin) if pepper is not None else None
@@ -972,6 +990,7 @@ def set_pin(s: Session, who: Principal, staff_id: str, pin: str, now: datetime, 
     (uq_staff_pin_index): two parallel assignments of one PIN cannot both win."""
     check_pin(pin)
     st = _managed_staff(s, who, staff_id)
+    _require_pin_right(who, st)
     _assign_pin(st, pin, pepper)
     audit(s, now, "staff.pin_set", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
           session_id=who.session_id, detail=f"target={st.id}")
@@ -1129,7 +1148,7 @@ def change_staff(s: Session, who: Principal, staff_id: str, *, display_name: str
     if staff_version(st) != version:
         raise Conflict("this staff member was changed meanwhile")
     want, have = set(roles), {(r.role, r.location_id) for r in st.roles}
-    _check_roles(s, who, sorted(want, key=lambda x: (x[0], x[1] or 0)))
+    _check_roles(s, who, sorted(want, key=lambda x: (x[0], x[1] or 0)), have)
     if not want:
         raise WeakSecret("at least one role is required")
     if want != have and st.id == who.staff_id:
@@ -1238,6 +1257,7 @@ def return_staff(s: Session, who: Principal, staff_id: str, now: datetime, peppe
         st = _lock_managed(s, who, staff_id)         # again after a rollback: the locks went with it
         if st.active:
             raise Conflict("this staff member already works here")
+        _require_pin_right(who, st)                  # coming back always means a new PIN
         st.active = True
         _assign_pin(st, pin, pepper)
         st.login = st.password_hash = st.totp_secret_enc = st.totp_last_step = None
