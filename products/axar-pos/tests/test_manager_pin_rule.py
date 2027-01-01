@@ -45,9 +45,19 @@ def test_the_owner_and_the_manager_themself_change_it(office):
     w, ids = office["w"], office["ids"]
     assert office["adm"].put(f"{BASE}/{ids['mari']}/pin", {"pin": "5937"}).status_code == 204
     w.till(office["dev"], ids["mari"], "5937")
+    open_till = w.till(office["dev"], ids["mart"], "7351")
     own = office["mart"].post(f"{BASE}/{ids['mart']}/pin/generate")
     assert own.status_code == 200, own.text
+    assert open_till.get("/api/v1/auth/me").status_code == 401          # F197: also when one changes one's own
+    assert office["mart"].get("/api/v1/auth/me").status_code == 200     # the office, where the PIN is shown, stays open
     w.till(office["dev"], ids["mart"], own.json()["pin"])
+
+
+def test_a_refused_change_locks_nobodys_till(office):
+    """Otherwise a manager could throw a colleague out of the till by trying."""
+    till = office["w"].till(office["dev"], office["ids"]["mart"], "7351")
+    _refused(office["liis"].post(f"{BASE}/{office['ids']['mart']}/pin/generate"))
+    assert till.get("/api/v1/auth/me").status_code == 200
 
 
 def test_a_manager_still_gives_the_people_of_the_place_their_pins(office):

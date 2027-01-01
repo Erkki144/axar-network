@@ -45,11 +45,15 @@ def test_a_manager_changes_their_own_pin_and_no_colleagues(browser, till, auth_s
     mart, old, mart_key = person(f"Mart {width}", f"mart{width}", loc)
     _, _, liis_key = person(f"Liis {width}", f"liis{width}", None)
 
+    login(till, "Mart", old)                                              # a till stands open with the old PIN
+    expect(till.locator("#cashier-name")).to_have_text(f"Mart {width}")
+
     ctx = browser.new_context(viewport={"width": width, "height": height})
     page = ctx.new_page()
     _sign_in(page, base, f"mart{width}", PW, auth.totp_at(mart_key, step))
     expect(page.locator("#office-tab-staff")).to_have_count(0)
     page.click("#own-pin-open")
+    expect(page.locator("#own-pin")).to_contain_text("Uus PIN lukustab kassad, mille oled vanaga avanud.")     # said before the press
     path = "**/api/v1/admin/staff/*/pin/generate"
 
     def lose(route):                                                       # the server has made a PIN nobody gets to see
@@ -72,6 +76,9 @@ def test_a_manager_changes_their_own_pin_and_no_colleagues(browser, till, auth_s
     expect(page.locator("#own-pin")).to_have_count(0)                     # and the PIN with it
     assert pin not in page.locator("body").inner_text()
     expect(page.locator("#own-pin-open")).to_be_focused()
+    expect(till.locator("#auth-title")).to_have_text("Sisselogimine", timeout=30_000)      # F197: nobody goes on with the old one
+    login(till, "Mart", old)
+    expect(till.locator("#auth-content .dialog-error")).to_have_text("Vale PIN.")
     login(till, "Mart", pin)
     expect(till.locator("#cashier-name")).to_have_text(f"Mart {width}")
 
