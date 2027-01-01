@@ -36,7 +36,7 @@ from datetime import datetime, timedelta
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session
 
@@ -86,6 +86,7 @@ PASSWORD_MIN = 12
 LOCK_AFTER = 5                      # failures before backoff starts
 LOCK_BASE = timedelta(seconds=30)   # 30 s, 60 s, 120 s ... capped
 LOCK_MAX = timedelta(hours=1)
+PIN_BUDGET, PIN_WINDOW = 20, timedelta(hours=24)   # wrong PINs per till that a correct one in between forgives
 APPROVAL_TTL = timedelta(seconds=60)
 ENROLL_TTL = timedelta(minutes=15)
 TOUCH_EVERY = timedelta(seconds=30)  # last_seen write throttle
@@ -282,8 +283,33 @@ class RateLimiter:
 
 
 def _backoff(failures: int) -> timedelta:
-    over = failures - LOCK_AFTER
+    over = min(failures - LOCK_AFTER, 16)      # far past LOCK_MAX already; more would overflow (F194)
     return min(LOCK_BASE * (2 ** over), LOCK_MAX)
+
+
+def _recent_wrong_pins(s: Session, device: Device, now: datetime) -> int:
+    """PINs this till checked and refused within ``PIN_WINDOW``, read from the append-only audit: no login clears it."""
+    return s.scalar(select(func.count()).select_from(AuthEvent).where(
+        AuthEvent.tenant_id == device.tenant_id, AuthEvent.device_id == device.id, AuthEvent.outcome == "fail",
+        AuthEvent.at > now - PIN_WINDOW, or_(AuthEvent.event == "login.pin", AuthEvent.event.like("approval.%")),
+        func.coalesce(AuthEvent.detail, "").not_like("%refused: pin_only"))) or 0      # no PIN was checked there
+
+
+def pin_budget_spent(s: Session, device: Device, now: datetime) -> bool:
+    return _recent_wrong_pins(s, device, now) > PIN_BUDGET
+
+
+def _count_wrong_pin(s: Session, device: Device, now: datetime) -> None:
+    """One more wrong PIN on this till (its row is locked by the caller, who writes the audit row afterwards).
+
+    Two waits, the longer one holds: the row of failures since the last correct PIN, and everything wrong within
+    ``PIN_WINDOW``. The second is there because the person guessing a manager's PIN usually has a PIN of their
+    own, and with it ended the first one whenever they liked (F193)."""
+    device.failed_pin_attempts += 1
+    over = _recent_wrong_pins(s, device, now) + 1 - PIN_BUDGET
+    for failures in (device.failed_pin_attempts, LOCK_AFTER - 1 + over):
+        if failures >= LOCK_AFTER:
+            device.pin_locked_until = max(device.pin_locked_until or now, now + _backoff(failures))
 
 
 # ---------------------------------------------------------------- identity
@@ -645,9 +671,7 @@ def _verify_pin_for(s: Session, *, device: Device, staff_id: str, pin: str, now:
         device.failed_pin_attempts, device.pin_locked_until = 0, None
         return staff
     # Count failures against the device always and the staff member if known.
-    device.failed_pin_attempts += 1
-    if device.failed_pin_attempts >= LOCK_AFTER:
-        device.pin_locked_until = now + _backoff(device.failed_pin_attempts)
+    _count_wrong_pin(s, device, now)
     if staff is not None:
         staff.failed_pin_attempts += 1
         if staff.failed_pin_attempts >= LOCK_AFTER:
@@ -696,9 +720,7 @@ def _identify_by_pin(s: Session, *, device: Device, pin: str, pepper: bytes | No
         staff.failed_pin_attempts, staff.pin_locked_until = 0, None
         device.failed_pin_attempts, device.pin_locked_until = 0, None
         return staff
-    device.failed_pin_attempts += 1
-    if device.failed_pin_attempts >= LOCK_AFTER:
-        device.pin_locked_until = now + _backoff(device.failed_pin_attempts)
+    _count_wrong_pin(s, device, now)
     reason = "not_granted" if usable else ("staff_locked" if ok and staff is not None else "no_match")
     audit(s, now, event, "fail", tenant_id=device.tenant_id, device_id=device.id, ip=ip,
           staff_id=staff.id if ok and staff is not None else None, detail=f"mode=pin_only reason={reason}")
@@ -985,9 +1007,18 @@ def _assign_pin(st: Staff, pin: str, pepper: bytes | None) -> None:
     st.pin_index = pin_index(pepper, st.tenant_id, pin) if pepper is not None else None
 
 
+def end_till_sessions(s: Session, tenant_id: str, staff_ids: set[str], now: datetime) -> None:
+    """Lock every till these people have open (office sessions rest on a password, not on the PIN)."""
+    s.execute(update(AuthSession).where(AuthSession.tenant_id == tenant_id, AuthSession.staff_id.in_(staff_ids),
+                                        AuthSession.kind == "till", AuthSession.revoked_at.is_(None))
+              .values(revoked_at=now).execution_options(synchronize_session=False))
+
+
 def set_pin(s: Session, who: Principal, staff_id: str, pin: str, now: datetime, pepper: bytes | None = None) -> None:
     """Uniqueness among the tenant's staff is the DATABASE's job
-    (uq_staff_pin_index): two parallel assignments of one PIN cannot both win."""
+    (uq_staff_pin_index): two parallel assignments of one PIN cannot both win.
+
+    Tills opened with the old PIN are locked (F197): a PIN is often replaced because somebody else knows it."""
     check_pin(pin)
     st = _managed_staff(s, who, staff_id)
     _require_pin_right(who, st)
@@ -995,6 +1026,9 @@ def set_pin(s: Session, who: Principal, staff_id: str, pin: str, now: datetime, 
     audit(s, now, "staff.pin_set", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
           session_id=who.session_id, detail=f"target={st.id}")
     try:
+        # First the person's row, then the sessions: a login with the old PIN holds that row until its session is saved.
+        s.flush()
+        end_till_sessions(s, st.tenant_id, {st.id}, now)
         s.commit()
     except IntegrityError as e:
         s.rollback()

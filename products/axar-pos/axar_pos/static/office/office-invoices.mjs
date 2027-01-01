@@ -10,6 +10,7 @@
 // manager sees only their own places), status and totals. The only writes are
 // the per-register series settings (prefix + next number, audited by the
 // server) and the journal check, which recomputes the hash-chained log.
+import { saveCsv } from './csv-file.mjs';
 import { printPart } from './print.mjs';
 import { day, today as localDay, when as stamp } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
@@ -189,13 +190,9 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     statusSel.addEventListener('change', () => { st.status = statusSel.value; st.expanded = null; st.limit = 200; render(body); });
     const csv = button('Laadi CSV', 'secondary-btn', 'invoices-csv', async () => {
       try {
-        const { data } = await call(`/api/v1/admin/sales?${query({ format: 'csv' })}`);
-        const blob = new Blob([data], { type: 'text/csv;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url; a.download = st.receipt ? 'arved-otsing.csv' : `arved-${st.from}-${st.to}.csv`;
-        document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
-        announce('CSV laaditud. See ei kinnita raamatupidamise vastuvõttu.');
+        const name = st.receipt ? 'arved-otsing.csv' : `arved-${st.from}-${st.to}.csv`;
+        saveCsv(await call(`/api/v1/admin/sales?${query({ format: 'csv' })}`), name, announce,
+          'CSV laaditud. See ei kinnita raamatupidamise vastuvõttu.');
       } catch (e) {
         announce(e.status === 413 ? 'CSV jaoks on liiga palju arveid. Kitsenda perioodi või filtreid.' : errText(e));
       }

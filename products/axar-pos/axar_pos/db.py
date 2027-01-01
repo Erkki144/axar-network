@@ -317,7 +317,8 @@ def migrate(engine: Engine) -> None:
                                      ("sale_lines", "extra_of", "INTEGER"), ("orders", "away", "BOOLEAN NOT NULL DEFAULT 0"),
                                      ("sales", "away", "BOOLEAN NOT NULL DEFAULT 0"), ("kitchen_tickets", "away", "BOOLEAN NOT NULL DEFAULT 0"),
                                      ("orders", "part_of", "VARCHAR(36) REFERENCES orders(id)"), ("orders", "guests", "INTEGER"),
-                                     ("orders", "visit_of", "VARCHAR(36) REFERENCES orders(id)")):
+                                     ("orders", "visit_of", "VARCHAR(36) REFERENCES orders(id)"),
+                                     ("locations", "building_id", "INTEGER REFERENCES buildings(id)")):
                 if col not in {c["name"] for c in inspect(conn).get_columns(table)}:
                     conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
                     if col == "part_of":                # from now on one bill per table BESIDE its parts

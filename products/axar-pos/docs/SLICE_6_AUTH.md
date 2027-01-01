@@ -48,7 +48,7 @@ Scope:
 | role spoofing via headers | `test_forged_identity_headers_grant_nothing`, `test_no_implicit_demo_identity_by_default` |
 | tenant switching | `test_tenant_comes_from_the_session_never_the_request`, RLS `test_rls_hides_other_tenants_staff_on_postgres` |
 | stolen PIN | `test_correct_pin_from_unenrolled_or_foreign_device_is_rejected`, `test_pin_works_only_at_staff_location` |
-| PIN brute force | `test_pin_brute_force_locks_staff_and_device` (locks staff **and** device; correct PIN refused while locked), `test_weak_pins_are_refused` |
+| PIN brute force | `test_pin_brute_force_locks_staff_and_device` (locks staff **and** device; correct PIN refused while locked), `test_weak_pins_are_refused`; guessing with a PIN of one's own in between: `tests/test_pin_guess_budget.py` |
 | password / TOTP guessing, replay | `test_password_login_needs_correct_totp_and_rejects_replay`, `test_password_login_lockout_even_with_correct_credentials`, `test_unknown_login_and_other_tenant_owner_get_same_answer` |
 | walk-away / stale session | `test_idle_and_absolute_expiry`, `test_till_session_is_bound_to_its_device` |
 | termination / lost device | `test_logout_and_deactivation_and_device_revoke_take_effect_at_once`, `test_inactive_staff_is_refused_even_if_a_session_was_not_revoked` |

@@ -228,6 +228,7 @@
       "id": "I04",
       "rule": "Authorisation and data isolation apply to every tenant, device and location, including offline review.",
       "failure_catalog_ids": [
+        "F197",
         "F12",
         "F15",
         "F20",
@@ -239,6 +240,8 @@
         "F51",
         "F64",
         "F111",
+        "F193",
+        "F194",
         "F135",
         "F148",
         "F99",
@@ -281,6 +284,18 @@
         {
           "node": "tests/test_edge_login.py::test_deactivation_ends_the_open_session_and_the_offline_pin",
           "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_new_pin_ends_session.py::test_new_pin_ends_every_till_opened_with_the_old_one_at_once",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_new_pin_ends_session.py::test_the_tills_own_session_ends_at_the_next_contact",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_new_pin_ends_session.py::test_somebody_who_left_and_came_back_does_not_find_the_old_till_open",
+          "minimum_cases": 1
         },
         {
           "node": "tests/test_edge_login.py::test_online_rejected_guesses_count_toward_offline_device_lock",
@@ -360,6 +375,18 @@
         },
         {
           "node": "tests/test_correct_draft_permissions.py::test_last_price_source_respects_document_scope",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_pin_guess_budget.py::test_ones_own_pin_does_not_buy_more_guesses",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_pin_guess_budget.py::test_a_yes_from_the_centre_does_not_reopen_guessing_on_the_till",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_pin_guess_budget.py::test_the_hundredth_wrong_pin_still_locks_and_is_still_written_down",
           "minimum_cases": 1
         },
         {
@@ -480,6 +507,10 @@
         }
       ],
       "browser": [
+        {
+          "node": "tests_e2e/test_server_auth.py::test_a_new_pin_locks_the_till_that_the_old_one_opened",
+          "minimum_cases": 1
+        },
         {
           "node": "tests_e2e/test_offline_banner.py::test_a_person_without_permission_is_told_so_and_the_basket_stays",
           "minimum_cases": 1

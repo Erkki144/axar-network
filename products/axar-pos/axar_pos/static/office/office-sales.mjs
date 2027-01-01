@@ -6,19 +6,21 @@ import { officeLabel } from './office-navigation.mjs';
 // weekdays earlier (a Monday against a Monday).
 import { clock, day, today as localDay, when } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
+import { saveCsv } from './csv-file.mjs';
+import { silentNote } from './silent-tills.mjs';
 
 const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht'], ['dining', 'Kohapeal või kaasa'], ['discount', 'Soodustused'], ['vat', 'Käibemaks']];
 
 export function createSalesOffice({ call, el, stateBox, announce, button, field, errText, openProduct, openPerson, canOpenPerson = () => false }) {
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
   const span = (r) => (r.from === r.to ? day(r.from) : `${day(r.from)}–${day(r.to)}`);
-  const st = { from: null, to: null, place: '', split: 'product', places: null };
+  const st = { from: null, to: null, place: '', split: 'product', places: null, buildings: [] };
   let again = () => {};                            // draws this view anew with the present choices
   let asked = 0;                                   // only the answer to the last question is shown
   let drawing = false, missed = false;             // news during a load waits for its answer: it must not leave „Laadin…“ on the screen
 
   const query = (extra = {}) => new URLSearchParams({ date_from: st.from, date_to: st.to,
-    ...(st.place ? { location_id: st.place } : {}), ...extra });
+    ...(st.place.startsWith('b') ? { building_id: st.place.slice(1) } : st.place ? { location_id: st.place } : {}), ...extra });
 
   async function render(body) {
     again = () => render(body);
@@ -41,7 +43,10 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     body.replaceChildren(el('div', 'section-label', officeLabel('sales')),
       el('p', 'muted', 'Müük koos käibemaksuga, tagastused maha arvatud. Tagastus kuulub päeva, mil raha tagasi anti.'), nav, out);
     try {
-      st.places ??= (await call('/api/v1/admin/locations')).data.locations;
+      const known = (await call('/api/v1/admin/locations')).data;           // asked each time: a place may have got a building meanwhile
+      if (mine !== asked) return;
+      st.places = known.locations; st.buildings = known.buildings;
+      if (st.place.startsWith('b') && !st.buildings.some((b) => `b${b.id}` === st.place)) st.place = '';
       const { data } = await call(`/api/v1/admin/sales-report?${query()}`);
       if (mine === asked) draw(body, nav, out, data);
     } catch (e) { if (mine === asked) out.replaceChildren(stateBox('error', errText(e))); }
@@ -68,13 +73,17 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
   function draw(body, nav, out, rep) {
     if (st.places.length > 1 && !nav.querySelector('#sales-place')) {
       const place = el('select'); place.id = 'sales-place';
-      place.append(new Option('Kõik kohad', ''), ...st.places.map((p) => new Option(p.name, String(p.id))));
+      const places = st.places.map((p) => new Option(p.name, String(p.id)));
+      const set = (label, options) => { const g = el('optgroup'); g.label = label; g.append(...options); return g; };
+      place.append(new Option('Kõik kohad', ''), ...(st.buildings.length
+        ? [set('Hoone kõik kohad koos', st.buildings.map((b) => new Option(b.name, `b${b.id}`))), set('Müügikohad', places)] : places));
       place.value = st.place;
       place.addEventListener('change', () => { st.place = place.value; render(body); });
-      nav.append(field('Müügikoht', place));
+      nav.append(field(st.buildings.length ? 'Hoone või müügikoht' : 'Müügikoht', place));
     }
     const t = rep.totals;
-    if (!t.sale_count && !t.refund_count) { out.replaceChildren(stateBox('none', `${span(rep)}: müüki pole.`), compared(rep)); return; }
+    const quiet = silentNote(stateBox, rep.silent_tills, 'sales-silent');
+    if (!t.sale_count && !t.refund_count) { out.replaceChildren(...quiet, stateBox('none', `${span(rep)}: müüki pole.`), compared(rep)); return; }
     const dl = el('dl', 'shift-figures'); dl.id = 'sales-totals';
     const fig = (key, label, text) => { const w = el('div', 'fig'); w.dataset.fig = key; w.append(el('dt', null, label), el('dd', null, text)); dl.append(w); };
     fig('net', 'Müük kokku', formatEuro(t.net_cents));
@@ -104,7 +113,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     const now = el('div', 'sales-now'); now.append(at, button('Laadi CSV', 'secondary-btn', 'sales-csv', download));
     const some = el('p', 'muted', `Külalised on loetud ${g.counted_tables} lauas ${g.tables}-st. Müük külalise kohta on arvutatud ainult nende järgi.`);
     some.id = 'sales-guests-some';
-    out.replaceChildren(dl, ...(g.counted_tables && g.counted_tables < g.tables ? [some] : []), compared(rep), now, splits, holder);
+    out.replaceChildren(...quiet, dl, ...(g.counted_tables && g.counted_tables < g.tables ? [some] : []), compared(rep), now, splits, holder);
     show(st.split);
   }
 
@@ -200,11 +209,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
   async function download() {
     const split = st.split; const name = `myyk-${split}-${st.from}-${st.to}.csv`;
     try {
-      const { data } = await call(`/api/v1/admin/sales-report?${query({ format: 'csv', by: split })}`);
-      const url = URL.createObjectURL(new Blob([data], { type: 'text/csv;charset=utf-8' }));
-      const a = el('a'); a.href = url; a.download = name;
-      document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
-      announce('CSV laaditud.');
+      saveCsv(await call(`/api/v1/admin/sales-report?${query({ format: 'csv', by: split })}`), name, announce);
     } catch (e) { announce(errText(e)); }
   }
 

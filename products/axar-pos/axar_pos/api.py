@@ -41,13 +41,13 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, accounting_month, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, combos, discounts, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, price_labels, product_overview, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, time_prices, today as today_page
+from . import __version__, accounting_month, allergens, auth, authority, availability, browser_guard, buildings, card_refunds, catalog, catalog_import, closing, combos, discounts, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, price_labels, product_overview, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, time_prices, today as today_page
 from . import setup as first_run
 from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer, catering_offers, open_bills
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .money import format_eur
-from .models import (DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Product, Refund, Register,
+from .models import (Building, DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Product, Refund, Register,
                      Sale, StockCount, Tenant)
 
 STATIC = Path(__file__).parent / "static"
@@ -584,6 +584,11 @@ class LocationIn(Strict):
 
 class LocationPatchIn(Strict):
     name: PlaceName
+
+
+class PlaceBuildingIn(Strict):
+    """#32: the building of a place by its name; null = in no building."""
+    building: PlaceName | None
 
 
 class RegisterIn(Strict):
@@ -1139,6 +1144,14 @@ class RecipePreviewIn(Strict):
 
 def drawer_close_hash(drawer_id: int, counted_cents: int) -> str:
     return services._sha256(services._canonical({"drawer_id": drawer_id, "counted_cents": counted_cents}))
+
+
+def _sales_csv(content, name: str, silent: list) -> Response:
+    """A file of sales. ``silent`` tills may still bring some (F211): the name says it, as the file is passed on without
+    the page it came from. The rows are the same either way."""
+    return Response(content=content, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}{"-poolik" if silent else ""}.csv"',
+                             "X-Axar-Silent-Tills": str(len(silent))})
 
 
 def _sale_out(sale: Sale) -> dict:
@@ -3552,11 +3565,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/admin/sales-report")
     def admin_sales_report(who: Who, s: Db, date_from: date | None = None, date_to: date | None = None,
-                           location_id: int | None = None, by: str = "product",
+                           location_id: int | None = None, building_id: int | None = None, by: str = "product",
                            fmt: Annotated[str | None, Query(alias="format")] = None):
         """Sales of business days date_from..date_to by product, hour, person and place, with the same
-        weekdays before. ``format=csv&by=…`` gives one split as a file. A location manager sees only
-        their own places. Read-only."""
+        weekdays before. ``format=csv&by=…`` gives one split as a file. ``building_id`` takes all places
+        of a building together; with ``location_id`` too, each place still counts once. A location
+        manager sees only their own places. Read-only."""
         if fmt is not None and fmt != "csv":
             raise HTTPException(422, "format must be csv")
         if by not in sales_report.SPLITS:
@@ -3574,7 +3588,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise services.NotFound("location not found")
             if scope is not None and location_id not in scope:
                 raise services.Forbidden("managers may view only their own locations")
-            scope = {location_id}
+        if building_id is not None or location_id is not None:
+            chosen = set() if building_id is None else buildings.places_of(s, who.tenant_id, building_id, scope)
+            scope = chosen | ({location_id} if location_id is not None else set())
         # All report splits, totals and comparison must use one committed
         # snapshot. Identity/location scope were already resolved in the
         # request transaction; the report itself is read-only. PostgreSQL's
@@ -3584,12 +3600,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if s.get_bind().dialect.name == "postgresql":
             s.rollback()
             s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        silent = sync.silent_tills(s, who.tenant_id, last, settings.clock(), settings, scope)
         data = sales_report.sales_report(s, who.tenant_id, first, last, settings, scope, _names(s, who.tenant_id))
         if fmt == "csv":
-            return Response(content=sales_report.sales_report_csv(data, by), media_type="text/csv; charset=utf-8",
-                            headers={"Content-Disposition":
-                                     f'attachment; filename="myyk-{by}-{first.isoformat()}-{last.isoformat()}.csv"'})
-        return {**data, "complete": last < today}
+            return _sales_csv(sales_report.sales_report_csv(data, by), f"myyk-{by}-{first.isoformat()}-{last.isoformat()}", silent)
+        return {**data, "complete": last < today, "silent_tills": silent}
 
     # ------------------------------------------------ invoice log (office, read-only)
 
@@ -3627,6 +3642,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             reg = services.get_register(s, who.tenant_id, register_id)
             if scope is not None and reg.location_id not in scope:
                 raise services.Forbidden("managers may view only their own locations")
+        # Asked before the rows are read: a till that reports in between makes the file whole, never the other way round.
+        # A search for one number has no period that could be short of something.
+        silent = [] if fmt != "csv" or (receipt or "").strip() else sync.silent_tills(
+            s, who.tenant_id, last, settings.clock(), settings, scope if location_id is None else {location_id}, register_id)
         data = invoice_log.invoice_log(
             s, who.tenant_id, first, last, receipt=receipt, location_id=location_id,
             register_id=register_id, payment_method=payment_method, status=status, scope=scope,
@@ -3634,10 +3653,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if fmt == "csv":
             if data["has_more"]:
                 raise HTTPException(413, f"CSV piir on {invoice_log.EXPORT_MAX} arvet ja sama palju kreeditarveid. Kitsenda perioodi või filtreid.")
-            name = (f"arved-{first.isoformat()}-{last.isoformat()}.csv"
-                    if not (receipt or "").strip() else "arved-otsing.csv")
-            return Response(content=invoice_log.invoice_log_csv(data, ZoneInfo(settings.business_timezone)), media_type="text/csv; charset=utf-8",
-                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+            name = f"arved-{first.isoformat()}-{last.isoformat()}" if not (receipt or "").strip() else "arved-otsing"
+            return _sales_csv(invoice_log.invoice_log_csv(data, ZoneInfo(settings.business_timezone)), name, silent)
         return data
 
     @app.get("/api/v1/admin/day-closures/preview")
@@ -3645,7 +3662,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """What the Z would say now, and what still blocks it (open shifts)."""
         auth.require_admin(who, location_id)
         day = business_date or services.business_date_for(settings.clock(), settings)
-        out = closing.preview(s, who.tenant_id, location_id, day, settings,
+        out = closing.preview(s, who.tenant_id, location_id, day, settings, now=settings.clock(),
                               include_unassigned=who.visible_locations() is None)
         if out["closure"]:
             out["closure"]["created_by_name"] = _names(s, who.tenant_id).get(out["closure"]["created_by"],
@@ -3758,8 +3775,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for wh in whs:
             if wh.location_id in visible:
                 warehouses[wh.location_id].append(warehouse_out(wh))
-        return {"can_add_location": vis is None,
-                "locations": [{"id": x.id, "code": x.code, "name": x.name,
+        roofs = {b.id: b.name for b in s.scalars(select(Building).where(Building.tenant_id == who.tenant_id))}
+        return {"can_add_location": vis is None, "buildings": buildings.listed(s, who.tenant_id, vis),
+                "locations": [{"id": x.id, "code": x.code, "name": x.name, "building": roofs.get(x.building_id),
                                "registers": registers[x.id], "warehouses": warehouses[x.id]}
                               for x in locs]}
 
@@ -3795,6 +3813,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _place_audit(s, who, "location.changed", {"location_id": loc.id, "before": before, "after": loc.name})
         s.commit()
         return {"id": loc.id, "code": loc.code, "name": loc.name}
+
+    @app.put("/api/v1/admin/locations/{location_id}/building")
+    def admin_location_building(location_id: int, body: PlaceBuildingIn, who: Who, s: Db):
+        """Put a place into a building (made when new) or out of one. Changes what a building's sums are made of,
+        so it is for the owner or a company-wide manager."""
+        loc = _admin_location(s, who, location_id)
+        tenant_wide(who)
+        s.refresh(loc, with_for_update=True)
+        before = s.get(Building, loc.building_id).name if loc.building_id else None
+        b = buildings.named(s, who.tenant_id, body.building) if body.building is not None else None
+        if loc.building_id != (b and b.id):
+            loc.building_id = b and b.id
+            _place_audit(s, who, "location.building", {"location_id": loc.id, "before": before, "after": b and b.name})
+        s.commit()
+        return {"id": loc.id, "building": b and b.name}
+
+    @app.put("/api/v1/admin/buildings/{building_id}")
+    def admin_building_rename(building_id: int, body: LocationPatchIn, who: Who, s: Db):
+        auth.require_admin(who, None)
+        tenant_wide(who)
+        b, before = buildings.rename(s, who.tenant_id, building_id, body.name)
+        if b.name != before:
+            _place_audit(s, who, "building.changed", {"building_id": b.id, "before": before, "after": b.name})
+        s.commit()
+        return {"id": b.id, "name": b.name}
 
     @app.post("/api/v1/admin/registers", status_code=201)
     def admin_register_create(body: RegisterIn, who: Who, s: Db):

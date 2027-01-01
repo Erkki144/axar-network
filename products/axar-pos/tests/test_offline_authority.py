@@ -226,10 +226,10 @@ def test_an_older_snapshot_never_replaces_a_newer_one_and_an_edited_one_stops_th
     till.contact()
     new = till.version()
     with till.f() as s:
-        authority.store(s, tenant_id="t-a", device_id=till.device, answer=old, public=PUBLIC)
+        authority.store(s, tenant_id="t-a", device_id=till.device, answer=old, public=PUBLIC, now=till.clock())
     assert till.version() == new > json.loads(old["body"])["version"]
     with till.f() as s, pytest.raises(authority.UntrustedSnapshot, match="another till"):
-        authority.store(s, tenant_id="t-a", device_id="another-device", answer=old, public=PUBLIC)
+        authority.store(s, tenant_id="t-a", device_id="another-device", answer=old, public=PUBLIC, now=till.clock())
     with till.f() as s:
         s.execute(text("UPDATE permission_snapshots SET body = replace(body, 'cashier', 'manager')"))
         s.commit()

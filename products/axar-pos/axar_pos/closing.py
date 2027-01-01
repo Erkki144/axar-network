@@ -242,7 +242,7 @@ def _location(s: Session, tenant_id: str, location_id: int) -> Location:
     return loc
 
 
-def preview(s: Session, tenant_id: str, location_id: int, day: date, settings: Settings, *,
+def preview(s: Session, tenant_id: str, location_id: int, day: date, settings: Settings, *, now: datetime,
             include_unassigned: bool = False) -> dict:
     loc = _location(s, tenant_id, location_id)
     existing = get_for_day(s, tenant_id, location_id, day)
@@ -257,6 +257,7 @@ def preview(s: Session, tenant_id: str, location_id: int, day: date, settings: S
             "cash_count_complete": count_complete,
             "offline_review": sync.current_money_review_counts(s, tenant_id, location_id,
                                                                include_unassigned=include_unassigned),
+            "silent_tills": sync.silent_tills(s, tenant_id, day, now, settings, {location_id}),
             "blockers": blockers, "closure": closure_out(existing) if existing else None}
 
 

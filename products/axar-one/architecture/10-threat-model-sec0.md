@@ -44,9 +44,10 @@ Status: **v0.1, 2026-11-25.** It covers the code in `main` @ `642e83e`, plus the
 
 | # | Threat | Boundary | Control today | Evidence | Gap / action |
 | --- | --- | --- | --- | --- | --- |
-| T1 | **S**poof a cashier by guessing a PIN | UI → API | argon2id PINs, lockout per staff and per device with row locks, backoff | `test_pin_brute_force_locks_staff_and_device`, `test_concurrent_wrong_pins_are_all_counted` | — |
+| T1 | **S**poof a cashier by guessing a PIN | UI → API | argon2id PINs, lockout per device with row locks, backoff; since 2026-12-30 also at most 20 wrong PINs per till in 24 h before every further one locks (F193), and a backoff that cannot overflow (F194) | `test_pin_brute_force_locks_staff_and_device`, `test_concurrent_wrong_pins_are_all_counted`, `tests/test_pin_guess_budget.py` | guesses spread over several tills are counted per till, not together; see §7 |
 | T2 | Spoof a manager | UI → API | password + TOTP (replay rejected); a PIN is not enough for admin | `test_password_login_needs_correct_totp_and_rejects_replay` | passkeys/WebAuthn later (#34) |
 | T3 | Spoof a device / use a stolen till | device → API | enrollment codes are single-use and expire; device token stored hashed; revoke takes effect at once | `test_enrollment_code_is_single_use_and_expires`, `test_logout_and_deactivation_and_device_revoke_take_effect_at_once` | offline-grant expiry for edge (ADR-0012) |
+| T3a | Go on working at a till opened with a PIN that a manager has replaced | device → API | since 2026-12-30 (F197) a new PIN ends the person's till sessions at once; on a till's own node at its next contact | `tests/test_new_pin_ends_session.py` | a till without a connection keeps the session until the contact, the idle lock (15 min) or the end of the session (12 h); another manager's PIN is no way round since F213: only the owner or that manager changes it |
 | T4 | Spoof the tenant through request headers | API | the tenant comes from the session; demo headers are off by default and refused by the pilot profile | `test_tenant_comes_from_the_session_never_the_request`; pilot-guard test in `test_auth.py` | — |
 | T5 | **T**amper with sales or the stock history | API → DB | append-only through the ORM guard **and** PostgreSQL grants (no UPDATE/DELETE for `axar_app`) | `test_postgres.py::test_app_role_cannot_update_or_delete_append_only_tables` | a hash chain for edge journals (ADR-0012) |
 | T6 | Tamper with prices or VAT in the client | UI → API | the server prices everything; quote and sale share one pricing function; no money logic in the UI | `test_quote_and_ui_assets.py::test_ui_has_no_client_side_money_authority` | — |
@@ -90,3 +91,24 @@ The risk IDs continue the audit's numbering.
 2. **Repository visibility (#1).**
 3. **Hosting for the central server:** provider, region (EU), encryption at rest, backup storage.
 4. **Website dependency update** for the `next` critical vulnerability. It goes through a preview, then a production deploy approved by the owner.
+
+## 7. PIN guessing, re-checked against the code (2026-12-30, #212)
+
+Scope: only the PIN and office-password lockouts, read in `auth.py` and `edge_login.py` at `7273e98`. The rest of #212
+(encryption at rest, SQLCipher, key storage, updates, platforms, GDPR, PCI scope) is **not** covered here.
+
+| What | Before | Now |
+| --- | --- | --- |
+| Someone without a PIN guesses at a till | locked after 5, up to 1 h | same |
+| Someone **with** a PIN guesses a manager's | no limit: a login with one's own PIN set the count to zero | 20 per 24 h, then a lock of 30 s … 1 h per wrong PIN; measured at most 60 guesses in a simulated day |
+| The same on a till without the centre | no limit | same limit, from the till's own audit |
+| Step-up guesses on a till whose centre answers | the centre's "yes" to one's own PIN cleared the till's lock | the lock stays until its time is up |
+| More than 46 failures in a row | the wait overflowed: error 500, no lock, no audit row (PIN and office password) | 1 h ceiling, always recorded |
+
+Left open, in order of weight:
+
+1. **Several tills.** The count is per till. With *n* tills one person has *n* times the guesses.
+2. **A lock stops the whole till.** Anybody at the till can cause it, as before; a manager cannot end it early from OFFICE.
+3. **No alert.** The wrong PINs are in the OFFICE activity log, but nobody is told.
+4. **The till's own clock and disk.** Whoever controls the till's operating system can move the clock or copy the database
+   with its key. That is S-06 (device encryption), not a lockout.

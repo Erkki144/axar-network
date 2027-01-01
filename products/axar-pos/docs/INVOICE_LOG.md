@@ -50,7 +50,7 @@ Päringu parameetrid:
 | `payment_method` | `cash` / `card` / `mixed` / `transfer` |
 | `status` | `paid` (kehtiv) / `partially_refunded` / `refunded` |
 | `limit` (1–500, vaikimisi 200), `offset` | lehitsemine; `totals` ja `total` katavad alati kogu filtri |
-| `format=csv` | perioodi arved ja kreeditarved semikooloniga CSV-na, iga dokument omal real, kreeditarve miinusega (F76; UTF-8 BOM, kuni 10 000 arvet ja sama palju kreeditarveid, piiri ületamisel HTTP 413 ja faili ei väljastata) raamatupidajale |
+| `format=csv` | perioodi arved ja kreeditarved semikooloniga CSV-na, iga dokument omal real, kreeditarve miinusega (F76; UTF-8 BOM, kuni 10 000 arvet ja sama palju kreeditarveid, piiri ületamisel HTTP 413 ja faili ei väljastata) raamatupidajale; kui valitud koha või kassa seade ei ole pärast perioodi lõppu ühendust võtnud, lõpeb faili nimi `-poolik` (F211) |
 
 Vastus sisaldab iga arve kohta: mõlemad numbrid ja sildi, aja ja äripäeva, koha ja kassa,
 kassapidaja nime, makseviisi, neto/KM/kokku summad, oleku, kreeditarved (number, aeg, summa,

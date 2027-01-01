@@ -125,10 +125,7 @@ def _refused(s: Session, device: Device, pin: str, pepper: bytes, answer: tuple[
         raise auth.Locked("too many wrong PINs; try again later")
     if data["error"] == "invalid_credentials":
         # One budget for this till, across both online and offline guesses.
-        device.failed_pin_attempts += 1
-        if device.failed_pin_attempts >= auth.LOCK_AFTER:
-            device.pin_locked_until = max(device.pin_locked_until or now,
-                                          now + auth._backoff(device.failed_pin_attempts))
+        auth._count_wrong_pin(s, device, now)
         auth.audit(s, now, "login.pin", "fail", tenant_id=device.tenant_id,
                    device_id=device.id, ip=ip, detail="mode=edge_central reason=no_match")
     kept = update(Staff).where(Staff.tenant_id == device.tenant_id).values(pin_hash=None, pin_index=None)
@@ -156,7 +153,9 @@ def _learn(s: Session, settings, device: Device, pin: str, pepper: bytes, data: 
     st.display_name = person["display_name"]
     st.pin_hash, st.pin_index = auth.hash_secret(_bound(pin, data["credential"])), index
     st.failed_pin_attempts = device.failed_pin_attempts = 0
-    st.pin_locked_until = device.pin_locked_until = None
+    st.pin_locked_until = None
+    if not auth.pin_budget_spent(s, device, now):      # the centre does not know the step-up PINs guessed here (F193)
+        device.pin_locked_until = None
     s.flush()
     mirror(s, device.tenant_id, authority.trusted(s, settings, device.tenant_id))
     return st

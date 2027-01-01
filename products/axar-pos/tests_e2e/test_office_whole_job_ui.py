@@ -750,6 +750,22 @@ def place(w):
     return "#place-add"
 
 
+def place_building(w):
+    """#32: the first place goes into a house nobody has named yet."""
+    office(w, "places")
+    w.tap(".building-edit")
+    w.type(".place-building-name", f"Maja {w.n}")
+    return ".building-save"
+
+
+def building_name(w):
+    w.api("PUT", f"/api/v1/admin/locations/{w.here['id']}/building", {"building": f"Vana {w.n}"})
+    office(w, "places")
+    w.tap(".building-rename")
+    w.type(".building-new-name", f"Uus {w.n}")
+    return ".building-rename-save"
+
+
 def till(w):
     office(w, "places")
     w.tap(".register-create > summary")
@@ -803,17 +819,17 @@ def bank_closed(w):
 
 JOBS = [invoice, invoice_all_new, invoice_new_goods, invoice_post, supplier_return, supplier_credit, goods, goods_edit, allergens, goods_group, pack, transfer,
         write_off, count_start, recipe, dish_words, swap_goods, ready_goods, produce, order_sent, order_new_supplier, order_any_goods, order_came, order_off, warehouse, product, product_new_group, product_card, card_count, card_minimum, card_discount, discount, discount_change, combo, combo_change, combo_approve, combo_back, combo_off, variant, extra, price, time_price, time_price_change, time_price_end, time_price_back, time_price_approve, cost_limit, margin_price,
-        product_group, price_list, staff, staff_change, staff_return, device, table, kitchen, timer, place, till, settings, bank_to_invoice, bank_closed]
+        product_group, price_list, staff, staff_change, staff_return, device, table, kitchen, timer, place, place_building, building_name, till, settings, bank_to_invoice, bank_closed]
 
 
 # These hold in every place, so the manager of one place does not see the form at all (F117).
-WHOLE_COMPANY = {card_discount, discount, discount_change, combo_approve, time_price_approve, goods_edit, allergens, recipe, dish_words, swap_goods, ready_goods, product, product_new_group, product_card, variant, extra, price, cost_limit, margin_price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
+WHOLE_COMPANY = {place_building, building_name, card_discount, discount, discount_change, combo_approve, time_price_approve, goods_edit, allergens, recipe, dish_words, swap_goods, ready_goods, product, product_new_group, product_card, variant, extra, price, cost_limit, margin_price, product_group, price_list, staff, staff_change, staff_return, device, settings, place, bank_to_invoice, bank_closed}
 
 # Fields and presses from the opened tab to saved. A job that needs more has become harder: that is a decision, not a slip.
 MOST = {invoice: 7, invoice_all_new: 11, invoice_new_goods: 8, invoice_post: 1, supplier_return: 4, supplier_credit: 4, goods: 2, goods_edit: 3, allergens: 2, goods_group: 2,
         pack: 5, transfer: 4, write_off: 3, count_start: 1, recipe: 4, dish_words: 3, swap_goods: 2, ready_goods: 3, produce: 2, order_sent: 2, order_new_supplier: 3, order_any_goods: 4, order_came: 4, order_off: 1, warehouse: 2, product: 3,
         product_new_group: 5, product_card: 3, card_count: 3, card_minimum: 3, card_discount: 3, discount: 3, discount_change: 3, combo: 7, combo_change: 2, combo_approve: 1, combo_back: 1, combo_off: 1, variant: 4, extra: 4, price: 3, time_price: 4, time_price_change: 4, time_price_end: 2, time_price_back: 2, time_price_approve: 1, cost_limit: 2, margin_price: 2, product_group: 3, price_list: 2, staff: 3, staff_change: 4, staff_return: 1, device: 3, table: 3,
-        kitchen: 3, timer: 2, place: 3, till: 2, settings: 2, bank_to_invoice: 2, bank_closed: 3}
+        kitchen: 3, timer: 2, place: 3, place_building: 3, building_name: 3, till: 2, settings: 2, bank_to_invoice: 2, bank_closed: 3}
 
 
 def once(w, job, fault=None):
@@ -849,7 +865,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 150
+SAVES = 152
 PARTS = 5
 
 
