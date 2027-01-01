@@ -41,13 +41,13 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, accounting_month, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, combos, discounts, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, product_overview, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, time_prices, today as today_page
+from . import __version__, accounting_month, allergens, auth, authority, availability, browser_guard, buildings, card_refunds, catalog, catalog_import, closing, combos, discounts, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, product_overview, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, time_prices, today as today_page
 from . import setup as first_run
 from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer, catering_offers, open_bills
 from .config import Settings
 from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
 from .money import format_eur
-from .models import (DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Product, Refund, Register,
+from .models import (Building, DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Product, Refund, Register,
                      Sale, StockCount, Tenant)
 
 STATIC = Path(__file__).parent / "static"
@@ -584,6 +584,11 @@ class LocationIn(Strict):
 
 class LocationPatchIn(Strict):
     name: PlaceName
+
+
+class PlaceBuildingIn(Strict):
+    """#32: the building of a place by its name; null = in no building."""
+    building: PlaceName | None
 
 
 class RegisterIn(Strict):
@@ -3560,11 +3565,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/admin/sales-report")
     def admin_sales_report(who: Who, s: Db, date_from: date | None = None, date_to: date | None = None,
-                           location_id: int | None = None, by: str = "product",
+                           location_id: int | None = None, building_id: int | None = None, by: str = "product",
                            fmt: Annotated[str | None, Query(alias="format")] = None):
         """Sales of business days date_from..date_to by product, hour, person and place, with the same
-        weekdays before. ``format=csv&by=…`` gives one split as a file. A location manager sees only
-        their own places. Read-only."""
+        weekdays before. ``format=csv&by=…`` gives one split as a file. ``building_id`` takes all places
+        of a building together; with ``location_id`` too, each place still counts once. A location
+        manager sees only their own places. Read-only."""
         if fmt is not None and fmt != "csv":
             raise HTTPException(422, "format must be csv")
         if by not in sales_report.SPLITS:
@@ -3582,7 +3588,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise services.NotFound("location not found")
             if scope is not None and location_id not in scope:
                 raise services.Forbidden("managers may view only their own locations")
-            scope = {location_id}
+        if building_id is not None or location_id is not None:
+            chosen = set() if building_id is None else buildings.places_of(s, who.tenant_id, building_id, scope)
+            scope = chosen | ({location_id} if location_id is not None else set())
         # All report splits, totals and comparison must use one committed
         # snapshot. Identity/location scope were already resolved in the
         # request transaction; the report itself is read-only. PostgreSQL's
@@ -3767,8 +3775,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for wh in whs:
             if wh.location_id in visible:
                 warehouses[wh.location_id].append(warehouse_out(wh))
-        return {"can_add_location": vis is None,
-                "locations": [{"id": x.id, "code": x.code, "name": x.name,
+        roofs = {b.id: b.name for b in s.scalars(select(Building).where(Building.tenant_id == who.tenant_id))}
+        return {"can_add_location": vis is None, "buildings": buildings.listed(s, who.tenant_id, vis),
+                "locations": [{"id": x.id, "code": x.code, "name": x.name, "building": roofs.get(x.building_id),
                                "registers": registers[x.id], "warehouses": warehouses[x.id]}
                               for x in locs]}
 
@@ -3804,6 +3813,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _place_audit(s, who, "location.changed", {"location_id": loc.id, "before": before, "after": loc.name})
         s.commit()
         return {"id": loc.id, "code": loc.code, "name": loc.name}
+
+    @app.put("/api/v1/admin/locations/{location_id}/building")
+    def admin_location_building(location_id: int, body: PlaceBuildingIn, who: Who, s: Db):
+        """Put a place into a building (made when new) or out of one. Changes what a building's sums are made of,
+        so it is for the owner or a company-wide manager."""
+        loc = _admin_location(s, who, location_id)
+        tenant_wide(who)
+        s.refresh(loc, with_for_update=True)
+        before = s.get(Building, loc.building_id).name if loc.building_id else None
+        b = buildings.named(s, who.tenant_id, body.building) if body.building is not None else None
+        if loc.building_id != (b and b.id):
+            loc.building_id = b and b.id
+            _place_audit(s, who, "location.building", {"location_id": loc.id, "before": before, "after": b and b.name})
+        s.commit()
+        return {"id": loc.id, "building": b and b.name}
+
+    @app.put("/api/v1/admin/buildings/{building_id}")
+    def admin_building_rename(building_id: int, body: LocationPatchIn, who: Who, s: Db):
+        auth.require_admin(who, None)
+        tenant_wide(who)
+        b, before = buildings.rename(s, who.tenant_id, building_id, body.name)
+        if b.name != before:
+            _place_audit(s, who, "building.changed", {"building_id": b.id, "before": before, "after": b.name})
+        s.commit()
+        return {"id": b.id, "name": b.name}
 
     @app.post("/api/v1/admin/registers", status_code=201)
     def admin_register_create(body: RegisterIn, who: Who, s: Db):

@@ -24,7 +24,7 @@ export const EVENT_ET = {
   'pricing.own_list': 'Koht sai oma hinnakirja', 'pricing.prices_proposed': 'Hind esitatud kinnitamiseks', 'product.sold_out': 'Toode märgitud otsas olevaks', 'product.available': 'Toode jälle müügil',
   'menu.draft_saved': 'Kassamenüü mustand salvestatud', 'menu.published': 'Kassamenüü avaldatud', 'menu.reused': 'Kassamenüü võetud teisest kohast', 'catering.offer_saved': 'Cateringi pakkumine salvestatud', 'catering.offer_marked': 'Cateringi pakkumise vastus märgitud', 'catering.menu_saved': 'Cateringi menüü salvestatud', 'catering.draft_revision': 'Cateringu mustand salvestatud',
   // places, days, money
-  'location.created': 'Koht lisatud', 'location.changed': 'Koht muudetud', 'register.created': 'Kassa lisatud', 'register.changed': 'Kassa muudetud',
+  'location.created': 'Koht lisatud', 'location.changed': 'Koht muudetud', 'location.building': 'Koha hoone muudetud', 'building.changed': 'Hoone nimi muudetud', 'register.created': 'Kassa lisatud', 'register.changed': 'Kassa muudetud',
   'day.closed': 'Päev suletud (Z)', 'bank.line_decided': 'Pangarea otsus',
   // stock
   'stock.item_changed': 'Laokaup muudetud', 'stock.item_renamed': 'Laokaup ümber nimetatud', 'stock.item_group_saved': 'Laorühm salvestatud', 'stock.items_imported': 'Laokaubad loetud sisse failist',

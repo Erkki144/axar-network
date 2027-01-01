@@ -206,7 +206,9 @@ def test_the_saved_menus_say_what_is_in_them(page, width):
     rows.nth(1).scroll_into_view_if_needed()
     left = [rows.nth(n).locator("strong").bounding_box()["x"] for n in range(2)]
     assert left == [rows.nth(0).bounding_box()["x"]] * 2                  # every name starts at the same edge
-    acts = [rows.nth(0).get_by_role("button").nth(n).bounding_box()["y"] for n in range(2)]
+    # both at one moment: the page above still grows while it loads, and the whole list moves down with it
+    acts = rows.nth(0).evaluate("(r) => [...r.querySelectorAll('button')].slice(0, 2).map((b) => b.getBoundingClientRect().y)")
+    assert len(acts) == 2
     assert acts[0] == acts[1]
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
     if os.environ.get("SHOTS"):

@@ -610,3 +610,11 @@ Eeskuju: [Odoo restoran](https://www.odoo.com/documentation/20.0/applications/sa
 
 - Toodete vahel seisab all riba summa ja makseviisidega. Kui päris maksenupud on ekraanil, riba kaob: enne olid „Sularaha“ ja „Kaart“ korraga kaks korda ja riba kattis „Osamaksed“ ja „Arve soodustus“.
 - Riba ei kao vajutava sõrme alt: ta ootab, kuni sõrm tõuseb, ja vajutus loeb.
+
+### 4.27 Hoone: mitu müügikohta koos (#32, 01.01)
+
+- **Kus määrata:** Müügikohad ja kassad → koha juures „Määra hoone“. Kirjuta nimi või vali olemasolev; suur- ja väiketäht ei loe. Tühi lahter võtab koha hoonest välja. Hoone nime saab muuta ühe korraga loendis „Hooned“.
+- **Kus näha:** Müügiaruanded → „Hoone või müügikoht“. Hoone summa on tema kohtade summa, iga koht loetakse üks kord. Sama valik kehtib jaotustele, CSV failile, võrdlusele ja hoiatusele kassa kohta, mis pole ühendust võtnud.
+- **Kes muudab:** omanik või kõigi kohtade juhataja. Ühe koha juhataja näeb hoone koondit ainult siis, kui kõik hoone kohad on tema omad; osa hoonest ei näidata hoone nime all.
+- **Mida teada:** koht on korraga ühes hoones ja seosel ei ole kuupäeva. Kui koht viiakse teise hoonesse, lähevad hoone koondis kaasa ka varasemad päevad. Koha enda müük, tšekid ja Z ei muutu. Muudatus jääb logisse.
+- **Veel puudu (#32):** vabalt valitud kohtade koond, makseviiside jaotus müügiaruandes, hoone filter arvete ja raamatupidaja kuu vaates, seose ajalugu kuupäevadega.
