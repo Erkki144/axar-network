@@ -17,12 +17,12 @@ export function createOwnPin({ call, el, stateBox, errText }) {
       try {
         const { data } = await call(`/api/v1/admin/staff/${me.staff_id}/pin/generate`, { method: 'POST' });
         const pin = el('strong', 'pin-once', data.pin); pin.id = 'own-pin-value';
-        const box = el('div', 'state-box ok'); box.append('Sinu uus PIN: ', pin, el('p', 'muted', 'Pea meelde: pärast sulgemist seda enam ei näidata. Vana PIN enam ei kehti.'));
+        const box = el('div', 'state-box ok'); box.append('Sinu uus PIN: ', pin, el('p', 'muted', 'Pea meelde: pärast sulgemist seda enam ei näidata. Vana PIN enam ei kehti. Ühenduseta kassa lukustub, kui ühendus taastub.'));
         answer.replaceChildren(box); make.hidden = true;
       } catch (e) { answer.replaceChildren(stateBox('error', errText(e))); }
     });
     over.addEventListener('close', () => { over.remove(); from.focus(); });                 // the PIN goes with the window
-    over.append(head, el('p', 'muted', 'PIN-iga avad kassa ja kinnitad tagastusi. Ära ütle seda kellelegi.'), make, answer);
+    over.append(head, el('p', 'muted', 'PIN-iga avad kassa ja kinnitad tagastusi. Ära ütle seda kellelegi. Uus PIN lukustab kassad, mille oled vanaga avanud.'), make, answer);
     document.body.append(over); over.showModal();
   }
   /** Who is signed in; the name opens their own PIN. */

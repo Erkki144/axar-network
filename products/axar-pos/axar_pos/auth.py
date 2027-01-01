@@ -1007,9 +1007,18 @@ def _assign_pin(st: Staff, pin: str, pepper: bytes | None) -> None:
     st.pin_index = pin_index(pepper, st.tenant_id, pin) if pepper is not None else None
 
 
+def end_till_sessions(s: Session, tenant_id: str, staff_ids: set[str], now: datetime) -> None:
+    """Lock every till these people have open (office sessions rest on a password, not on the PIN)."""
+    s.execute(update(AuthSession).where(AuthSession.tenant_id == tenant_id, AuthSession.staff_id.in_(staff_ids),
+                                        AuthSession.kind == "till", AuthSession.revoked_at.is_(None))
+              .values(revoked_at=now).execution_options(synchronize_session=False))
+
+
 def set_pin(s: Session, who: Principal, staff_id: str, pin: str, now: datetime, pepper: bytes | None = None) -> None:
     """Uniqueness among the tenant's staff is the DATABASE's job
-    (uq_staff_pin_index): two parallel assignments of one PIN cannot both win."""
+    (uq_staff_pin_index): two parallel assignments of one PIN cannot both win.
+
+    Tills opened with the old PIN are locked (F197): a PIN is often replaced because somebody else knows it."""
     check_pin(pin)
     st = _managed_staff(s, who, staff_id)
     _require_pin_right(who, st)
@@ -1017,6 +1026,9 @@ def set_pin(s: Session, who: Principal, staff_id: str, pin: str, now: datetime, 
     audit(s, now, "staff.pin_set", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
           session_id=who.session_id, detail=f"target={st.id}")
     try:
+        # First the person's row, then the sessions: a login with the old PIN holds that row until its session is saved.
+        s.flush()
+        end_till_sessions(s, st.tenant_id, {st.id}, now)
         s.commit()
     except IntegrityError as e:
         s.rollback()

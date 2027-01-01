@@ -261,7 +261,8 @@ def _manager_in_all(bodies: tuple[dict, ...], staff_id, approver_id) -> str | No
 # ---------------------------------------------------------------------- edge
 
 
-def store(s: Session, *, tenant_id: str, device_id: str, answer: dict, public: str | None) -> None:
+def store(s: Session, *, tenant_id: str, device_id: str, answer: dict, public: str | None,
+          now: datetime) -> None:
     """Keep a snapshot from a sync answer. Raises UntrustedSnapshot unless the
     centre signed it for exactly this till. An older one than the till already
     has is ignored (a late or replayed answer)."""
@@ -278,6 +279,12 @@ def store(s: Session, *, tenant_id: str, device_id: str, answer: dict, public: s
                              issued_at=datetime.fromisoformat(b["issued_at"]), signature=answer["signature"]))
     from . import edge_login
     edge_login.mirror(s, tenant_id, b)
+    if last is not None:
+        # F197: a till opened with a PIN that has been replaced since, or by somebody who left since, is locked.
+        # Whoever left is compared too: they may come back before their old session runs out.
+        before = {who: p["credential"] for who, p in json.loads(last.body)["staff"].items() if "credential" in p}
+        auth.end_till_sessions(s, tenant_id, {who for who, mark in before.items()
+                                              if mark != b["staff"].get(who, {}).get("credential")}, now)
     s.commit()
 
 

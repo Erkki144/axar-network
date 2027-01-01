@@ -127,7 +127,7 @@ def take_contact(s: Session, *, tenant_id: str, device_id: str, data: dict, now:
     from . import authority
 
     if data.get("authority") is not None:
-        authority.store(s, tenant_id=tenant_id, device_id=device_id, answer=data["authority"], public=public)
+        authority.store(s, tenant_id=tenant_id, device_id=device_id, answer=data["authority"], public=public, now=now)
     hours = (data.get("policy") or {}).get("offline_limit_hours", DEFAULT_OFFLINE_HOURS)
     record_contact(s, tenant_id=tenant_id, device_id=device_id, now=now, limit_hours=hours)
 
