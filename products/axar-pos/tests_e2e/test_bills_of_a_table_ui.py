@@ -110,7 +110,7 @@ def test_three_people_share_evenly_and_nobody_counts(phone, server):
     phone.click("#split-button"); phone.click('[data-how="even"]'); phone.click("#method-card"); phone.click("#people-more")
     expect(phone.locator("#people")).to_have_text("3 inimest")
     for nth, cents in ((1, "4,77"), (2, "4,77"), (3, "4,76")):
-        expect(phone.locator("#people-now")).to_have_text(f"Praegu maksab {nth}. inimene")
+        expect(phone.locator("#people-now")).to_have_text(f"{nth}. maksab")
         expect(phone.locator("#bill-amount")).to_have_value(cents)
         phone.click("#bill-confirm")
     expect(phone.locator("#next-customer")).to_have_text("Järgmine klient")

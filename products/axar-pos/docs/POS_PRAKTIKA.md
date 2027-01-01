@@ -71,7 +71,7 @@ Levinud nupud ja käitumine:
 - Makseekraani ülaosas on suurelt „JÄÄK TASUDA“. Makseviisid on ikoonidega nupud.
 - Saab valida „Kogu jääk“, jagada võrdselt või toodete kaupa (vt 4.6) või sisestada summa käsitsi.
 - Sularaha all on kiirnupud (Täpne, 10, 20, 50 €) ja suur „Tagasi anda“.
-- Kinnitusnupp ütleb, mis juhtub: „Võta sularaha 5,00 € · jääk jääb“, „Saada terminali 8,60 €“.
+- Kinnitusnupp ütleb, mis juhtub: „Võta sularaha 5,00 €“ ja selle all „tagasi 15,00 € · tasuda jääb 5,90 €“, „Saada terminali 8,60 €“.
 - Pärast osamakset valib ekraan ülejäänule teise makseviisi ise (sularaha järel kaart ja vastupidi).
   Sõnum ütleb: „Sularaha 5,00 € registreeritud. Jääk 8,60 €“.
 - Kaardi DEMO-vastus (kinnitatud / keeldus / side katkes) on väike rida, mis on mõeldud vaid
@@ -566,4 +566,47 @@ Eeskuju: [Odoo restoran](https://www.odoo.com/documentation/20.0/applications/sa
 - **Kuidas:** pakutud summa on valitud, esimene number asendab selle. Klahvid kirjutavad raamiga lahtrisse. Summa on suurelt.
 - **Kes ei näe:** telefon (seal on süsteemi numbrid) ja hiirega arvuti. Kes sisestab PIN-i ekraanil, saab klahvid ka siis, kui arvuti puuteekraanist ei teata.
 - **Skanner** ei muuda ka siin ühtegi summat.
-- **Piir:** kitsas osamakse aknas tuleb lahtrini „Kliendilt saadud“ kerida.
+
+### 4.21 Makse aken: mis võtta ja mis tagasi anda (31.12)
+
+- **Kõige suuremalt** on „Tasuda“ ja „Tagasi“, kõrvuti ühel tumedal ribal. Enne oli tagastusraha akna kõige väiksem rida.
+- **Osamakse:** tagastus on ka nupul („Võta sularaha 5,00 € · tagasi 15,00 €“), sest pikas aknas võib rida olla keritud.
+- **Kupüürid:** pakutud summa, mis on üks rahatäht, on selle tähe värvi (5, 10, 20, 50, 100, 200 €). 15 € ei ole.
+- **Makse kinnitatud:** tagastus suurelt, linnuke, tellimuse number nagu pilet, tšekk nagu paber. „Järgmine klient“ ei liigu.
+
+### 4.22 Roa pilt müüginupul (31.12)
+
+- **Pilt tuleb retsepti kaardilt:** esimene pilt, mille kontor roale pani, seisab ka kassa nupul. Eraldi sisestada pole midagi. Variant ilma oma pildita saab põhitoote pildi.
+- **Pildita toode** jääb värviliseks nupuks nagu enne. Väikestel nuppudel pilte ei ole: seal loeb, et palju mahub.
+- **Kiri** on tumedal jalusel, mis on täpselt teksti kõrgune. Loetavust mõõdab test päris pikslitelt ka üleni valge foto peal.
+- **Müük ei oota pilti:** nupp on kohe õiges suuruses ja töötab, pilte küsitakse kaks korraga ja ainult nähtavale tulevatele nuppudele.
+- **Avatud kassa** saab uue pildi ise, ilma uuesti laadimata; korv jääb alles. „Otsas“ toote pilt on hall.
+- **Piirang:** kohaliku serveriga (võrguta) kassasse retseptikaarte veel ei saadeta, seal on nupud pildita.
+
+### 4.23 Kiire vajutus makse ees ei lähe kaduma (31.12)
+
+- Letimüügil kirjutab server enne soodustust, kaarti ja osamakseid arve üles. Kui aken suletakse kohe ja vajutatakse teist makseviisi, ootab kassa eelmise kirjutamise ära, näitab seda ja avab siis selle, mida viimasena küsiti.
+- Aken, mis suletakse ootamise ajal, ei avane hiljem ise. Kui summa vahepeal muutus, vaatab kassapidaja selle enne üle.
+
+### 4.24 Osamakse aken mahub ekraanile (01.01)
+
+- **Ilma kerimata:** aken oli 1145 px kõrge ja nähtaval oli 714. Nüüd mahub sularaha, kaardi ja ülekande osamakse tervikuna tahvli, sülearvuti ja telefoni ekraanile.
+- **Kaks summat kõrvuti:** kui palju klient sularahas maksab ja kui palju ta andis. Rahatähed on selle lahtri all, millesse nad kirjutavad.
+- **„Tagasi“** on „Jääk tasuda“ kõrval tumedal ribal, nagu tavalises sularaha aknas.
+- **Väike telefon (360×640) ja „Võrdselt“** mahuvad samuti kerimata. Rahatähed on ühes reas mõlema lahtri all, „Arve kokku“ ja „Tasutud“ tulevad nähtavale siis, kui midagi on juba makstud.
+- **Nupp ütleb, mis edasi saab:** „tagasi 15,00 € · tasuda jääb 5,90 €“. Enne sai sealt lugeda „jääk jääb tagasi“.
+
+### 4.25 Juhataja PIN (omaniku otsus 31.12)
+
+- **Juhataja PIN-i muudab ainult omanik või juhataja ise.** Teine juhataja, ka kõigi kohtade oma, ei saa seda teha. Tema nimekirjas on nupu asemel selgitus.
+- **Tagasi tööle toob juhataja ainult omanik**, sest tagasitulek annab alati uue PIN-i.
+- **Oma PIN:** kontoris oma nime juures „Minu PIN“. Uus PIN on näha kuni akna sulgemiseni.
+- Kassapidaja, teenindaja ja koka PIN-i annab juhataja nagu enne.
+- **Juhataja rolli annab ja võtab ainult omanik**, ka koha muutmisel. Muidu saaks PIN-i reeglist mööda (roll ära, uus PIN, roll tagasi) või lisada endale teise juhataja. Nime, muid rolle ja kassasid muudab juhataja oma koha inimestel nagu enne.
+- **Kui omanik teeb kassapidajast juhataja,** tuleb talle teha ka uus PIN: vana võib teada see, kes selle andis. Vorm ütleb seda.
+- Juhataja saab teise sama koha juhataja endiselt kohe deaktiveerida (näiteks kadunud telefoni puhul); tagasi toob ta omanik.
+
+### 4.26 Telefonis üks makserida korraga (01.01)
+
+- Toodete vahel seisab all riba summa ja makseviisidega. Kui päris maksenupud on ekraanil, riba kaob: enne olid „Sularaha“ ja „Kaart“ korraga kaks korda ja riba kattis „Osamaksed“ ja „Arve soodustus“.
+- Riba ei kao vajutava sõrme alt: ta ootab, kuni sõrm tõuseb, ja vajutus loeb.

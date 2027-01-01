@@ -212,6 +212,7 @@ def test_ui_has_no_client_side_money_authority():
         "`/api/v1/admin/staff/${s.id}/deactivate`",
         "`/api/v1/admin/staff/${s.id}/return`",  # F124: the same person again, with a PIN the server draws
         "`/api/v1/admin/staff/${s.id}/pin/generate`",  # F124: when the answer with that PIN was lost
+        "`/api/v1/admin/staff/${me.staff_id}/pin/generate`",  # F213: a manager's own PIN
         "`/api/v1/admin/staff/${created.id}/pin/generate`",  # F116: the answer with the PIN was lost, so a new one
         "`/api/v1/admin/staff/${s.id}/credentials`",  # #60: owner gives a manager office access
         # Z report: closes a business day (office, freezes figures; moves no money)

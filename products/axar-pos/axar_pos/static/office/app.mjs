@@ -15,6 +15,7 @@ import { createSearch } from './office-search.mjs';
 import { createLive } from './office-live.mjs';
 import { createOffice, forgetTab } from './office.mjs';
 import { press } from './once.mjs';
+import { createOwnPin } from './own-pin.mjs';
 import { forgetLists } from './lists.mjs';
 import { sayDays, setZone } from '../one/dates.mjs';
 
@@ -150,7 +151,10 @@ const menu = createMenu({ box: $('office-menu'), opener: $('office-menu-open'), 
 
 setUpPrint({ button: $('office-print'), root: $('office-root'), me: () => S.me });
 
+const showWho = createOwnPin({ call: api, el, stateBox, errText: (e) => said(e) || e.message });
+
 function renderLogin(message) {
+  document.getElementById('own-pin')?.close();
   $('office-search-box').hidden = true; searchUi.clear();
   menu.show(false); $('office-print').hidden = true; $('office-logout').hidden = true; $('office-who').hidden = true;
   const root = $('office-root');
@@ -190,7 +194,7 @@ async function signedIn() {
   if (S.person !== person) { if (S.person) { address.clear(); forgetTab(); } forgetPerson(); S.cursor = null; }        // another company counts its changes from another number
   S.person = person;
   $('office-search-box').hidden = false; menu.show(true); $('office-print').hidden = false; $('office-logout').hidden = false;
-  const who = $('office-who'); who.hidden = false; who.textContent = `${data.display_name || data.staff_id || ''} · ${data.tenant_name || data.tenant_id || ''}`;
+  $('office-who').hidden = false; showWho($('office-who'), data, S.mode === 'server');
   $('announcer').textContent = 'Kontori sisselogimine õnnestus';                 // read aloud; who can see sees the office
   if (!address.go()) showArea(S.area);
   startLive();

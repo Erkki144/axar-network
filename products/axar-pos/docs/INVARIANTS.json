@@ -243,7 +243,8 @@
         "F135",
         "F148",
         "F99",
-        "F157"
+        "F157",
+        "F213"
       ],
       "backend": [
         {
@@ -468,6 +469,22 @@
         },
         {
           "node": "tests/test_opening_stock_roles.py::test_local_manager_prepares_and_company_owner_confirms_opening",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_manager_pin_rule.py::test_a_manager_never_gets_the_pin_of_another_manager",
+          "minimum_cases": 3
+        },
+        {
+          "node": "tests/test_manager_pin_rule.py::test_leaving_and_coming_back_is_no_way_round",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_manager_pin_rule.py::test_the_owner_and_the_manager_themself_change_it",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_manager_pin_rule.py::test_only_the_owner_makes_and_unmakes_a_manager",
           "minimum_cases": 1
         }
       ],

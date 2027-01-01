@@ -2784,8 +2784,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/admin/staff")
     def admin_staff(who: Who, s: Db):
         auth.require_admin(who)
-        return [staff_out(x) for x in s.scalars(select(auth.Staff).where(auth.Staff.tenant_id == who.tenant_id)
-                                                 .order_by(auth.Staff.display_name))]
+        return [{**staff_out(x), "may_set_pin": auth.may_set_pin(who, x)}
+                for x in s.scalars(select(auth.Staff).where(auth.Staff.tenant_id == who.tenant_id)
+                                   .order_by(auth.Staff.display_name))]
 
     @app.post("/api/v1/admin/staff", status_code=201)
     def admin_create_staff(body: StaffIn, who: Who, s: Db):
@@ -4899,7 +4900,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/inventory/dish-pictures/{picture_id}/remove")
     def inv_dish_picture_remove(picture_id: str, who: Stockkeeper, s: Db):
         tenant_wide(who)
-        p = dishes.remove_picture(s, who.tenant_id, picture_id)
+        p = dishes.remove_picture(s, who.tenant_id, picture_id, settings.clock())
         changed_by(s, who, "stock.dish_picture_removed", {"card": p.card_id, "picture": picture_id})
         s.commit()
         return {"removed": picture_id}
@@ -4907,7 +4908,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/v1/inventory/dish-pictures/{picture_id}/first")
     def inv_dish_picture_first(picture_id: str, who: Stockkeeper, s: Db):
         tenant_wide(who)
-        dishes.first_picture(s, who.tenant_id, picture_id)
+        dishes.first_picture(s, who.tenant_id, picture_id, settings.clock())
         changed_by(s, who, "stock.dish_picture_first", {"picture": picture_id})
         s.commit()
         return {"first": picture_id}
