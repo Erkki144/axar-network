@@ -122,6 +122,10 @@ def test_every_split_adds_up_to_the_daily_report_the_invoice_log_and_both_csv_fi
     accountant = list(csv.DictReader(io.StringIO(m.get("/api/v1/admin/sales", params={
         "date_from": first, "date_to": last, "format": "csv"}).text.lstrip("\ufeff")), delimiter=";"))
     assert total(accountant) == t["net_cents"]
+    for key in ("sales_cents", "refunds_cents", "net_cents"):                     # the cash taken is the sales and the rounding
+        assert sum(r[key] for r in rep["by_payment"]) - rep["payment_rounding"][key] == t[key], key
+    *ways, all_ = sheet(m, first, last, by="payment")
+    assert total(ways) == total([all_]) == t["net_cents"]
     for by in ("product", "group", "hour", "person", "place", "vat"):
         rows = rep[f"by_{by}"]
         for key in ("sales_cents", "refunds_cents", "net_cents", "sales_vat_cents", "refunds_vat_cents", "net_vat_cents"):
@@ -245,5 +249,6 @@ def test_group_and_other_splits_share_one_report_snapshot(a,monkeypatch):
     assert rep["totals"]["net_cents"]==250
     for by in ("group","product","person","hour","place"):
         assert sum(r["net_cents"] for r in rep[f"by_{by}"])==250,by
+    assert sum(r["net_cents"] for r in rep["by_payment"])-rep["payment_rounding"]["net_cents"]==250
     monkeypatch.setattr(sales_report,"_by_product",original)
     assert report(a.as_role("manager"))["totals"]["net_cents"]==500
