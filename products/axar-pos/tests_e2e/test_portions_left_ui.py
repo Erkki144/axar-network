@@ -71,7 +71,7 @@ def test_the_number_follows_the_basket_the_sale_and_the_delivery(few):
     shot(p, "jaab-telefon")
     no_horizontal_scroll(p)
     pay(p, "20,00")
-    expect(p.locator("#modal")).to_contain_text("Tagasi")
+    expect(p.locator("#change-due")).to_contain_text("Tagasi")          # the paid sale; the window before it says "Tagasi" too
     assert len(sales(p.srv)) == 1
     p.keyboard.press("Escape")
     seen = []

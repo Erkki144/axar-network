@@ -567,3 +567,24 @@ Eeskuju: [Odoo restoran](https://www.odoo.com/documentation/20.0/applications/sa
 - **Kes ei näe:** telefon (seal on süsteemi numbrid) ja hiirega arvuti. Kes sisestab PIN-i ekraanil, saab klahvid ka siis, kui arvuti puuteekraanist ei teata.
 - **Skanner** ei muuda ka siin ühtegi summat.
 - **Piir:** kitsas osamakse aknas tuleb lahtrini „Kliendilt saadud“ kerida.
+
+### 4.21 Makse aken: mis võtta ja mis tagasi anda (31.12)
+
+- **Kõige suuremalt** on „Tasuda“ ja „Tagasi“, kõrvuti ühel tumedal ribal. Enne oli tagastusraha akna kõige väiksem rida.
+- **Osamakse:** tagastus on ka nupul („Võta sularaha 5,00 € · tagasi 15,00 €“), sest pikas aknas võib rida olla keritud.
+- **Kupüürid:** pakutud summa, mis on üks rahatäht, on selle tähe värvi (5, 10, 20, 50, 100, 200 €). 15 € ei ole.
+- **Makse kinnitatud:** tagastus suurelt, linnuke, tellimuse number nagu pilet, tšekk nagu paber. „Järgmine klient“ ei liigu.
+
+### 4.22 Roa pilt müüginupul (31.12)
+
+- **Pilt tuleb retsepti kaardilt:** esimene pilt, mille kontor roale pani, seisab ka kassa nupul. Eraldi sisestada pole midagi. Variant ilma oma pildita saab põhitoote pildi.
+- **Pildita toode** jääb värviliseks nupuks nagu enne. Väikestel nuppudel pilte ei ole: seal loeb, et palju mahub.
+- **Kiri** on tumedal jalusel, mis on täpselt teksti kõrgune. Loetavust mõõdab test päris pikslitelt ka üleni valge foto peal.
+- **Müük ei oota pilti:** nupp on kohe õiges suuruses ja töötab, pilte küsitakse kaks korraga ja ainult nähtavale tulevatele nuppudele.
+- **Avatud kassa** saab uue pildi ise, ilma uuesti laadimata; korv jääb alles. „Otsas“ toote pilt on hall.
+- **Piirang:** kohaliku serveriga (võrguta) kassasse retseptikaarte veel ei saadeta, seal on nupud pildita.
+
+### 4.23 Kiire vajutus makse ees ei lähe kaduma (31.12)
+
+- Letimüügil kirjutab server enne soodustust, kaarti ja osamakseid arve üles. Kui aken suletakse kohe ja vajutatakse teist makseviisi, ootab kassa eelmise kirjutamise ära, näitab seda ja avab siis selle, mida viimasena küsiti.
+- Aken, mis suletakse ootamise ajal, ei avane hiljem ise. Kui summa vahepeal muutus, vaatab kassapidaja selle enne üle.

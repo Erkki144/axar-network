@@ -718,3 +718,45 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 #modal-content>.sum-keys{grid-column:2;grid-row:2/span 40;align-self:start;position:sticky;top:0;margin:0}
 #modal-content .takes-keys{border-color:var(--brand);box-shadow:0 0 0 2px var(--brand)}
 .dialog:has(.sum-keys) input[data-keys]{font-size:22px;font-weight:700}
+
+/* Paying: what to take and what to give back are the two largest things in the window (31.12) */
+.cash-hero,.paid-hero{display:flex;gap:12px;align-items:center;justify-content:space-between;background:var(--night) linear-gradient(120deg,var(--brand),var(--night) 85%);color:var(--white);border-radius:16px;padding:18px 20px;margin:14px 0}
+.cash-hero>div{flex:1 1 0;min-width:0}.cash-hero>div+div{text-align:right}
+.cash-hero small,.paid-change small{display:block;font-size:14px;font-weight:700;color:var(--brand-soft)}
+.cash-hero strong{display:block;font-size:30px;line-height:1.15;letter-spacing:-.03em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cash-hero>div+div strong,.paid-change strong{color:var(--mint)}
+.paid-hero{min-height:112px}
+.paid-change strong{display:block;font-size:50px;line-height:1.1;letter-spacing:-.04em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.paid-tick{flex:none;width:56px;height:56px;border-radius:999px;background:var(--mint);position:relative;animation:paid-in .35s cubic-bezier(.2,1.6,.4,1) both}
+.paid-tick::after{content:"";position:absolute;left:21px;top:13px;width:10px;height:20px;border:solid var(--deep);border-width:0 5px 5px 0;transform:rotate(45deg)}
+@keyframes paid-in{from{transform:scale(.3);opacity:0}}
+.quick-amounts button[data-note]{border-width:1px 1px 1px 6px;border-style:solid;font-weight:800;color:var(--ink)}
+.quick-amounts button[data-note="5"]{background:var(--page);border-color:var(--faint)}
+.quick-amounts button[data-note="10"]{background:var(--rose);border-color:var(--bad-line)}
+.quick-amounts button[data-note="20"]{background:var(--sky);border-color:var(--info-line)}
+.quick-amounts button[data-note="50"]{background:var(--warn-soft);border-color:var(--warn-line)}
+.quick-amounts button[data-note="100"]{background:var(--ok-soft);border-color:var(--ok-line)}
+.quick-amounts button[data-note="200"]{background:var(--sand);border-color:var(--warn-strong)}
+.change-big{background:var(--night);color:var(--brand-soft)}.change-big strong{color:var(--mint)}
+#bill-confirm:has(small){display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;line-height:1.2}#bill-confirm small{font-size:14px;font-weight:600}
+.pay-hero{background:var(--night) linear-gradient(120deg,var(--brand),var(--night) 85%);align-items:center}.pay-hero small,.pay-hero .pay-hero-side{color:var(--brand-soft);letter-spacing:0;font-size:14px}.pay-hero>div:first-child strong,.pay-hero .pay-hero-side strong{color:var(--white)}
+#modal-content:has(>.sum-keys)>:is(.cash-hero,.bill-sums){grid-column:1/-1}
+#modal-content:has(>:is(.cash-hero,.bill-sums))>.sum-keys{grid-row:4/span 40}
+/* The order's number is said aloud: a ticket. The receipt: paper. */
+.kitchen-sent:has(>strong){display:grid;grid-template-columns:auto 1fr;column-gap:16px;align-items:center;border-style:dashed}
+.kitchen-sent>strong{font-size:38px;line-height:1;letter-spacing:-.03em}
+.dialog pre.receipt{width:fit-content;max-width:100%;margin:14px auto 0;padding:18px 16px 22px;border:0;border-radius:0;background:var(--page);color:var(--ink);-webkit-mask:conic-gradient(from -45deg at bottom,transparent,var(--ink) 1deg 89deg,transparent 90deg) 50%/12px 100%;mask:conic-gradient(from -45deg at bottom,transparent,var(--ink) 1deg 89deg,transparent 90deg) 50%/12px 100%}
+@media(max-width:640px){.dialog pre.receipt{padding-inline:8px}.pay-hero .pay-hero-side{text-align:left;display:flex;flex-wrap:wrap;gap:0 16px}}
+.dialog .tender-input{font-size:22px;font-weight:700}
+
+/* A dish with a photo: the picture fills the button, the words stand on its dark foot, just as high as they need. Small buttons stay without. */
+.product-grid:not([data-size=small]) .product[data-picture]{min-height:104px}.product-grid[data-size=large] .product[data-picture]{min-height:136px}
+.product.has-photo{isolation:isolate}.product.has-photo .product-left{z-index:2}
+.tile-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.product-grid[data-size=small] .tile-photo{display:none}
+.product-grid:not([data-size=small]) .product.has-photo{justify-content:flex-end;gap:0;border-color:var(--night);background:var(--night)}
+.product-grid:not([data-size=small]) .product.has-photo>:is(.product-name,.product-price){position:relative;align-self:stretch;color:var(--white);text-align:left}
+.product-grid:not([data-size=small]) .product.has-photo>.product-name{margin:0 -10px;padding:14px 10px 0;background:linear-gradient(transparent,#112c37e6 14px)}
+.product-grid:not([data-size=small]) .product.has-photo>.product-price{margin:0 -10px -7px;padding:2px 10px 7px;border-radius:0 0 12px 12px;background:#112c37e6;color:var(--mint);font-weight:800}
+.product-grid:not([data-size=small]) .product.has-photo.sold-out>.product-price{color:var(--bad-line)}
+.product.has-photo.sold-out .tile-photo{filter:grayscale(1)}

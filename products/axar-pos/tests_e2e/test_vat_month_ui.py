@@ -42,7 +42,7 @@ def test_sales_by_the_rate(page, tmp_path, width):  # noqa: F811
     got.value.save_as(tmp_path / "x.csv")
     assert f"KOKKU;{three[0][:-2]};{three[1][:-2]};11,80;0,00" in (tmp_path / "x.csv").read_text("utf-8-sig")
     p.click("#sales-last-month")
-    today = date.fromisoformat(p.evaluate("new Date().toLocaleDateString('sv')"))
+    today = date.fromisoformat(p.evaluate("new Date().toLocaleDateString('sv', { timeZone: 'Europe/Tallinn' })"))      # the shop's day, not the machine's
     end = today.replace(day=1) - timedelta(days=1)
     expect(p.locator("#sales-to")).to_have_value(end.isoformat())
     expect(p.locator("#sales-from")).to_have_value(end.replace(day=1).isoformat())

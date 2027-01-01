@@ -80,7 +80,7 @@ def test_payment_dialog_keeps_keyboard_and_basket_cannot_change_behind_it(browse
     p.locator("#tender-input").fill("")
     expect(p.locator("#basket-count")).to_have_text("1")
     expect(p.locator("#total")).to_have_text("2,50 €")
-    expect(p.locator("#modal .amount").first).to_have_text("2,50 €")
+    expect(p.locator("#payment-due")).to_have_text("2,50 €")
 
     # Escape cancels the payment and gives focus back to the button that opened it.
     p.keyboard.press("Escape")
