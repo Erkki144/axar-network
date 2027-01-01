@@ -64,6 +64,7 @@
   "test_till_dialog_focus_ui.py": ["kassa", "oigused"],
   "test_till_barcode_ui.py": ["kassa"],
   "test_till_number_keys_ui.py": ["kassa"],
+  "test_manager_pin_ui.py": ["tootajad", "oigused", "kassa"],
   "test_pay_window_ui.py": ["kassa"],
   "test_tile_pictures_ui.py": ["kassa"],
   "test_views_contrast_ui.py": ["kassa", "kontor"],

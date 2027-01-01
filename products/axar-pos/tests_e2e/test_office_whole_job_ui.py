@@ -849,7 +849,7 @@ def once(w, job, fault=None):
     return out
 
 
-SAVES = 149
+SAVES = 150
 PARTS = 5
 
 
@@ -1138,6 +1138,7 @@ def test_a_new_save_is_looked_at_here():
     A setting changed in the product list itself (saved at once, a refused one goes back) is in test_product_card_ui.py.
     PEOPLE (shifts, copy and publish of a week, clock time) has its whole jobs, with a lost answer and a double press,
     in test_people_week_ui.py and test_people_clock_ui.py; what a shift was for has them in test_people_shares_ui.py.
+    A new own PIN (test_manager_pin_ui.py, also with a lost answer) is truly made again by a second press: no PIN is kept.
     """
     from pathlib import Path
 

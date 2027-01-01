@@ -595,3 +595,13 @@ Eeskuju: [Odoo restoran](https://www.odoo.com/documentation/20.0/applications/sa
 - **„Tagasi“** on „Jääk tasuda“ kõrval tumedal ribal, nagu tavalises sularaha aknas.
 - **Väike telefon (360×640) ja „Võrdselt“** mahuvad samuti kerimata. Rahatähed on ühes reas mõlema lahtri all, „Arve kokku“ ja „Tasutud“ tulevad nähtavale siis, kui midagi on juba makstud.
 - **Nupp ütleb, mis edasi saab:** „tagasi 15,00 € · tasuda jääb 5,90 €“. Enne sai sealt lugeda „jääk jääb tagasi“.
+
+### 4.25 Juhataja PIN (omaniku otsus 31.12)
+
+- **Juhataja PIN-i muudab ainult omanik või juhataja ise.** Teine juhataja, ka kõigi kohtade oma, ei saa seda teha. Tema nimekirjas on nupu asemel selgitus.
+- **Tagasi tööle toob juhataja ainult omanik**, sest tagasitulek annab alati uue PIN-i.
+- **Oma PIN:** kontoris oma nime juures „Minu PIN“. Uus PIN on näha kuni akna sulgemiseni.
+- Kassapidaja, teenindaja ja koka PIN-i annab juhataja nagu enne.
+- **Juhataja rolli annab ja võtab ainult omanik**, ka koha muutmisel. Muidu saaks PIN-i reeglist mööda (roll ära, uus PIN, roll tagasi) või lisada endale teise juhataja. Nime, muid rolle ja kassasid muudab juhataja oma koha inimestel nagu enne.
+- **Kui omanik teeb kassapidajast juhataja,** tuleb talle teha ka uus PIN: vana võib teada see, kes selle andis. Vorm ütleb seda.
+- Juhataja saab teise sama koha juhataja endiselt kohe deaktiveerida (näiteks kadunud telefoni puhul); tagasi toob ta omanik.
