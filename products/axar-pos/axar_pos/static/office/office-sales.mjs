@@ -9,7 +9,7 @@ import { formatEuro } from '../one/format.mjs';
 import { saveCsv } from './csv-file.mjs';
 import { silentNote } from './silent-tills.mjs';
 
-const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht'], ['dining', 'Kohapeal või kaasa'], ['discount', 'Soodustused'], ['vat', 'Käibemaks']];
+const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht'], ['dining', 'Kohapeal või kaasa'], ['discount', 'Soodustused'], ['vat', 'Käibemaks'], ['payment', 'Makseviis']];
 
 export function createSalesOffice({ call, el, stateBox, announce, button, field, errText, openProduct, openPerson, canOpenPerson = () => false }) {
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
@@ -103,7 +103,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
         b.setAttribute('aria-pressed', String(on)); b.classList.toggle('active', on);
       }
       holder.replaceChildren(...(key === "group" ? [el("p","muted","Müügihetke rühmatee; tagastus järgib algset müüki. Kassaseadme kirje põhineb selle salvestatud rühmateel. Hilisem tõend võib täiendada rühmajaotust, mitte muuta tšekki ega rahasummat. Puuduvat rühma ei oletata.")] : []),
-        ...(key === 'dining' ? [el('p', 'muted', 'Kaasa on ainult see letimüük, millele kassas nii märgiti. Lauaarved ja kõik muu müük on „Kohapeal“ all.')] : []), ...(key === 'discount' ? discounts(rep.discounts) : key === 'vat' ? vat(rep) : [table(rep, key)]));
+        ...(key === 'dining' ? [el('p', 'muted', 'Kaasa on ainult see letimüük, millele kassas nii märgiti. Lauaarved ja kõik muu müük on „Kohapeal“ all.')] : []), ...(key === 'discount' ? discounts(rep.discounts) : key === 'vat' ? vat(rep) : key === 'payment' ? payments(rep) : [table(rep, key)]));
     };
     for (const [key, label] of SPLITS) {
       const b = button(label, 'category-btn', `sales-by-${key}`, () => show(key));
@@ -142,6 +142,24 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     foot.append(line('td', ['Kokku', formatEuro(t.net_cents - t.net_vat_cents), formatEuro(t.net_vat_cents), formatEuro(t.net_cents)]));
     tb.append(thead, body, foot);
     return [el('p', 'muted', `Ainult müük. Ostude käibemaksu siin ei ole. ${starts ? `Müük enne kella ${String(starts).padStart(2, '0')}.00 kuulub eelmisesse päeva, ka kuu vahetusel. ` : ''}Deklaratsiooni kontrollib raamatupidaja.`), tb];
+  }
+
+  /** By how it was paid: the same sums as in the day closing. The rounding of cash is its own row, so the rows add up to the sales. */
+  function payments(rep) {
+    const t = rep.totals, off = rep.payment_rounding;
+    const tb = el('table', 'report-table'); tb.id = 'sales-table';
+    const line = (tag, cells) => { const tr = el('tr'); cells.forEach((x, i) => { const c = el(i && tag === 'td' ? 'td' : 'th', i ? 'num' : null, x); if (tag === 'th') c.scope = 'col'; else if (!i) c.scope = 'row'; tr.append(c); }); return tr; };
+    const thead = el('thead'), body = el('tbody'), foot = el('tfoot'); thead.append(line('th', ['Makseviis', 'Müüke', 'Summa']));
+    for (const r of rep.by_payment) {
+      const tr = line('td', [r.name, String(r.sale_count), formatEuro(r.net_cents)]); tr.dataset.row = r.method;
+      if (r.refund_count) tr.firstChild.append(el('small', null, `tagastusi ${r.refund_count}, ${formatEuro(r.refunds_cents)}`));
+      if (r.unpaid_cents) tr.firstChild.append(el('small', null, `praegu laekumata ${formatEuro(r.unpaid_cents)}`));
+      body.append(tr);
+    }
+    if (off.net_cents) { const tr = line('td', ['Sularaha ümardus', '', formatEuro(-off.net_cents)]); tr.dataset.row = 'rounding'; body.append(tr); }
+    foot.append(line('td', ['Müük kokku', String(t.sale_count), formatEuro(t.net_cents)]));
+    tb.append(thead, body, foot);
+    return [el('p', 'muted', 'Mitmes osas makstud müük on iga oma makseviisi juures, seepärast võib ridade müükide arv olla suurem kui kokku. Arvega müük on müük ka enne, kui raha on laekunud.'), tb];
   }
 
   /** What was given away: by the discount, then by who gave it. It is not a part of the sales, so the sales are not split by it. */

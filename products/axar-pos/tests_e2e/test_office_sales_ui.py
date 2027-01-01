@@ -217,3 +217,54 @@ def test_guests_and_what_one_spent_say_how_many_tables_were_counted(page, width)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     if SHOTS:
         page.screenshot(path=f"{SHOTS}/sales_guests_{width}.png")
+
+
+def by_payment_on_screen(page):
+    return {r.get_attribute("data-row"): r.locator("td").all_inner_texts() for r in page.locator("#sales-table tbody tr").all()}
+
+
+@pytest.mark.parametrize("width", [1366, 360])
+def test_sales_by_how_they_were_paid_add_up_to_the_sales(page, width, tmp_path):
+    """Two soups 11,80 by card; two soups 11,80 on an invoice; one thing for cash with its cents rounded."""
+    srv = page.srv
+    reg = srv.api("/api/v1/registers")[0]["id"]
+    post(srv, "/api/v1/drawer/open", {"register_id": reg, "opening_float_cents": 5000})
+    items = srv.api("/api/v1/products")
+    soup = next(p for p in items if p["name"].startswith("Päevasupp"))
+    odd = next(p for p in items if p["price_cents"] % 5)
+    quick = post(srv, "/api/v1/sales/cash", {"register_id": reg, "tendered_cents": 50000, "lines": [{"product_id": odd["id"], "quantity": 1}]})
+    for table, method, extra in zip(srv.api("/api/v1/tables"), ("card", "transfer"), ({}, {"customer_name": "OÜ Klient"})):
+        o = post(srv, f"/api/v1/tables/{table['id']}/order", {})
+        r = httpx.put(f"{srv.base}/api/v1/orders/{o['id']}/lines", headers=HEADERS, timeout=10,
+                      json={"version": o["version"], "lines": [{"product_id": soup["id"], "quantity": 2}]})
+        assert r.status_code == 200, r.text
+        post(srv, f"/api/v1/orders/{o['id']}/payments", {"method": method, "register_id": reg, "expected_total_cents": 1180,
+                                                         "amount_cents": 1180, **extra})
+    page.set_viewport_size({"width": width, "height": 800})
+    open_sales(page)
+    page.click("#sales-by-payment")
+    expect(page.locator("#sales-by-payment")).to_have_attribute("aria-pressed", "true")
+    off = quick["cash_due_cents"] - quick["total_cents"]
+    assert off != 0
+    assert by_payment_on_screen(page) == {"cash": ["1", euro(quick["cash_due_cents"])], "card": ["1", "11,80 €"],
+                                          "transfer": ["1", "11,80 €"], "rounding": ["", euro(-off)]}
+    expect(page.locator('#sales-table tr[data-row="transfer"]')).to_contain_text("praegu laekumata 11,80 €")
+    net = euro(2360 + quick["total_cents"])
+    expect(page.locator("#sales-table tfoot td").last).to_have_text(net)
+    expect(page.locator('#sales-totals [data-fig="net"] dd')).to_have_text(net)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert page.evaluate("(e => e.scrollWidth <= e.clientWidth)(document.querySelector('.report-scroll'))")
+    with page.expect_download() as d:
+        page.click("#sales-csv")
+    d.value.save_as(tmp_path / "x.csv")
+    assert d.value.suggested_filename.startswith("myyk-payment-")
+    assert (tmp_path / "x.csv").read_text(encoding="utf-8-sig").splitlines()[-1].endswith(f";{net[:-2]};11,80")
+
+    post(srv, f"/api/v1/sales/{quick['id']}/refunds", {"register_id": reg, "reason": "klient tagastas",
+                                                       "lines": [{"line_no": 1, "quantity": 1}]}, "juhataja", "manager")
+    cash = page.locator('#sales-table tr[data-row="cash"]')                     # by itself; the chosen split stays
+    expect(cash).to_contain_text(f"tagastusi 1, {euro(quick['cash_due_cents'])}", timeout=15000)
+    expect(cash.locator("td").last).to_have_text("0,00 €")
+    expect(page.locator('#sales-table tr[data-row="rounding"]')).to_have_count(0)
+    if SHOTS:
+        page.screenshot(path=f"{SHOTS}/sales_payment_{width}.png")
