@@ -45,7 +45,8 @@ from . import __version__, accounting_month, allergens, auth, authority, availab
 from . import setup as first_run
 from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer, catering_offers, open_bills
 from .config import Settings
-from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
+from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo, verify_pilot_runtime_role
+from .search_text import literal_contains
 from .money import format_eur
 from .models import (Building, DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Product, Refund, Register,
                      Sale, StockCount, Tenant)
@@ -1279,11 +1280,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         raise RuntimeError("refusing to start the pilot profile: " + "; ".join(settings.pilot_problems()))
     admin_engine = make_engine(settings.admin_database_url or settings.database_url, settings.db_pool_timeout_s,
                                settings.local_key)
+    engine = make_engine(settings.database_url, settings.db_pool_timeout_s) if settings.admin_database_url \
+        else admin_engine
+    if settings.profile == "pilot":
+        try:
+            verify_pilot_runtime_role(engine)
+        except Exception:
+            engine.dispose()
+            admin_engine.dispose()
+            raise
     admin_factory: sessionmaker[Session] = init_db(admin_engine)
     if settings.seed_demo_data:
         seed_demo(admin_factory)
-    engine = make_engine(settings.database_url, settings.db_pool_timeout_s) if settings.admin_database_url \
-        else admin_engine
     factory = request_factory(engine)
 
     if settings.demo_identity and settings.secret_key:
@@ -3810,6 +3818,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.put("/api/v1/admin/locations/{location_id}")
     def admin_location_update(location_id: int, body: LocationPatchIn, who: Who, s: Db):
         loc = _admin_location(s, who, location_id)
+        # Two at once take turns, so each logs the name it really replaced (old receipts read it, F144).
+        s.refresh(loc, with_for_update={"key_share": True})
         before = loc.name
         loc.name = body.name.strip()
         _place_audit(s, who, "location.changed", {"location_id": loc.id, "before": before, "after": loc.name})
@@ -5338,9 +5348,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if in_use is not None:
             stmt = stmt.where(inventory.Item.active.is_(in_use))
         if q and q.strip():
-            part = q.strip().lower()
-            stmt = stmt.where(func.lower(inventory.Item.name).contains(part, autoescape=True)
-                              | func.lower(inventory.Item.sku).contains(part, autoescape=True))
+            stmt = stmt.where(literal_contains(s, inventory.Item.name, q)
+                              | literal_contains(s, inventory.Item.sku, q))
         return [{"id": i.id, "sku": i.sku, "name": i.name, "kind": i.kind, "uom": i.uom, "group_id": i.group_id,
                  "active": i.active}
                 for i in s.scalars(stmt.order_by(inventory.Item.name))]

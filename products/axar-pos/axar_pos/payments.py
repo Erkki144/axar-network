@@ -59,6 +59,7 @@ from .models import (
 )
 from .money import format_eur, round_cash
 from .services import Conflict, DomainError, IdempotencyConflict, NotFound
+from .search_text import literal_contains
 
 
 class BillChanged(Conflict):
@@ -1038,7 +1039,7 @@ def invoices_for_line(s: Session, tenant_id: str, line_id: int, text: str = "", 
     left = line_left(t, line_decisions(s, tenant_id, [t.id])[t.id])
     q = select(CustomerInvoice).where(CustomerInvoice.tenant_id == tenant_id, _outstanding() > 0)
     if text := text.strip():
-        by = [CustomerInvoice.customer_name.icontains(text, autoescape=True), CustomerInvoice.reference_no == text]
+        by = [literal_contains(s, CustomerInvoice.customer_name, text), CustomerInvoice.reference_no == text]
         if text.isascii() and text.isdigit() and int(text) < 2 ** 31:
             by.append(CustomerInvoice.invoice_no == int(text))
         q = q.where(or_(*by))

@@ -169,7 +169,8 @@
         "F31",
         "F35",
         "F47",
-        "F48"
+        "F48",
+        "F144"
       ],
       "backend": [
         {
@@ -211,6 +212,18 @@
         {
           "node": "tests/test_till_card_refund.py::test_in_a_closed_shift_it_changes_no_cash_and_no_count",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_place_names.py::test_receipts_printed_again_keep_the_names_of_their_day",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_place_names_closed_day.py::test_a_closed_day_stays_proven_after_new_names",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_place_names_closed_day.py::test_new_names_do_not_hide_changed_money",
+          "minimum_cases": 2
         }
       ],
       "browser": [
@@ -246,7 +259,8 @@
         "F148",
         "F99",
         "F157",
-        "F213"
+        "F213",
+        "F134"
       ],
       "backend": [
         {
@@ -504,6 +518,10 @@
         {
           "node": "tests/test_manager_pin_rule.py::test_only_the_owner_takes_a_manager_out_of_work",
           "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_prime_pilot_guard.py::test_pilot_demo_seed_is_refused_before_any_connection",
+          "minimum_cases": 1
         }
       ],
       "browser": [
@@ -961,7 +979,8 @@
         "F152",
         "F150",
         "F99",
-        "F157"
+        "F157",
+        "F132"
       ],
       "backend": [
         {
@@ -1155,6 +1174,10 @@
         {
           "node": "tests/test_zoo_stock_proof.py::test_main_warehouse_ten_outlets_chain_moves_and_sells_locally",
           "minimum_cases": 4
+        },
+        {
+          "node": "tests/test_prime_literal_search.py::test_product_goods_and_paper_search_is_literal_and_case_insensitive",
+          "minimum_cases": 1
         }
       ],
       "browser": [

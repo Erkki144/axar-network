@@ -433,6 +433,45 @@ def migrate(engine: Engine) -> None:
             raise RuntimeError("supplier invoice link index is inconsistent; review before starting")
 
 
+def verify_pilot_runtime_role(engine: Engine) -> None:
+    """Check actual login/effective role, not the spelling of a connection URL.
+
+    Membership checks are intentionally conservative: a login must not be able
+    to assume a role that owns the database or application objects, or has
+    elevated privileges. Run before migrations/seeding with read-only queries.
+    """
+    refusal = "refusing to start the pilot profile: runtime database role is privileged"
+    with engine.connect() as conn:
+        elevated = conn.scalar(text("""
+            SELECT EXISTS (
+                SELECT 1 FROM pg_roles r
+                WHERE (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb
+                    OR r.rolreplication OR r.rolname IN
+                    ('pg_read_all_data', 'pg_write_all_data', 'pg_read_server_files',
+                     'pg_write_server_files', 'pg_execute_server_program'))
+                AND (pg_has_role(current_user, r.oid, 'MEMBER')
+                     OR pg_has_role(session_user, r.oid, 'MEMBER'))
+            )
+        """))
+        owns_objects = conn.scalar(text("""
+            SELECT EXISTS (
+                SELECT 1 FROM (
+                    SELECT datdba AS owner FROM pg_database WHERE datname=current_database()
+                    UNION
+                    SELECT nspowner FROM pg_namespace
+                    WHERE left(nspname, 3) <> 'pg_' AND nspname <> 'information_schema'
+                    UNION
+                    SELECT c.relowner FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                    WHERE left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema'
+                ) AS owners
+                WHERE pg_has_role(current_user, owner, 'MEMBER')
+                   OR pg_has_role(session_user, owner, 'MEMBER')
+            )
+        """))
+        if elevated or owns_objects:
+            raise RuntimeError(refusal)
+
+
 def init_db(engine: Engine) -> sessionmaker[Session]:
     """Migrate with the ADMIN (owner) engine and seed reference data."""
     migrate(engine)
