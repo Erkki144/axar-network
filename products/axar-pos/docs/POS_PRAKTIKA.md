@@ -617,4 +617,12 @@ Eeskuju: [Odoo restoran](https://www.odoo.com/documentation/20.0/applications/sa
 - **Kus näha:** Müügiaruanded → „Hoone või müügikoht“. Hoone summa on tema kohtade summa, iga koht loetakse üks kord. Sama valik kehtib jaotustele, CSV failile, võrdlusele ja hoiatusele kassa kohta, mis pole ühendust võtnud.
 - **Kes muudab:** omanik või kõigi kohtade juhataja. Ühe koha juhataja näeb hoone koondit ainult siis, kui kõik hoone kohad on tema omad; osa hoonest ei näidata hoone nime all.
 - **Mida teada:** koht on korraga ühes hoones ja seosel ei ole kuupäeva. Kui koht viiakse teise hoonesse, lähevad hoone koondis kaasa ka varasemad päevad. Koha enda müük, tšekid ja Z ei muutu. Muudatus jääb logisse.
-- **Veel puudu (#32):** vabalt valitud kohtade koond, makseviiside jaotus müügiaruandes, hoone filter arvete ja raamatupidaja kuu vaates, seose ajalugu kuupäevadega.
+- **Veel puudu (#32):** vabalt valitud kohtade koond, hoone filter arvete ja raamatupidaja kuu vaates, seose ajalugu kuupäevadega.
+
+### 4.28 Müük makseviiside kaupa (#32, 01.01)
+
+- **Kus:** Müügiaruanded → „Makseviis“, ka CSV failina. Kehtib sama ajavahemik, koht ja hoone mis teistel jaotustel.
+- **Mida näitab:** sularaha, kaart ja arvega müük, tagastused maha arvatud. Summad on samad mis päeva sulgemises (Z).
+- **Sularaha ümardus on eraldi real,** et read annaksid kokku müügi: sularahas võetakse 4,50, aga müük on 4,49.
+- **Mitmes osas makstud müük** on iga oma makseviisi juures, kokku-real üks kord.
+- **„Praegu laekumata“** on see osa arvetest, mida kliendid ei ole tänaseks maksnud, ka siis, kui vaatad vana kuud. Kreeditarve vähendab seda.
