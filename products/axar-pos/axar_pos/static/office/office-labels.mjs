@@ -81,7 +81,7 @@ export function createLabelsOffice({ call, el, stateBox, button, field, errText,
     const pick = (text, id, test) => button(text, 'secondary-btn', id, () => { st.picked = new Set(rows.filter(test).map((x) => x.product_id)); for (const r of lines) r.i.checked = st.picked.has(r.x.product_id); show(); });
     const fresh = rows.filter((x) => x.changed).length;
     const quick = el('div', 'q-actions label-quick'); quick.append(pick(`Uued hinnad (${fresh})`, 'labels-new', (x) => x.changed), pick(`Kõik (${rows.length})`, 'labels-all', () => true), pick('Tühjenda', 'labels-none', () => false));
-    const find = el('input'); find.type = 'search'; find.id = 'labels-find'; find.placeholder = 'otsi toodet või rühma'; find.value = st.q; find.setAttribute('aria-label', 'Otsi toodet');
+    const find = el('input'); find.type = 'search'; find.id = 'labels-find'; find.placeholder = 'otsi toodet või rühma'; find.value = st.q;
     const none = el('p', 'muted', 'Sellist toodet siin ei müüda.');
     const search = () => {
       st.q = find.value; const q = find.value.trim().toLocaleLowerCase('et'); const seen = new Set();
@@ -117,7 +117,7 @@ export function createLabelsOffice({ call, el, stateBox, button, field, errText,
       }
     }
     if (!rows.length) { box.append(set, stateBox('empty', 'Selles müügikohas ei ole sel päeval müügil ühtegi hinnaga toodet.')); return box; }
-    const left = el('section', 'cat-box label-left'); left.append(quick, find, list, none);
+    const left = el('section', 'cat-box label-left'); left.append(quick, field('Otsi', find), list, none);
     const acts = el('div', 'label-acts'); acts.append(print, foodL);
     const right = el('section', 'label-right'); right.append(acts, count, warn, sheet);
     const page = el('div', 'label-page'); page.append(left, right);
