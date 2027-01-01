@@ -1867,6 +1867,27 @@ function renderMiniCart(lines, amounts) {
   $('mini-count').textContent = `${n} ${n === 1 ? 'toode' : 'toodet'}`;
   $('mini-total').textContent = amounts.miniTotal;
 }
+/** On a phone the bar holds the payment while the real buttons are out of sight. When they are seen, it goes: the same
+    two buttons twice, one row over the other, hid what stands under them. */
+function watchPayButtons() {
+  const bar = $('mini-cart'), pay = $('pay-button'), nav = document.querySelector('nav');
+  let watch = null, seen = false;
+  const draw = () => {
+    const held = bar.contains(document.activeElement);
+    bar.classList.toggle('seen', seen);
+    if (seen && held) pay.focus({ preventScroll: true });
+  };
+  const start = () => {
+    watch?.disconnect();
+    if (innerWidth > 640) { seen = false; draw(); return; }
+    const under = Math.max(0, Math.round(innerHeight - nav.getBoundingClientRect().top));
+    watch = new IntersectionObserver((all) => { seen = all.at(-1).intersectionRatio > 0.95; whenReleased(draw); },
+      { rootMargin: `0px 0px -${under}px 0px`, threshold: [0, 0.95, 1] });
+    watch.observe(pay);
+  };
+  addEventListener('resize', start);
+  start();
+}
 
 function renderTotals() {
   const lines = cartLines();
@@ -5489,6 +5510,7 @@ $('dine-here').addEventListener('click', () => setAway(false));
 $('guests-button').addEventListener('click', () => { guestsOpen = guestsOpen ? null : S.order?.id || null; drawGuests(); });
 $('dine-away').addEventListener('click', () => setAway(true));
 $('mini-away').addEventListener('click', () => setAway(!S.away));
+watchPayButtons();
 $('mini-view').addEventListener('click', () => $('checkout-panel').scrollIntoView({ behavior: 'smooth', block: 'start' }));
 $('send-button').addEventListener('click', sendToKitchen);
 $('fire-course-button').addEventListener('click', (e) => sendToKitchen(Number(e.currentTarget.dataset.course)));
