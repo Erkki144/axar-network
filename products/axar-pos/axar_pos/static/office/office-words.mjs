@@ -91,6 +91,7 @@ export const SAID = [
   [/you cannot deactivate yourself/, () => 'Iseennast ei saa deaktiveerida.'],
   [/manager or owner role required/, () => 'Selleks on vaja juhataja või omaniku õigust.'],
   [/managers may administer only their own locations/, () => 'Juhataja saab muuta ainult oma kohti. Ettevõtteülesed muudatused teeb omanik või kõigi kohtade juhataja.'],
+  [/managers may view only their own locations/, () => 'Juhataja näeb ainult oma kohti. Kõiki kohti näeb omanik või kõigi kohtade juhataja.'],
   [/only the owner changes the refund limits/, () => 'Tagastuse piire saab muuta ainult omanik.'],
   [/(?:location|building|register|kitchen|table|device|staff member|invoice|bank line \d+) not found/, () => 'Seda enam ei leitud. Ava vaade uuesti.'],
   [/the bank line was decided meanwhile/, () => 'Keegi lahendas selle pangarea vahepeal. Vajuta „Värskenda“ ja vaata üle.'],
