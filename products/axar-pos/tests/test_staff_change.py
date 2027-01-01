@@ -1,6 +1,7 @@
 """F112: a person's name, roles, places and tills are changed in the office; it stays the same person."""
 
 import json
+import re
 import threading
 from datetime import timedelta
 
@@ -15,6 +16,9 @@ from axar_pos.db import bind_tenant
 from axar_pos.models import Device, PermissionSnapshot, Staff, StaffRole
 
 URL = "/api/v1/admin/staff"
+
+
+ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
 def person(adm, sid):
@@ -51,7 +55,7 @@ def test_a_promotion_and_a_corrected_name_keep_the_pin_and_the_open_session(shop
     assert pin_only(w, shop["dev"], liis["pin"]).status_code == 200
     log = {e["event"]: e["detail_text"] for e in adm.get("/api/v1/admin/auth-events").json()}
     assert log["staff.renamed"] == "kellele: Liis Tamm · endine nimi: Lis"
-    assert log["staff.roles_set"] == "kellele: Liis Tamm · enne: kassapidaja (t-a L1) · rollid: juht (t-a L1)"
+    assert log["staff.roles_set"] == "kellele: Liis Tamm · enne: kassapidaja (t-a L1) · rollid: juhataja (t-a L1)"
 
 
 def test_a_move_to_another_place_ends_the_work_at_the_old_one_at_once(shop, liis):
@@ -259,7 +263,8 @@ def test_a_person_who_left_comes_back_as_the_same_person_with_a_new_pin(shop, li
     assert pin_only(w, shop["dev"], r.json()["pin"]).status_code == 200            # does not kill the PIN just handed over
     log = adm.get("/api/v1/admin/auth-events").json()
     assert [e["detail_text"] for e in log if e["event"] == "staff.return"] == ["kellele: Lis"]
-    assert r.json()["pin"] not in str(log)
+    told = ID.sub("", str([{k: v for k, v in e.items() if k != "at"} for e in log]))  # random ids and the year may hold the same digits
+    assert r.json()["pin"] not in told
 
 
 def test_an_old_office_password_does_not_come_back_with_the_person(shop, world):

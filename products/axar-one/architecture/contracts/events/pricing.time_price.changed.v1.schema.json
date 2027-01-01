@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "axar://events/pricing.time_price.changed/1",
+  "title": "pricing.time_price.changed v1 payload",
+  "description": "A price that holds between two times was approved or ended. Tills re-read their catalog.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["time_price_id", "product_id", "location_id", "active"],
+  "properties": {
+    "time_price_id": {"type": "string", "minLength": 36, "maxLength": 36},
+    "product_id": {"type": "integer", "minimum": 1},
+    "location_id": {"type": ["integer", "null"], "minimum": 1},
+    "active": {"type": "boolean"}
+  }
+}

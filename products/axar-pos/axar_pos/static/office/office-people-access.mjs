@@ -34,7 +34,7 @@ export function createAccessEditor({call,el,stateBox,button,field,errText},staff
       }
       for(const i of Object.values(inputs))i.addEventListener('change',effective);effective();section.append(preview);content.append(section);rows.push({l,inputs,effective});
     }
-    if(!rows.length)content.append(el('p','muted','PEOPLE juhataja õiguste jaoks määra esmalt töötajale sobiv kontoriroll ja asukohad.'));
+    if(!rows.length)content.append(el('p','muted','PEOPLE juhataja õiguste jaoks määra esmalt töötajale sobiv kontoriroll ja kohad.'));
     if(current.editable&&rows.length){
       const presets=el('div','q-actions');for(const [label,vals] of [['Ainult vaatab',['allow','deny','deny','deny','deny']],['Koostab graafikut',['allow','allow','deny','deny','deny']],['Koostab ja avaldab',['allow','allow','allow','deny','deny']],['Tööaja ülevaataja',['allow','deny','deny','allow','deny']],['Tööaja kinnitaja',['allow','deny','deny','deny','allow']]]){
         presets.append(button(label,'secondary-btn',null,()=>{for(const r of rows){keys.forEach((k,i)=>r.inputs[k].value=vals[i]);r.effective();}}));}
@@ -59,7 +59,7 @@ export function createAccessEditor({call,el,stateBox,button,field,errText},staff
     if(current.role_baseline?.length){
       const inherited=el('details');inherited.append(el('summary',null,'Olemasoleva rolli põhiõigused (muud moodulid)'));
       const gates={'catalog.read':'Tooted: lugemine',sale:'Müük','sales.read':'Müügiarved: lugemine',drawer:'Kassasahtel','refund.request':'Tagastuse taotlus',reports:'Aruanded',orders:'Tellimused','kitchen.read':'Köök: vaatamine','kitchen.update':'Köök: muutmine',admin:'Kontor',inventory:'Ladu',receivables:'Nõuded','catalog.write':'Tootekaart: muutmine','pricing.approve':'Hinna kinnitamise alus','ai.review':'AI ettepanekud: ülevaatus'};
-      inherited.append(el('p','muted','Need on senise rolli baastaseme õigused, mitte siin muudetavad õigused. Kassaseadme, ettevõtte, asukoha ja konkreetse tegevuse lisakontrollid jäävad kehtima.'));
+      inherited.append(el('p','muted','Need on senise rolli baastaseme õigused, mitte siin muudetavad õigused. Kassaseadme, ettevõtte, koha ja konkreetse tegevuse lisakontrollid jäävad kehtima.'));
       for(const row of current.role_baseline)inherited.append(el('h3',null,row.name),el('p','muted',row.role_gates.map(k=>gates[k]||k).join(' · ')));
       content.append(inherited);
     }

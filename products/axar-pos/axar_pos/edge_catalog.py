@@ -16,20 +16,21 @@ import hashlib
 import json
 import logging
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Callable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import authority, edge_setup, edge_sync, events, menu_studio
-from .models import (Device, Location, MenuPublication, PosSettings, PriceList, PriceVersion, Product, ProductBarcode, ProductGroup,
+from . import authority, combos, discounts, edge_setup, edge_sync, events, menu_studio, time_prices
+from .models import (Device, Location, MenuPublication, PosSettings, PriceList, PriceVersion, Product, ProductBarcode, ProductExtra, ProductGroup,
                      Register, TaxRate)
 
 log = logging.getLogger("axar.edge_catalog")
 
 EVERY_S = 30.0
 TIMEOUT_S = 30.0
+GOODS_AT_EVERY = timedelta(minutes=5)
 KIND = "catalog/v1"
 
 # (device token, version this till has) -> (HTTP status, JSON); an exception = no answer
@@ -43,7 +44,7 @@ class NotUsable(Exception):
 # ------------------------------------------------------------------- central
 
 
-def answer(s: Session, device: Device, have: str | None, secret_key: str) -> dict:
+def answer(s: Session, device: Device, have: str | None, secret_key: str, now: datetime | None = None) -> dict:
     goods = edge_setup.goods(s, device)
     # One immutable publication for the bound location, never Office drafts.
     # It travels in the same authenticated, device-bound catalogue body.
@@ -54,6 +55,12 @@ def answer(s: Session, device: Device, have: str | None, secret_key: str) -> dic
     text = authority._canonical({"kind": KIND, "device_id": device.id, "goods": goods})
     version = hashlib.sha256(text.encode()).hexdigest()
     if version == have:
+        now = now or datetime.now(timezone.utc)
+        told = max((datetime.fromisoformat(t) for r in goods["prices"] + goods["time_prices"] for t in (r["decided_at"], r.get("ended_at")) if t),
+                   default=None)
+        if (device.goods_at is None or now - device.goods_at >= GOODS_AT_EVERY      # not a write every half minute
+                or (told is not None and device.goods_at < told)):                  # but at once after a new price
+            device.goods_at = now
         return {"device_id": device.id, "version": version, "body": None, "signature": None}
     return {"device_id": device.id, "version": version, "body": text, "signature": authority._sign(secret_key, text)}
 
@@ -197,6 +204,21 @@ def store(s: Session, *, device: Device, goods: dict, now: datetime) -> int:
     s.expire_all()
     s.add_all(ProductBarcode(tenant_id=tid, **b) for b in wanted.values())
     n += len(wanted)
+
+    if "extras" in goods:                                    # an older centre does not speak of them
+        links = {r["id"]: r for r in goods["extras"]}
+        for old in list(s.scalars(select(ProductExtra).where(ProductExtra.tenant_id == tid))):
+            if links.pop(old.id, None) is None:
+                s.delete(old)
+                n += 1
+        s.flush()
+        s.add_all(ProductExtra(tenant_id=tid, **r) for r in links.values())
+        n += len(links)
+
+    n += edge_setup.put_courses(s, tid, goods)
+    n += discounts.take_from_centre(s, tid, goods)
+    n += combos.take_from_centre(s, tid, goods)
+    n += time_prices.take_from_centre(s, tid, goods)
 
     # A decided price never changes, so only new ones are added; prices of a list this place no longer uses do no harm.
     known = set(s.scalars(select(PriceVersion.id).where(PriceVersion.tenant_id == tid)))

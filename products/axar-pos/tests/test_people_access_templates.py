@@ -3,6 +3,7 @@ from test_auth import world,settings,shop  # noqa:F401
 from test_office_places import manager_office
 from test_people_access import configure
 from test_people_punch_store import key,ok
+from conftest import migration_head
 
 A="/api/v1/admin/people"
 T=A+"/access-templates"
@@ -34,5 +35,5 @@ def test_template_apply_is_separate_and_edit_does_not_change_person(world,shop,d
         with pytest.raises(RuntimeError,match="PEOPLE access template evidence"):
             _migrate(database_urls[1],"0094",down=True)
         with w.app.state.admin_engine.connect() as c:
-            assert c.scalar(text("select version_num from alembic_version"))=="0100"
+            assert c.scalar(text("select version_num from alembic_version"))==migration_head()
             assert c.scalar(text("select count(*) from people_access_template_revisions"))==2

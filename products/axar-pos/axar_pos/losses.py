@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from . import services
 from .config import Settings
-from .models import Location, Order, OrderVoid, Refund, RefundLine, Register
+from .models import Location, Order, OrderVoid, Refund, RefundLine, Register, Sale
 
 MAX_DAYS = 92
 
@@ -47,17 +47,18 @@ def losses(s: Session, tenant_id: str, first: date, last: date, settings: Settin
     who = lambda staff: names.get(staff, staff) if staff else None      # noqa: E731
 
     waste = []
-    q = (select(RefundLine, Refund).join(Refund, Refund.id == RefundLine.refund_id)
+    q = (select(RefundLine, Refund, Sale.receipt_no).join(Refund, Refund.id == RefundLine.refund_id)
+         .join(Sale, Sale.id == Refund.original_sale_id)
          .where(RefundLine.tenant_id == tenant_id, Refund.tenant_id == tenant_id, RefundLine.disposition == "waste",
                 Refund.business_date >= first, Refund.business_date <= last)
          .order_by(Refund.business_date, Refund.refund_no, RefundLine.line_no))
-    for ln, rf in s.execute(q):
+    for ln, rf, receipt_no in s.execute(q):
         reg = regs.get(rf.register_id)
         if reg is None or not seen(reg.location_id):
             continue
         waste.append({"business_date": rf.business_date.isoformat(), "refund_no": rf.refund_no,
                       "refund_label": rf.refund_label,
-                      "sale_id": rf.original_sale_id, "sku": ln.sku, "name": ln.name, "quantity": ln.quantity,
+                      "sale_id": rf.original_sale_id, "receipt_no": receipt_no, "sku": ln.sku, "name": ln.name, "quantity": ln.quantity,
                       "gross_cents": ln.gross_cents, "reason": ln.waste_reason or "", "refund_reason": rf.reason,
                       "register": reg.name, "location": places.get(reg.location_id, ""),
                       "cashier": who(rf.cashier_id), "approved_by": who(rf.approved_by)})

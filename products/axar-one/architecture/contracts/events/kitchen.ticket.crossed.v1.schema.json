@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "axar://events/kitchen.ticket.crossed/1",
+  "title": "kitchen.ticket.crossed v1 payload",
+  "description": "The cook marked one item of the ticket made, or took the mark back (orders.cross_off, owner 30.12). Nothing is ready yet: the item that completes the kitchen's part emits kitchen.ticket.ready instead when the whole ticket is done.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ticket_id",
+    "ticket_no",
+    "order_id",
+    "status"
+  ],
+  "properties": {
+    "ticket_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "ticket_no": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "order_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid",
+      "description": "The table bill; null for a counter (express) sale ticket, which belongs to a sale (orders.counter_ticket_in_tx, #68)."
+    },
+    "status": {
+      "enum": [
+        "new",
+        "in_progress"
+      ]
+    }
+  }
+}

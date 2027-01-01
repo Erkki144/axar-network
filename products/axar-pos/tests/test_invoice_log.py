@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import update
 
@@ -206,7 +207,7 @@ def test_csv_keeps_formula_like_labels_literal_and_amounts_numeric():
                 customer_invoices=[dict(invoice_no="=4", reference_no="+5", status="issued")])
     for name in ("\t@nimi", 'Mari; "Kassa"\nÕhtu', "Erkki", None):
         sale["cashier_name"] = name
-        raw = invoice_log_csv({"sales": [sale], "credit_notes": []})
+        raw = invoice_log_csv({"sales": [sale], "credit_notes": []}, ZoneInfo("Europe/Tallinn"))
         header, row = list(csv.reader(io.StringIO(raw), delimiter=";"))
         assert len(row) == len(header) == 19
         assert row[:2] == ["'=1+1", "17"]
@@ -264,7 +265,7 @@ def test_csv_avoids_unused_orm_details_and_preserves_json(a, app, monkeypatch):
             response = m.get("/api/v1/admin/sales", params={**params, "format": "csv", "offset": 1, "limit": 1})
             if cap == 2:
                 assert response.status_code == 200
-                assert response.content == invoice_log.invoice_log_csv(expected).encode()
+                assert response.content == invoice_log.invoice_log_csv(expected, ZoneInfo("Europe/Tallinn")).encode()
                 assert loaded == ["Refund"]
             else:
                 assert response.status_code == 413

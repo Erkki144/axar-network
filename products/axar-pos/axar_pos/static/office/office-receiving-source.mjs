@@ -15,7 +15,9 @@ const binary64=bytes=>{
 };
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
 
-export function sourceReview({call,el,stateBox,button,field,errText}) {
+/** One paper on its way into the program. The panel itself waits while its user looks at another view (a new supplier, a price):
+ *  ``signedIn()`` ends with that person's work here, ``panel.typed()`` what would be lost, ``panel.back()`` reads the lists again on the way back. */
+export function sourceReview({call,el,stateBox,button,field,errText,signedIn=()=>true}) {
   const panel=el('details','ai-detail ai-source-review');panel.id='ai-source-review';
   panel.append(el('summary',null,'Saatelehe foto / PDF · kontrollitud vastuvõtt'));
   const box=el('section','ai-source-body');panel.append(box);
@@ -25,21 +27,22 @@ export function sourceReview({call,el,stateBox,button,field,errText}) {
   archiveSearch.append(el('h4',null,'Leia varasem originaal'));
   const searchNo=el('input');searchNo.id='source-archive-no';searchNo.type='search';searchNo.maxLength=64;
   const found=el('div');found.id='source-archive-results';found.setAttribute('aria-live','polite');
+  const isLive=()=>signedIn()&&!panel.gone;                    // not whether it is on the screen: the panel may stand aside meanwhile
   let lookupSeq=0;
   async function download(row){
     try{
       const data=(await call(BASE+'/sources/'+encodeURIComponent(row.document_id)+'/original',{binary:true})).data;
-      if(!panel.isConnected)return;
+      if(!isLive())return;
       const suffix=({'image/png':'png','image/jpeg':'jpg','application/pdf':'pdf'})[row.media_type]||'bin';
       const url=URL.createObjectURL(data);const link=el('a');link.href=url;link.download='saateleht-originaal.'+suffix;link.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
-    }catch(e){if(panel.isConnected)found.append(stateBox('error',errText(e)));}
+    }catch(e){if(isLive())found.append(stateBox('error',errText(e)));}
   }
   async function lookup(){
     const n=searchNo.value.trim();if(!n){found.replaceChildren(stateBox('warning','Sisesta saatelehe number.'));return;}
     const stamp=++lookupSeq;found.replaceChildren(el('p','muted','Otsin…'));
     try{
       const data=(await call(BASE+'/sources?doc_no='+encodeURIComponent(n))).data;
-      if(!panel.isConnected||stamp!==lookupSeq)return;
+      if(!isLive()||stamp!==lookupSeq)return;
       found.replaceChildren();
       if(!data.rows.length)found.append(el('p','muted','Selle numbriga arhiveeritud originaali ei leitud.'));
       for(const row of data.rows){
@@ -49,7 +52,7 @@ export function sourceReview({call,el,stateBox,button,field,errText}) {
         found.append(card);
       }
       if(data.truncated)found.append(stateBox('warning','Liiga palju vasteid; kontrolli dokumente registris.'));
-    }catch(e){if(panel.isConnected&&stamp===lookupSeq)found.replaceChildren(stateBox('error',errText(e)));}
+    }catch(e){if(isLive()&&stamp===lookupSeq)found.replaceChildren(stateBox('error',errText(e)));}
   }
   searchNo.addEventListener('input',()=>{lookupSeq++;found.replaceChildren();});
   archiveSearch.append(field('Arhiveeritud saatelehe number',searchNo),button('Leia originaal','secondary-btn','source-archive-find',lookup),found);
@@ -98,7 +101,6 @@ export function sourceReview({call,el,stateBox,button,field,errText}) {
   const saveBtn=button('Salvesta originaal ja mustand','primary-btn','source-save',()=>save());
   const confirm=el('input');confirm.type='checkbox';confirm.id='source-confirm';
   const after=el('div');after.id='source-selection';
-  const isLive=()=>panel.isConnected;
   const ready=()=>{ocrRun.disabled=!ocrReady||!hash||!picture.querySelector('canvas')||!!ocrWorker||ocrStarting||locked;ocrCancel.hidden=!ocrWorker&&!ocrStarting;reviewBtn.disabled=!hash||locked;prepareBtn.disabled=!preview||locked;bulkKnown.disabled=!preview||locked;confirm.disabled=!prepared||locked;saveBtn.disabled=!prepared||!confirm.checked||locked;};
   function changed(manual=true){rev++;if(manual)manualRev++;preview=null;prepared=null;confirm.checked=false;after.replaceChildren();for(const r of rows){r.result.textContent='';r.select.replaceChildren(opt('','Otsi ja vali kaup'));r.checked.checked=false;r.remember.checked=false;}ready();}
   function choiceChanged(){rev++;manualRev++;prepared=null;confirm.checked=false;after.replaceChildren();ready();}
@@ -186,7 +188,7 @@ export function sourceReview({call,el,stateBox,button,field,errText}) {
     }catch(e){cancelOcr();ocrStatus.textContent='Kohalik tekstituvastus pole selles brauseris saadaval.';}
   }
   async function loadFile(f){
-    cancelOcr();const stamp=++fileSeq;
+    cancelOcr();const stamp=++fileSeq;panel.stored=false;
     no.value=day.value=net.value=freight.value='';supplier.value='';ocrInput.value=resolution.value='';ocrText=null;initialOcrText=null;ocrType=null;ocrDirty=false;resolutionField.hidden=true;unresolved.replaceChildren();
     rows.splice(0);rowSerial=0;lines.replaceChildren();addRow();changed();file=null;bytes=null;hash=null;media=null;picture.replaceChildren();ready();
     if(!f)return;
@@ -304,6 +306,7 @@ export function sourceReview({call,el,stateBox,button,field,errText}) {
     try{
       const r=(await call(BASE+'/archive',{method:'POST',body:{...prepared,media_type:media,content_b64:binary64(bytes)}})).data;
       if(!isLive())return;
+      panel.stored=true;panel.unseen=!panel.isConnected;
       notify('ok','Originaal salvestatud. Mustand '+r.evidence.draft.doc_no+' · '+r.status+'. Laoseis pole muutunud.');
       after.append(el('p','muted','Edasi: Ladu → Arved → ava see saateleht ja kontrolli tegelikult saabunud kaupa.'));
       searchNo.value=r.evidence.draft.doc_no;void lookup();
@@ -311,14 +314,23 @@ export function sourceReview({call,el,stateBox,button,field,errText}) {
     }catch(e){if(isLive())notify('error',errText(e));}
     finally{if(isLive()){locked=false;controls.disabled=false;ready();}}
   }
+  // What the person gave: nothing typed, or what is stored already, is nothing to lose.
+  panel.typed=()=>panel.stored?'':[...controls.querySelectorAll('input,select,textarea')].filter(x=>x!==confirm&&x!==bulkVat&&x.type!=='search')
+    .map(x=>x.type==='checkbox'?(x.checked?x.id:''):x.value.trim()&&x.id+'='+x.value).filter(Boolean).join('\n');
+  async function lists(){
+    const [sup,wh]=await Promise.all([call('/api/v1/inventory/suppliers'),call('/api/v1/inventory/warehouses')]);
+    if(!isLive())return false;
+    const fill=(select,rows)=>{const was=select.value;select.replaceChildren(select.options[0],...rows);select.value=was;if(select.value!==was){select.value='';changed();}};
+    fill(supplier,sup.data.map(x=>opt(x.id,x.name+' · '+x.code)));
+    fill(warehouse,wh.data.filter(x=>x.can_receive!==false).map(x=>opt(x.id,x.name)));
+    return true;
+  }
+  panel.back=async()=>{panel.unseen=false;if(loaded&&!locked)try{await lists();}catch(e){if(isLive())notify('error',errText(e));}};
   let loaded=false;
   panel.addEventListener('toggle',async()=>{
     if(!panel.open||loaded)return;
     try{
-      const [sup,wh]=await Promise.all([call('/api/v1/inventory/suppliers'),call('/api/v1/inventory/warehouses')]);
-      if(!isLive())return;
-      for(const x of sup.data)supplier.append(opt(x.id,x.name+' · '+x.code));
-      for(const x of wh.data.filter(x=>x.can_receive!==false))warehouse.append(opt(x.id,x.name));
+      if(!await lists())return;
       loaded=true;controls.disabled=false;addRow();ready();
       try{
         const manifest=(await call('/ocr-local/manifest.json')).data;

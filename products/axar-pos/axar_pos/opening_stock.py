@@ -57,6 +57,14 @@ def _unused(s, tenant, wh, now):
         raise Conflict('stock events are pending; finish synchronization before opening stock')
 
 
+def _not_counted(s, tenant, warehouse, as_of, item_ids):
+    """A count says what was on the shelf at its moment; an opening before it would be booked away at once (F156)."""
+    for item_id in item_ids:
+        bal = inventory.StockBalance(tenant_id=tenant, warehouse_id=warehouse, item_id=item_id)
+        if inventory._counted_after(s, bal, as_of) is not None:
+            raise Conflict(f'these goods were counted after the opening moment: {inventory._item(s, tenant, item_id).name}')
+
+
 def _validated(s, tenant, lines):
     if not 1 <= len(lines) <= 1000 or len({x['item_id'] for x in lines}) != len(lines):
         raise inventory.InvalidInventory('each item once; opening stock must contain 1–1000 items')
@@ -93,6 +101,7 @@ def prepare(s, tenant, *, warehouse_id, as_of, source, lines, key, actor, now, a
         return existing, False
     _unused(s, tenant, wh, now)
     proof = _validated(s, tenant, lines)
+    _not_counted(s, tenant, warehouse_id, as_of, [x['item_id'] for x in proof])
     row = StockOpeningIntent(id=str(uuid.uuid4()), tenant_id=tenant, warehouse_id=warehouse_id,
         request_key=key, request_hash=want, as_of=as_of, source=source, lines_json=_canonical(proof),
         total_cents=sum(x['value_cents'] for x in proof), created_by=actor, created_at=now)
@@ -138,6 +147,7 @@ def decide(s, tenant, intent_id, *, action, actor, now, bdate_for, audit):
         if sum(x['value_cents'] for x in proof) != row.total_cents:
             raise Conflict('opening stock document total differs from its stored lines')
         _unused(s, tenant, wh, now)
+        _not_counted(s, tenant, wh.id, row.as_of, [x['item_id'] for x in proof])
         if any(b.qty_micro or b.value_cents or b.last_unit_cost_micro for b in bals.values()):
             raise Conflict('opening stock requires empty balances')
         for i, x in enumerate(proof, 1):

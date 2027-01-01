@@ -12,6 +12,7 @@
     "sku": {"type": "string", "minLength": 1, "maxLength": 64},
     "price_list_id": {"type": ["integer", "null"], "minimum": 1},
     "price_cents": {"type": ["integer", "null"], "minimum": 0, "maximum": 10000000},
+    "follows_base": {"type": "boolean", "description": "A price list only: no price of its own any more, the base price again. price_cents is null then."},
     "valid_from": {"type": "string", "format": "date-time"},
     "proposed_by": {"type": "string", "minLength": 1, "maxLength": 64},
     "approved_by": {"type": "string", "minLength": 1, "maxLength": 64}

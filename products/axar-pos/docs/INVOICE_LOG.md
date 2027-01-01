@@ -47,10 +47,11 @@ Päringu parameetrid:
 | `date_from`, `date_to` | äripäevad (kaasa arvatud); vaikimisi tänane; kuni 366 päeva korraga |
 | `receipt` | trükitud number: numbrid = üldnumber `receipt_no` **või** ülekandearve `invoice_no` **või** viitenumber; tekst = kassaseeria silt `receipt_label` või viitenumber (tõstutundetu). Otsing käib kõigist päevadest, nagu kassa tšekiotsing |
 | `location_id`, `register_id` | müügikoht / kassa; teise koha haldaja saab `403`, tundmatu id `404` |
+| `building_id` | hoone kõik müügikohad koos, nagu müügiaruandes (#32); koos `location_id`-ga loetakse iga koht üks kord. Juhataja, kellel on ainult osa hoonest, saab `403`; tundmatu või teise ettevõtte hoone `404`; tühjal hoonel arveid ei ole |
 | `payment_method` | `cash` / `card` / `mixed` / `transfer` |
 | `status` | `paid` (kehtiv) / `partially_refunded` / `refunded` |
 | `limit` (1–500, vaikimisi 200), `offset` | lehitsemine; `totals` ja `total` katavad alati kogu filtri |
-| `format=csv` | perioodi arved ja kreeditarved semikooloniga CSV-na, iga dokument omal real, kreeditarve miinusega (F76; UTF-8 BOM, kuni 10 000 arvet ja sama palju kreeditarveid, piiri ületamisel HTTP 413 ja faili ei väljastata) raamatupidajale |
+| `format=csv` | perioodi arved ja kreeditarved semikooloniga CSV-na, iga dokument omal real, kreeditarve miinusega (F76; UTF-8 BOM, kuni 10 000 arvet ja sama palju kreeditarveid, piiri ületamisel HTTP 413 ja faili ei väljastata) raamatupidajale; kui valitud koha või kassa seade ei ole pärast perioodi lõppu ühendust võtnud, lõpeb faili nimi `-poolik` (F211) |
 
 Vastus sisaldab iga arve kohta: mõlemad numbrid ja sildi, aja ja äripäeva, koha ja kassa,
 kassapidaja nime, makseviisi, neto/KM/kokku summad, oleku, kreeditarved (number, aeg, summa,
@@ -80,6 +81,8 @@ migratsiooni, raha-, KM- ega numbriloogika muudatust ei ole.
   tšekikoopia (`receipt.txt`).
 - **Asukohaga seotud kassafilter:** valitud müügikoha puhul näidatakse ainult selle koha kassasid. Kui
   varem valitud kassa ei kuulu uude kohta, tühistatakse kassafilter. „Tühjenda filtrid“ taastab tänase päeva.
+- **Hoone (#32):** kui kohtadele on hoone määratud, saab valida hoone kõik kohad koos. Kassafiltris on siis ainult
+  selle hoone kassad. Kui hoone on vahepeal tühjaks jäänud, näitab vaade jälle kõiki müügikohti.
 - **Ühenduse viga:** säilivad valitud filtrid ja kuvatakse „Proovi uuesti“. Vana kokkuvõtet ei esitata
   eduka vastusena ning CSV on kuni eduka päringuni peidetud. Hilinenud, enam mitteaktiivse vaate vastus
   ei tohi uuema vaate andmeid asendada.

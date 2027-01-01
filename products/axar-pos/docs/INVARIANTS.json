@@ -228,6 +228,7 @@
       "id": "I04",
       "rule": "Authorisation and data isolation apply to every tenant, device and location, including offline review.",
       "failure_catalog_ids": [
+        "F197",
         "F12",
         "F15",
         "F20",
@@ -239,10 +240,13 @@
         "F51",
         "F64",
         "F111",
+        "F193",
+        "F194",
         "F135",
         "F148",
         "F99",
-        "F157"
+        "F157",
+        "F213"
       ],
       "backend": [
         {
@@ -280,6 +284,18 @@
         {
           "node": "tests/test_edge_login.py::test_deactivation_ends_the_open_session_and_the_offline_pin",
           "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_new_pin_ends_session.py::test_new_pin_ends_every_till_opened_with_the_old_one_at_once",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_new_pin_ends_session.py::test_the_tills_own_session_ends_at_the_next_contact",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_new_pin_ends_session.py::test_somebody_who_left_and_came_back_does_not_find_the_old_till_open",
+          "minimum_cases": 1
         },
         {
           "node": "tests/test_edge_login.py::test_online_rejected_guesses_count_toward_offline_device_lock",
@@ -359,6 +375,18 @@
         },
         {
           "node": "tests/test_correct_draft_permissions.py::test_last_price_source_respects_document_scope",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_pin_guess_budget.py::test_ones_own_pin_does_not_buy_more_guesses",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_pin_guess_budget.py::test_a_yes_from_the_centre_does_not_reopen_guessing_on_the_till",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_pin_guess_budget.py::test_the_hundredth_wrong_pin_still_locks_and_is_still_written_down",
           "minimum_cases": 1
         },
         {
@@ -456,9 +484,33 @@
         {
           "node": "tests/test_opening_stock_roles.py::test_local_manager_prepares_and_company_owner_confirms_opening",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_manager_pin_rule.py::test_a_manager_never_gets_the_pin_of_another_manager",
+          "minimum_cases": 3
+        },
+        {
+          "node": "tests/test_manager_pin_rule.py::test_leaving_and_coming_back_is_no_way_round",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_manager_pin_rule.py::test_the_owner_and_the_manager_themself_change_it",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_manager_pin_rule.py::test_only_the_owner_makes_and_unmakes_a_manager",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_manager_pin_rule.py::test_only_the_owner_takes_a_manager_out_of_work",
+          "minimum_cases": 2
         }
       ],
       "browser": [
+        {
+          "node": "tests_e2e/test_server_auth.py::test_a_new_pin_locks_the_till_that_the_old_one_opened",
+          "minimum_cases": 1
+        },
         {
           "node": "tests_e2e/test_offline_banner.py::test_a_person_without_permission_is_told_so_and_the_basket_stays",
           "minimum_cases": 1
@@ -1197,7 +1249,8 @@
         "F170",
         "F179",
         "F180",
-        "F181"
+        "F181",
+        "F182"
       ],
       "backend": [
         {
@@ -1481,6 +1534,22 @@
           "minimum_cases": 1
         },
         {
+          "node": "tests/test_catering_menus.py::test_a_menu_is_saved_once_changed_as_a_new_version_and_put_away",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_menus.py::test_two_people_change_a_menu_at_once_one_is_refused",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_menus.py::test_a_menu_refuses_unknown_goods_courses_and_other_companies",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_menus.py::test_the_client_offer_adds_up_and_tells_nothing_of_our_costs",
+          "minimum_cases": 1
+        },
+        {
           "node": "tests/test_catering_draft_scope.py::test_catering_location_manager_sees_only_own_draft",
           "minimum_cases": 1
         }
@@ -1579,7 +1648,19 @@
           "minimum_cases": 1
         },
         {
+          "node": "tests_e2e/test_office_menu_ui.py::test_at_the_side_of_a_computer",
+          "minimum_cases": 3
+        },
+        {
+          "node": "tests_e2e/test_office_menu_ui.py::test_over_the_page_on_a_phone_and_a_tablet",
+          "minimum_cases": 2
+        },
+        {
           "node": "tests_e2e/test_catering_drafts_ui.py::test_catering_save_lost_response_reopen_and_revise",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catering_drafts_ui.py::test_catering_history_keeps_current_editor_and_original_snapshots",
           "minimum_cases": 1
         }
       ]
@@ -1684,6 +1765,242 @@
         {
           "node": "tests_e2e/test_safe_registers_ui.py::test_safe_committed_write_failed_refresh_retains_other_input",
           "minimum_cases": 4
+        }
+      ]
+    },
+    {
+      "id": "I12",
+      "rule": "A paid extra belongs to its dish's bill line and moves, splits, merges, voids and reaches the kitchen with it; when priced or sold it is a line of its own right after the dish with the dish's quantity and discount and the price it had when added. Only an extra the office offers with that product is sold, never alone, and a till without the centre records the same.",
+      "failure_catalog_ids": [
+        "F28",
+        "F49",
+        "F62",
+        "F66"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_extras.py::test_a_counter_sale_has_its_extras_as_lines_and_the_kitchen_under_the_dish",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_extras.py::test_what_is_not_offered_is_refused_and_an_extra_is_not_sold_alone",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_extras.py::test_a_bill_keeps_a_plain_one_and_one_with_extras_apart",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_extras.py::test_extras_go_with_the_dish_to_another_table_and_back",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_extras.py::test_a_till_without_the_centre_sells_extras_and_the_centre_records_the_same",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_extras.py::test_a_till_s_entry_can_not_tie_an_extra_to_anything",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_extras_ui.py::test_a_counter_sale_with_extras_from_the_tap_to_the_cook_and_back",
+          "minimum_cases": 2
+        },
+        {
+          "node": "tests_e2e/test_extras_ui.py::test_a_table_bill_with_extras_split_sent_and_sold_out",
+          "minimum_cases": 1
+        }
+      ]
+    },
+    {
+      "id": "I13",
+      "rule": "A catering offer names exact saved event versions; a later change of the event never changes a saved offer, an accepted offer changes only as a new version with a reason, and the client's sheet holds no cost, margin or stock.",
+      "failure_catalog_ids": [
+        "F116",
+        "F119"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_catering_offers.py::test_the_sums_of_the_reference_event",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_offers.py::test_what_was_accepted_stays_and_a_change_needs_a_reason_and_a_new_yes",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_catering_offers.py::test_the_same_press_makes_one_offer_and_two_people_do_not_overwrite",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_catering_offer_ui.py::test_an_offer_of_two_options_is_accepted_changed_and_cooked",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_catering_offer_ui.py::test_a_changed_event_says_so_on_its_offer",
+          "minimum_cases": 1
+        }
+      ]
+    },
+    {
+      "id": "I14",
+      "rule": "A price by the hour is an approved price: the till, the quote, the sale and the check agree to the minute; a table keeps the price of its order; money is never taken for the sum of another hour; no second discount and no two such prices at once.",
+      "failure_catalog_ids": [
+        "F196"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_time_prices.py::test_the_till_the_quote_and_the_sale_agree_to_the_minute",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_time_prices.py::test_a_table_pays_the_price_of_the_moment_it_ordered",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_time_prices.py::test_an_older_sum_takes_no_money_at_the_counter",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_time_prices.py::test_a_refusal_leaves_nothing_and_a_repeat_gets_its_payment",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_time_prices.py::test_a_time_price_takes_no_other_discount",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_time_prices.py::test_two_people_at_once_and_one_wins",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_time_prices_till.py::test_the_price_begins_and_ends_without_the_centre",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_place_manager_prices.py::test_time_prices_follow_the_same_rights",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_time_prices_ui.py::test_an_old_sum_on_the_screen_takes_no_money",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_time_prices_ui.py::test_the_till_changes_the_price_itself_at_the_minute",
+          "minimum_cases": 1
+        }
+      ]
+    },
+    {
+      "id": "I15",
+      "rule": "What a shift was for divides its approved paid time and cost and adds none: the parts never exceed the shift, the carriers add up to the day's result to the cent, an event's result takes the same sums, and a missing pay rate is unknown, never zero. Its other costs are written once with a source, are taken back by a row of their own, and a kind nobody wrote is unknown, never zero. Its goods leave the stock once, at average cost, as neither a sale nor a loss; what comes back returns the very cost it took, and goods without a known price leave the cost unknown.",
+      "failure_catalog_ids": [
+        "F205"
+      ],
+      "backend": [
+        {
+          "node": "tests/test_people_work_shares.py::test_the_owners_eight_hours",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_work_shares.py::test_the_days_result_is_the_same_before_and_after",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_result.py::test_plan_stays_and_the_work_done_is_counted_once",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_result.py::test_a_half_cent_of_the_day_goes_where_the_costs_view_puts_it",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_result.py::test_a_missing_rate_and_a_shift_corrected_afterwards_are_said",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_costs.py::test_the_actual_result_takes_the_written_costs_and_the_work_once",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_costs.py::test_a_second_press_writes_nothing_and_the_same_cost_again_is_asked_about",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_costs.py::test_a_mistake_is_taken_back_and_both_stay",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_auth.py::test_only_who_runs_the_place_writes_an_events_costs",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_auth.py::test_an_events_work_shows_its_cost_to_the_owner_alone",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_goods.py::test_nothing_leaves_until_somebody_takes_it_and_then_once",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_goods.py::test_the_second_person_is_told_what_the_first_did",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_goods.py::test_what_is_left_comes_back_at_the_cost_it_left_with",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_goods.py::test_a_price_nobody_knows_is_not_nothing_and_a_pinch_is",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_goods.py::test_the_place_pays_for_it_once_and_not_as_a_loss",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_goods.py::test_goods_work_and_bills_give_the_result_once",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_event_goods.py::test_reconciliation_sees_a_row_that_does_not_match_its_goods",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_people_auth.py::test_only_who_runs_the_place_takes_goods_for_an_event",
+          "minimum_cases": 1
+        }
+      ],
+      "browser": [
+        {
+          "node": "tests_e2e/test_people_shares_ui.py::test_a_lost_answer_a_wrong_field_and_unsaved_work",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_event_result_ui.py::test_an_event_without_hours_leads_to_the_day_and_one_ahead_is_silent",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_event_result_ui.py::test_a_failed_answer_can_be_asked_again_and_no_right_hides_it",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_event_result_ui.py::test_a_lost_answer_a_double_press_and_the_same_bill_twice",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_event_goods_ui.py::test_a_lost_answer_takes_once_and_a_colleague_is_seen",
+          "minimum_cases": 1
+        },
+        {
+          "node": "tests_e2e/test_event_goods_ui.py::test_two_people_with_the_same_plan_open_take_it_once",
+          "minimum_cases": 1
         }
       ]
     }

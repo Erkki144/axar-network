@@ -12,8 +12,10 @@ Separate lifecycles — never "sale == payment":
 - Customer invoice: issued -> partially_paid -> paid (bank matching).
 
 Money rules:
-- Integer cents. Cash rounding (5 c) applies ONLY to the cash part that
-  settles the final remainder; change comes only from cash tendered.
+- Integer cents. A part in cash is any amount, to the cent (owner 30.12).
+  Cash rounding (5 c) applies ONLY to the cash that settles the final
+  remainder, and to the bill's cash as a whole: parts never add up to more
+  than one rounding. Change comes only from cash tendered.
 - Every operation locks the bill row first (then the drawer), so parallel
   devices serialize; ``expected_total_cents`` from the client protects
   against paying a bill that changed (409 ``bill_changed``).
@@ -33,10 +35,11 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import case, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from . import events, services
 from .config import Settings
@@ -46,6 +49,7 @@ from .models import (
     CustomerInvoice,
     DiningTable,
     DrawerSession,
+    Location,
     Order,
     OrderLine,
     Payment,
@@ -53,7 +57,7 @@ from .models import (
     Register,
     Sale,
 )
-from .money import round_cash
+from .money import format_eur, round_cash
 from .services import Conflict, DomainError, IdempotencyConflict, NotFound
 
 
@@ -97,7 +101,7 @@ class BillState:
 
 
 def _lines(order: Order) -> list[services.LineRequest]:
-    return [services.line_request(ln) for ln in order.lines]
+    return services.with_extras([services.line_request(ln) for ln in order.lines])
 
 
 def bill_state(s: Session, tenant_id: str, order: Order, now: datetime, settings: Settings) -> BillState:
@@ -118,8 +122,26 @@ def bill_state(s: Session, tenant_id: str, order: Order, now: datetime, settings
     return BillState(total, captured, pend_tr, reserved, total - captured - pend_tr - reserved, rounding, pays)
 
 
+def last_cash(st: BillState, step: int) -> int:
+    """What the client hands over when the remainder is settled in cash: all the bill's cash rounded, less what is in."""
+    before = sum(p.amount_cents for p in st.payments if p.method == "cash" and p.status == "captured")
+    return max(0, round_cash(before + st.remaining, step) - before)
+
+
+def each_owes(order: Order, st: BillState) -> int | None:
+    """What each guest pays when the whole bill is shared evenly, up to a whole cent; None when nobody counted, something
+    is paid or somebody already has a bill of their own. For the eye: nothing is charged by it."""
+    from . import orders
+    s, n = object_session(order), order.guests
+    if order.part_of is not None or not n or n < 2 or st.total <= 0 or st.remaining != st.total:
+        return None
+    if len(orders.bills_at(s, order.tenant_id, [order.table_id]).get(order.table_id, [])) > 1 or orders.somebody_left(s, order):
+        return None
+    return -(-st.total // n)
+
+
 def bill_out(order: Order, st: BillState) -> dict:
-    return {"order_id": order.id, "status": order.status, "version": order.version, "sale_id": order.sale_id,
+    return {"guests": order.guests, "each_cents": each_owes(order, st), "order_id": order.id, "status": order.status, "version": order.version, "sale_id": order.sale_id,
             "total_cents": st.total, "paid_cents": st.captured, "pending_transfer_cents": st.pending_transfer,
             "in_flight_cents": st.reserved, "remaining_cents": st.remaining,
             "cash_rounding_cents": st.rounding,
@@ -129,15 +151,49 @@ def bill_out(order: Order, st: BillState) -> dict:
                          for p in st.payments]}
 
 
+def render_bill_text(s: Session, settings: Settings, order: Order, tenant_name: str, now: datetime) -> str:
+    """The bill the guest sees before paying: the same goods and sums the sale would have now, never a receipt."""
+    if order.sale_id is not None or order.status not in OPEN_STATES:
+        raise BillClosed(f"bill is {order.status}")
+    if not order.lines:
+        raise InvalidPayment("the bill is empty")
+    width = 40
+    lines = services._price_lines(s, order.tenant_id, _lines(order), services.business_date_for(now, settings), None,
+                                  location_id=order.location_id, at=now)
+    st = bill_state(s, order.tenant_id, order, now, settings)
+    place = s.get(Location, order.location_id)
+
+    def row(label: str, cents: int) -> str:
+        return f"{label}{format_eur(cents):>{width - len(label)}}"
+    out = [tenant_name.center(width), "ARVE ENNE MAKSMIST – EI OLE TŠEKK".center(width), "-" * width,
+           f"{place.name} · {order.table.name}"[:width], f"Aeg {now.astimezone(ZoneInfo(settings.business_timezone)):%d.%m.%Y %H:%M}",
+           "-" * width, *services.goods_rows(lines, width), "-" * width, row("KOKKU", st.total), *services._vat_rows(lines, row)]
+    if st.captured or st.pending_transfer:
+        out.append(row("Tasutud", st.captured + st.pending_transfer))
+    if st.reserved:
+        out.append(row("Kaardimakse ootab vastust", st.reserved))
+    if st.remaining != st.total:
+        out.append(row("Jääk", st.remaining))
+    due = last_cash(st, settings.cash_rounding_step_cents)
+    if due != st.remaining and not st.reserved:
+        out.append(row("Sularahas", due))
+    each = each_owes(order, st)
+    if each is not None:
+        out.append(row(f"{order.guests} külalist, igaüks", each))
+    return "\n".join(out)
+
+
 # ------------------------------------------------------------------ helpers
 
 
 def _lock_bill(s: Session, tenant_id: str, order_id: str) -> Order:
-    """Bill row FIRST (lock order: bill -> drawer -> counters)."""
-    o = s.scalar(select(Order).where(Order.id == order_id, Order.tenant_id == tenant_id).with_for_update()
+    """Bill row FIRST (lock order: bill -> its parts at the table -> drawer -> counters)."""
+    o = s.scalar(select(Order).where(Order.id == order_id, Order.tenant_id == tenant_id).with_for_update(key_share=True)
                  .execution_options(populate_existing=True))
     if o is None:
         raise NotFound("bill not found")
+    from . import orders
+    orders.lock_parts(s, tenant_id, o.id)
     return o
 
 
@@ -202,6 +258,8 @@ def _common(s: Session, tenant_id: str, order_id: str, expected_total_cents: int
         raise BillClosed(f"bill is {order.status}")
     if not order.lines:
         raise InvalidPayment("the bill is empty")
+    from . import orders
+    orders.require_prices_of_now(s, tenant_id, order, now)
     st = bill_state(s, tenant_id, order, now, settings)
     if st.total != expected_total_cents:
         raise BillChanged(f"the bill changed on another device (total now {st.total})")
@@ -247,12 +305,7 @@ def pay_cash(s: Session, *, tenant_id: str, order_id: str, register_id: int, exp
     if again is not None:
         return again, True
     final = amount_cents == st.remaining and st.reserved == 0
-    if final:
-        due = round_cash(amount_cents, settings.cash_rounding_step_cents)
-    else:
-        if amount_cents % settings.cash_rounding_step_cents:
-            raise InvalidPayment("a partial cash amount must be a multiple of 5 cents")
-        due = amount_cents
+    due = last_cash(st, settings.cash_rounding_step_cents) if final else amount_cents
     if tendered_cents < due:
         raise services.InsufficientTender(f"tendered {tendered_cents} < due {due}")
     drawer = _open_drawer(s, tenant_id, register_id)
@@ -528,6 +581,10 @@ def _after_change(s: Session, tenant_id: str, order: Order, now: datetime, setti
                              "version": order.version, **({"sale_id": order.sale_id} if order.sale_id else {})},
                     aggregate_type="order", aggregate_id=order.id, aggregate_version=order.version, now=now,
                     location_id=order.location_id)
+        if issued:
+            from . import orders
+            s.flush()
+            orders.hand_over(s, tenant_id, order.id, now)
 
 
 def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, register_id: int, actor: str,
@@ -545,12 +602,8 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
                                   prices_before=prices_before)
     from . import reporting_groups
     reporting_groups.attach(s, tenant_id, lines, reporting_group_paths)
-    # F62: lines sold at an earlier price than today's; the centre proves each one from its own prices.
-    from . import catalog
-    held = [[ln.line_no, rq.held_price_cents, rq.priced_at.isoformat()] for ln, rq in zip(lines, _lines(order))
-            if rq.held_price_cents is not None and rq.unit_price_cents is None and rq.priced_at is not None
-            and catalog.resolve(s, tenant_id, s.get(Product, ln.product_id), order.location_id, made_at,
-                                before=prices_before)[0] != rq.held_price_cents]
+    described = bill_entry(s, settings, order, lines, [p for p in st.payments if p.status in ("captured", "pending")],
+                           made_at, prices_before)
     total = sum(x.gross_cents for x in lines)
     if total != st.total:
         raise BillChanged("prices changed while settling; reload the bill")
@@ -577,6 +630,7 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
     sale = Sale(id=sale_id, tenant_id=tenant_id, receipt_no=receipt_no, register_id=register_id,
                 register_receipt_no=register_receipt_no, receipt_label=receipt_label,
                 stock_warehouse_id=stock_wh,  # #69
+                away=order.away,
                 drawer_session_id=drawer.id, cashier_id=actor, idempotency_key=key or f"bill:{order.id}", device_id=device_id,
                 request_hash=_hash({"bill": order.id}), correlation_id=str(uuid.uuid4()), created_at=made_at,
                 business_date=bdate, payment_method=tenders[0] if len(tenders) == 1 else "mixed",
@@ -593,19 +647,13 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
     # sync. The centre records it from ``payments`` (``record_till_bill``).
     journal.record(s, settings, tenant_id=tenant_id, register_id=register_id, entry_type="sale",
                    entity_id=sale_id, summary=journal.sale_summary(sale, lines), now=now,
-                   payload={"kind": "bill", "register_code": services.get_register(s, tenant_id, register_id).code,
-                            "cashier_id": actor, "order_id": order.id, "local_time": now.isoformat(),
+                   payload={**described, "register_code": services.get_register(s, tenant_id, register_id).code,
+                            "cashier_id": actor, "local_time": now.isoformat(),
                             "lines": [[ln.sku, ln.quantity] + ([rq.unit_price_cents] if rq.unit_price_cents is not None
                                                               else []) for ln, rq in zip(lines, _lines(order))],
-                            **stock_modes, **({"held": held} if held else {}),
+                            **stock_modes, **services.extra_lines(lines),
+                            **({"away": True} if order.away else {}),
                             "reporting_group_paths": reporting_groups.wire(lines),
-                            "tenders": [[p.method, p.amount_cents] for p in st.payments
-                                        if p.status in ("captured", "pending")],
-                            "table": {"kind": order.table.kind, "code": order.table.code, "name": order.table.name},
-                            "payments": [_till_payment(s, settings, p) for p in st.payments
-                                         if p.status in ("captured", "pending")],
-                            **({"discounts": [_till_discount(ln, ol) for ln, ol in zip(lines, order.lines) if ln.discount_pct]}
-                               if any(ln.discount_pct for ln in lines) else {}),
                             "expect": {"total_cents": total, "cash_due_cents": sale.cash_due_cents,
                                        "register_receipt_no": register_receipt_no,
                                        "receipt_label": receipt_label}})
@@ -636,6 +684,30 @@ def _issue_sale(s: Session, tenant_id: str, order: Order, st: BillState, registe
 # ------------------------------------------------------- a bill settled on a till
 
 
+def bill_entry(s: Session, settings: Settings, order: Order, lines: list, paid: list[Payment], made_at: datetime,
+               prices_before: datetime | None = None) -> dict:
+    """What a journal entry says of a bill beside its goods, however it was paid: the table, the tenders, the prices
+    held from before a change and every discount with the people behind it. The centre records the bill from this."""
+    from . import catalog
+
+    # F62: lines sold at an earlier price than today's; the centre proves each one from its own prices.
+    held = [[ln.line_no, rq.held_price_cents, rq.priced_at.isoformat()] for ln, rq in zip(lines, _lines(order))
+            if rq.held_price_cents is not None and rq.unit_price_cents is None and rq.priced_at is not None
+            and catalog.resolve(s, order.tenant_id, s.get(Product, ln.product_id), order.location_id, made_at,
+                                before=prices_before)[0] != rq.held_price_cents]
+    # The bill's own line each receipt line comes from: a dish and its extras come from one.
+    on_bill: list[OrderLine] = []
+    dishes = iter(order.lines)
+    for ln in lines:
+        on_bill.append(on_bill[-1] if ln.extra_of else next(dishes))
+    off = [_till_discount(ln, ol) for ln, ol in zip(lines, on_bill, strict=True) if ln.discount_pct]
+    return {"kind": "bill", "order_id": order.id,
+            "table": {"kind": order.table.kind, "code": order.table.code, "name": order.table.name},
+            "tenders": [[p.method, p.amount_cents] for p in paid],
+            "payments": [_till_payment(s, settings, p) for p in paid],
+            **({"held": held} if held else {}), **({"discounts": off} if off else {})}
+
+
 def _till_payment(s: Session, settings: Settings, p: Payment) -> dict:
     """EDGE: one settling tender as the centre needs it. ``shift`` is the journal entry that
     opened the drawer the cash went into: a bill may be paid over two shifts."""
@@ -652,7 +724,7 @@ def _till_payment(s: Session, settings: Settings, p: Payment) -> dict:
 def _till_discount(ln, ol: OrderLine) -> dict:
     """EDGE: one discounted line as the centre needs it: how much, why, who gave it and who approved it."""
     return {"line_no": ln.line_no, "pct": ln.discount_pct, "discount_cents": ln.discount_cents, "reason": ln.discount_reason,
-            "text": ol.discount_text, "by": ol.discount_by, "approved_by": ol.discount_approved_by}
+            "text": ol.discount_text, **({"name": ln.discount_name} if ln.discount_name else {}), "by": ol.discount_by, "approved_by": ol.discount_approved_by}
 
 
 @dataclass
@@ -663,6 +735,7 @@ class TillDiscount:
     text: str | None
     by: str
     approved_by: str | None
+    name: str | None = None         # OFFICE's named discount, as the till knew it
 
 
 @dataclass
@@ -704,7 +777,7 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
                      closed_shift_id: int | None, before_commit, printed_receipt=None,
                      discounts: dict[int, TillDiscount] | None = None,       # by line number, from 1: a product may be on two lines
                      prices_before: datetime | None = None, actor_device_id: str | None = None,
-                     reporting_group_paths: list[str | None] | None = None) -> tuple[Sale, bool]:
+                     reporting_group_paths: list[str | None] | None = None, away: bool = False) -> tuple[Sale, bool]:
     """CENTRAL (only ``sync``): a bill that a till already settled in cash and / or by card, recorded
     as one closed bill with its tenders and its receipt, in one transaction. Nothing is asked from a
     terminal. Each cash tender goes into the shift that took it; the receipt into ``closed_shift_id``
@@ -717,15 +790,25 @@ def record_till_bill(s: Session, *, tenant_id: str, register: Register, order_id
 
     def given(line_no: int) -> dict:
         d = off.get(line_no)
-        return {} if d is None else {"discount_pct": d.pct, "discount_reason": d.reason, "discount_text": d.text,
+        return {} if d is None else {"discount_pct": d.pct, "discount_reason": d.reason, "discount_text": d.text, "discount_name": d.name,
                                      "discount_by": d.by, "discount_approved_by": d.approved_by}
 
+    def with_it(line_no: int) -> str | None:
+        dish = lines[line_no - 1].discount_pct
+        return extras.dump([extras.Extra(x.product_id, names[x.product_id], x.held_price_cents, x.priced_at,
+                                         None if x.discount_pct == dish else x.discount_pct or 0)
+                            for x in lines if x.extra_of == line_no for _ in range(x.quantity // lines[line_no - 1].quantity)])
+
+    from . import combos, extras
+    names = dict(s.execute(select(Product.id, Product.name).where(
+        Product.tenant_id == tenant_id, Product.id.in_({x.product_id for x in lines if x.extra_of}))).all())
     order = Order(id=order_id, tenant_id=tenant_id, location_id=register.location_id,
                   table_id=_till_table(s, tenant_id, register, table_code), status="paid", version=1,
-                  opened_by=cashier_id, created_at=made_at, updated_at=made_at,
+                  opened_by=cashier_id, created_at=made_at, updated_at=made_at, away=away,
                   lines=[OrderLine(tenant_id=tenant_id, product_id=ln.product_id, quantity=ln.quantity,
                                    unit_price_cents=ln.unit_price_cents, held_price_cents=ln.held_price_cents,
-                                   priced_at=ln.priced_at, **given(no)) for no, ln in enumerate(lines, start=1)])
+                                   priced_at=ln.priced_at, extras=with_it(no), **given(no), **combos.on_line(ln.combo))
+                         for no, ln in enumerate(lines, start=1) if not ln.extra_of])
     s.add(order)
     s.flush()
     for d_id in sorted({drawer.id, *(t.drawer_id for t in tenders if t.method == "cash")}):

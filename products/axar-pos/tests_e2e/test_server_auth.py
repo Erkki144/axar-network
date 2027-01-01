@@ -176,10 +176,10 @@ def test_refund_needs_another_managers_pin_in_the_ui(till, auth_server):
     expect(till.locator("#approver-select")).to_have_count(0)        # #81: no manager name list
     till.fill("#approver-pin", "4829")                                 # her own PIN is not an approval
     till.click("#confirm-refund")
-    expect(till.locator("#modal-content")).to_contain_text("juhi kinnitus ebaõnnestus")
+    expect(till.locator("#modal-content")).to_contain_text("juhataja kinnitus ebaõnnestus")
     till.fill("#approver-pin", "1111")
     till.click("#confirm-refund")
-    expect(till.locator("#modal-content")).to_contain_text("juhi kinnitus ebaõnnestus")
+    expect(till.locator("#modal-content")).to_contain_text("juhataja kinnitus ebaõnnestus")
     till.fill("#approver-pin", "7351")
     till.click("#confirm-refund")
     expect(till.locator("#refund-paid")).to_have_text("Välja 3,80 €")
@@ -411,6 +411,30 @@ def test_office_generates_a_pin_and_limits_tills_and_the_till_obeys(till, auth_s
     office.close()
 
 
+def test_a_new_pin_locks_the_till_that_the_old_one_opened(till, auth_server):
+    """F197: somebody else knows Kati's PIN and stands at an open till. The office gives a new PIN: that till locks
+    without a press, the old PIN does not open it and Kati goes on with the new one."""
+    login(till, "Kati", "4829")
+    open_drawer(till)
+    add(till, "Kohv")
+    office = till.context.new_page()
+    _office_login(office, auth_server)
+    office.locator("#staff-list li", has_text="Kati").locator(".staff-gen-pin").click()
+    expect(office.locator("#staff-pin-once")).to_contain_text("sellega avatud kassad lukustuvad")
+    pin = office.locator("#staff-pin-value").inner_text()
+
+    expect(till.locator("#auth-title")).to_have_text("Sisselogimine", timeout=30_000)
+    login(till, "Kati", "4829")
+    expect(till.locator("#auth-content .dialog-error")).to_have_text("Vale PIN.")
+    login(till, "Kati", pin)
+    expect(till.locator("#cashier-name")).to_have_text("Kati")
+    expect(till.locator("body")).to_contain_text("Ühendatud · reaalajas")     # the till is loaded
+    pay(till, "5,00")                                   # the coffee is still in the basket
+    expect(till.locator("#change-due")).to_have_text("Tagasi 2,50 €")
+    expect(office.locator("#staff-pin-value")).to_have_text(pin)       # the office itself stays signed in
+    office.close()
+
+
 def test_office_enrols_and_revokes_a_device_and_deactivates_a_person(till, auth_server, browser):
     """Button audit G4/G7: devices and leaving staff are managed from OFFICE and
     stay visible there (also after a reload); the tills obey at once."""
@@ -498,7 +522,7 @@ def test_unsaved_stock_work_waits_for_its_own_person_only(browser, auth_server):
     answer = {}
     page.on("response", lambda r: answer.update(body=r.text()) if r.url.endswith("/auth/login") and r.ok else None)
     _office_login(page, auth_server)
-    page.click("#area-inventory")
+    page.click('[data-tab="invoices"]')
 
     def write(name):
         page.click('[data-tab="warehouses"]')
@@ -523,7 +547,7 @@ def test_unsaved_stock_work_waits_for_its_own_person_only(browser, auth_server):
         for x in ("tenant", "user", "password", "totp"):
             page.fill(f"#login-{x}", "x")
         page.click("#login-submit")
-        expect(page.locator('[data-tab="warehouses"]')).to_be_visible()
+        expect(page.locator('[data-group="Ladu"]')).to_be_visible()
 
     write("Külmladu")
     runs_out_and_back()
@@ -589,6 +613,32 @@ def test_a_pin_shown_once_is_not_there_for_the_next_person(browser, auth_server)
     ctx.close()
 
 
+def test_the_next_person_finds_the_lists_whole(browser, auth_server):
+    """What one person ordered or looked for in a list is not there for the next one who signs in at the same open page."""
+    ctx = browser.new_context()
+    page = ctx.new_page()
+    answer = {}
+    page.on("response", lambda r: answer.update(body=r.text()) if r.url.endswith("/auth/login") and r.ok else None)
+    _office_login(page, auth_server)
+    page.click("#office-tab-catalog")
+    page.locator(".cat-products .list-by").first.click()
+    ordered = page.locator(".cat-products th[aria-sort=ascending], .cat-products th[aria-sort=descending]")
+    expect(ordered).to_have_count(1)
+    page.click("#office-tab-staff")
+    page.click("#office-tab-catalog")
+    expect(ordered).to_have_count(1)                                              # the same person still finds it
+    page.route("**/auth/logout", lambda r: r.fulfill(status=204))                 # the token is used again below
+    page.click("#office-logout")
+    page.route("**/auth/login", lambda r: r.fulfill(status=200, content_type="application/json", body=answer["body"]))
+    for x in ("tenant", "user", "password", "totp"):
+        page.fill(f"#login-{x}", "x")
+    page.click("#login-submit")
+    page.click("#office-tab-catalog")
+    expect(page.locator(".cat-products .list-by").first).to_be_visible()
+    expect(ordered).to_have_count(0)
+    ctx.close()
+
+
 @pytest.mark.parametrize("width", [1280, 390])
 def test_a_person_is_renamed_and_given_another_role_and_stays_signed_in(till, auth_server, width):
     """F112: the office could only add or deactivate. A typo or a promotion took a new person and a new PIN."""
@@ -612,7 +662,7 @@ def test_a_person_is_renamed_and_given_another_role_and_stays_signed_in(till, au
     office.click("#staff-change-save")
     expect(office.locator("#staff-change")).to_have_count(0)
     expect(kati.locator(".staff-name")).to_have_text("Kati Kask")
-    expect(kati).to_contain_text("juht · kõik asukohad")
+    expect(kati).to_contain_text("juhataja · kõik kohad")
     expect(kati.locator(".staff-info")).to_contain_text("PIN korras · Kassad: Kassa 1, Kassa 2")
 
     # Given up: nothing is saved. A name that is taken: said beside the button, the field is marked.
@@ -645,7 +695,7 @@ def test_a_person_is_renamed_and_given_another_role_and_stays_signed_in(till, au
     expect(till.locator("#cashier-name")).to_have_text("Kati Kask")
     office.click("#office-tab-log")
     expect(office.locator('#log-list [data-event="staff.renamed"]')).to_contain_text("endine nimi: Kati")
-    expect(office.locator('#log-list [data-event="staff.roles_set"]')).to_contain_text("rollid: juht (kõik asukohad)")
+    expect(office.locator('#log-list [data-event="staff.roles_set"]')).to_contain_text("rollid: juhataja (kõik kohad)")
     office.close()
 
 
@@ -683,3 +733,70 @@ def test_a_person_who_left_is_brought_back_with_one_press(till, auth_server, wid
     office.click("#office-tab-log")
     expect(office.locator('#log-list [data-event="staff.return"]')).to_contain_text("Töötaja tagasi tööl")
     office.close()
+
+
+def test_a_missing_short_or_wrong_code_is_explained(browser, auth_server):
+    """The owner saw „Viga 422" under an empty field (30.12)."""
+    page = browser.new_page()
+    page.goto(auth_server.base + "/one/")
+    page.click("#enroll-submit")
+    said = page.locator("#auth-content [role=alert]")
+    expect(said).to_have_text("Sisesta registreerimiskood.")
+    page.fill("#enroll-code", "123")
+    page.press("#enroll-code", "Enter")
+    expect(said).to_contain_text("Kood on liiga lühike")
+    page.fill("#enroll-code", "VALE-KOOD-123")
+    page.click("#enroll-submit")
+    expect(said).to_contain_text("See kood ei kehti")
+    expect(page.locator("#enroll-submit")).to_be_enabled()
+
+
+def _asked(till, held, n):
+    for _ in range(200):
+        if len(held) >= n:
+            return
+        till.wait_for_timeout(50)
+    raise AssertionError(f"the till asked {len(held)} times, not {n}")
+
+
+def test_the_last_persons_refresh_does_not_stop_the_next_persons_till(till):
+    """F195: the till stood on "Laadin tooteid…" for good when one person locked it and the next signed in at once."""
+    login(till, "Kati", "4829")
+    expect(till.locator("#product-grid .product").first).to_be_visible()
+    drawers, old, products = [], [], []
+
+    def drawer(route):                                  # 1: the page loads; 2: the live stream has just said hello
+        drawers.append(1)
+        old.append(route) if len(drawers) == 2 else route.continue_()
+    till.route("**/api/v1/registers/*/drawer", drawer)
+    till.reload()
+    _asked(till, old, 1)
+    till.click("#lock-button")
+    till.route("**/api/v1/products?*", lambda route: products.append(route))
+    login(till, "Mart", "7351")
+    _asked(till, products, 1)
+    old[0].continue_()                                  # Kati's refresh goes on, now under Mart
+    till.wait_for_timeout(500)
+    till.unroute("**/api/v1/products?*")
+    for route in products:
+        route.continue_()
+    expect(till.locator("#cashier-name")).to_have_text("Mart")
+    expect(till.locator("#product-grid .product").first).to_be_visible()
+
+
+def test_a_load_left_behind_does_not_take_the_next_persons_screen(till):
+    """F195: the till was locked while it still loaded; the late refusal of that load stood on the next person's screen."""
+    login(till, "Kati", "4829")
+    expect(till.locator("#product-grid .product").first).to_be_visible()
+    old = []
+    till.route("**/api/v1/registers", lambda route: route.continue_() if old else old.append(route))
+    till.reload()
+    _asked(till, old, 1)
+    till.click("#lock-button")
+    login(till, "Mart", "7351")
+    expect(till.locator("#product-grid .product").first).to_be_visible()
+    old[0].fulfill(status=401, json={"error": "unauthorized", "message": "session ended"})
+    till.wait_for_timeout(300)
+    expect(till.locator("#boot-retry")).to_have_count(0)
+    expect(till.locator("#product-grid .product").first).to_be_visible()
+    expect(till.locator("#auth-screen")).to_be_hidden()

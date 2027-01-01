@@ -51,7 +51,7 @@ def test_owner_staff_rights_control_manager_planning_without_pay_access(browser,
     expect(mgr.locator("#office-search-hits")).to_contain_text("ei leitud midagi")
     mgr.fill("#office-search","personal")
     expect(mgr.locator("#office-search-hits")).to_contain_text("Meeskond")
-    expect(mgr.locator("#office-search-hits")).not_to_contain_text("Töö ja kulud")
+    expect(mgr.locator("#office-search-hits")).not_to_contain_text("Tööaeg ja töötasu")
     mgr.keyboard.press("Escape")
     office.get_by_role("button",name="Ainult vaatab",exact=True).click()
     office.fill("#people-right-reason","Sünteetiline õiguse eemaldamine");office.click("#people-right-save")

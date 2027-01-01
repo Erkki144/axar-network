@@ -21,14 +21,14 @@ import hashlib
 import io
 import json
 import re
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import catalog
 from .catalog import InvalidCatalog
-from .invoice_log import _TALLINN, _csv_text, _euro
+from .invoice_log import _csv_text, _euro
 from .models import PriceVersion, Product, ProductBarcode, ProductGroup
 from .services import Conflict, tax_rate_for
 
@@ -220,7 +220,7 @@ class _Groups:
 # ------------------------------------------------------------------ what the file would do
 
 
-def _work_out(s: Session, tenant_id: str, text: str, *, actor: str, now: datetime) -> tuple[dict, list[dict]]:
+def _work_out(s: Session, tenant_id: str, text: str, *, actor: str, now: datetime, today: date) -> tuple[dict, list[dict]]:
     """(the plan as shown, the same rows with what to write)."""
     rows, ignored = _read(text)
     products = {p.sku: p for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id))}
@@ -239,7 +239,7 @@ def _work_out(s: Session, tenant_id: str, text: str, *, actor: str, now: datetim
             PriceVersion.tenant_id == tenant_id, PriceVersion.status == "draft", PriceVersion.price_list_id.is_(None),
             PriceVersion.valid_from <= now).order_by(PriceVersion.created_at, PriceVersion.id)):
         waiting.setdefault(v.product_id, []).append(v)
-    rates = {k: tax_rate_for(s, k, now.astimezone(_TALLINN).date()) for k in TAX_ET}
+    rates = {k: tax_rate_for(s, k, today) for k in TAX_ET}
 
     sku_lines: dict[str, int] = {}
     code_lines: dict[str, int] = {}
@@ -365,16 +365,16 @@ def _work_out(s: Session, tenant_id: str, text: str, *, actor: str, now: datetim
     return {**plan, "_new_groups": groups.new, "_groups": groups}, todo
 
 
-def plan(s: Session, tenant_id: str, text: str, *, actor: str, now: datetime) -> dict:
-    shown, _todo = _work_out(s, tenant_id, text, actor=actor, now=now)
+def plan(s: Session, tenant_id: str, text: str, *, actor: str, now: datetime, today: date) -> dict:
+    shown, _todo = _work_out(s, tenant_id, text, actor=actor, now=now, today=today)
     return {k: v for k, v in shown.items() if not k.startswith("_")}
 
 
-def apply(s: Session, tenant_id: str, text: str, *, seen_hash: str, actor: str, now: datetime) -> dict:
+def apply(s: Session, tenant_id: str, text: str, *, seen_hash: str, actor: str, now: datetime, today: date) -> dict:
     """Do exactly what the person saw, all of it or nothing. The caller commits."""
     if s.get_bind().dialect.name == "postgresql":      # one import of a company at a time (SQLite: one writer)
         s.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"catalog-import:{tenant_id}", 0))))
-    shown, todo = _work_out(s, tenant_id, text, actor=actor, now=now)
+    shown, todo = _work_out(s, tenant_id, text, actor=actor, now=now, today=today)
     if shown["hash"] != seen_hash:
         raise Conflict("Tooted või hinnad on vahepeal muutunud. Vaata eelvaade uuesti üle.")
     if shown["counts"]["error"]:

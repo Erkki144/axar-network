@@ -12,6 +12,7 @@ from test_edge_setup import central, make_till, till  # noqa:F401
 from test_till_bills import by_card
 from axar_pos import journal
 from axar_pos.models import Product, ProductGroup, Sale, SaleLine, SyncOutbox
+from conftest import migration_head
 
 
 def set_group(shop, label):
@@ -141,9 +142,9 @@ def test_legacy_group_upgrade_preserves_existing_receipt_and_journal(shop,forge,
     if engine.dialect.name=="postgresql":
         _migrate(database_urls[1],"0057",down=True)
         with engine.connect() as c:
-            assert set(c.scalars(text("SELECT version_num FROM alembic_version"))) == {"0057", "0085"}
+            assert set(c.scalars(text("SELECT version_num FROM alembic_version"))) == {"0057", "0085", "0096"}
         assert snapshot()==before
-        assert _migrate(database_urls[1],"head")[0]=="0100"
+        assert _migrate(database_urls[1],"head")[0]==migration_head()
     else:
         # A disposable pre-upgrade SQLite schema; the legacy receipt already
         # had NULL values, so no evidence is lost by removing the new columns.

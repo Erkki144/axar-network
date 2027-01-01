@@ -10,6 +10,9 @@
 // manager sees only their own places), status and totals. The only writes are
 // the per-register series settings (prefix + next number, audited by the
 // server) and the journal check, which recomputes the hash-chained log.
+import { saveCsv } from './csv-file.mjs';
+import { printPart } from './print.mjs';
+import { day, today as localDay, when as stamp } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
 
 const STATUS = {
@@ -29,14 +32,10 @@ const PREFIX_RE = /^[A-Z0-9]{1,8}$/;
 export function createInvoicesOffice({ call, el, stateBox, announce, button, field, errText }) {
   const st = {
     from: null, to: null, receipt: '', location: '', register: '', method: '', status: '', limit: 200,
-    places: null, series: {}, data: null, expanded: null,
+    places: null, buildings: [], series: {}, data: null, expanded: null,
     seriesEdit: null, seriesMsg: null, journal: {}, busy: false,
   };
-  const localDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Tallinn' }).format(d);
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
-  const stamp = (iso) => new Date(iso).toLocaleString('et-EE',
-    { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Tallinn' });
-  const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('et-EE');
   const pct = (bp) => `${(bp / 100).toLocaleString('et-EE')} %`;
 
   let renderGeneration = 0;
@@ -45,11 +44,17 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     return (places || []).flatMap((p) => (p.registers || []).map((r) => ({ ...r, place: p })));
   }
 
+  /** The chosen place, or every place of the chosen building ('b' and its number). Nothing chosen: all. */
+  const inChosen = (place) => !st.location || (st.location.startsWith('b')
+    ? st.buildings.some((b) => `b${b.id}` === st.location && b.location_ids.includes(place.id))
+    : String(place.id) === st.location);
+
   function query(extra = {}) {
     const p = new URLSearchParams();
     if (st.receipt) p.set('receipt', st.receipt);
     else { p.set('date_from', st.from); p.set('date_to', st.to); }
-    if (st.location) p.set('location_id', st.location);
+    if (st.location.startsWith('b')) p.set('building_id', st.location.slice(1));
+    else if (st.location) p.set('location_id', st.location);
     if (st.register) p.set('register_id', st.register);
     if (st.method) p.set('payment_method', st.method);
     if (st.status) p.set('status', st.status);
@@ -63,15 +68,17 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     const generation = ++renderGeneration;
     const current = () => generation === renderGeneration && body.isConnected;
     st.from = st.from || localDay(); st.to = st.to || st.from;
-    const requestedQuery = query();
     let placesLoaded = false;
     body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
     try {
       const { data: places } = await call('/api/v1/admin/locations?include_series=true');
       if (!current()) return;
-      st.places = places.locations;
+      st.places = places.locations; st.buildings = places.buildings;
+      if (st.location.startsWith('b') && !st.buildings.some((b) => `b${b.id}` === st.location)) st.location = '';   // the building is empty by now
+      const chosen = flatRegisters().find((x) => String(x.id) === st.register);
+      if (chosen && !inChosen(chosen.place)) st.register = '';                                                  // its place left the building
       placesLoaded = true;
-      const sales = await call(`/api/v1/admin/sales?${requestedQuery}`);
+      const sales = await call(`/api/v1/admin/sales?${query()}`);
       if (!current()) return;
       st.data = sales.data;
       const regs = flatRegisters();
@@ -83,8 +90,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     } catch (e) {
       if (!current()) return;
       // Do not trap the operator on an error screen or present old totals as current.
-      body.replaceChildren(el('div', 'section-label', 'Müügiarved'), dateRow(body), searchRow(body));
-      if (placesLoaded) body.append(filterRow(body, false));
+      body.replaceChildren(el('div', 'section-label', 'Müügiarved'), tools(body, placesLoaded, false));
       body.append(stateBox('error', errText(e)),
         button('Proovi uuesti', 'primary-btn', 'invoices-retry', () => render(body)));
       return;
@@ -94,14 +100,12 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
       el('div', 'section-label', 'Müügiarved'),
       el('p', 'muted', 'Kõik kassaarved ühes logis: arve number, kassa, kassapidaja, makseviis, käibemaks, ' +
         'olek ja kreeditarved. Arvet ei muudeta – tagastus on uus kreeditarve, mis viitab algsele arvele.'),
-      dateRow(body),
-      searchRow(body),
-      filterRow(body),
+      tools(body),
       summary(d),
     );
     if (st.receipt) body.append(el('p', 'muted', `Otsin kõigist päevadest numbri „${st.receipt}“ järgi.`));
     if (!d.sales.length) {
-      body.append(stateBox('ok', st.receipt ? `Arvet „${st.receipt}“ ei leitud.`
+      body.append(stateBox('none', st.receipt ? `Arvet „${st.receipt}“ ei leitud.`
         : (st.from === st.to ? `${day(st.from)}: arveid pole.` : `${day(st.from)}–${day(st.to)}: arveid pole.`)));
     } else {
       body.append(invoiceList());
@@ -116,6 +120,13 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     const others = otherCreditNotes();
     if (others) body.append(others);
     body.append(seriesSection(body));
+  }
+
+  /** Days, number and filters stand on as few rows as the screen allows. */
+  function tools(body, filters = true, canExport = true) {
+    const box = el('div', 'inv-tools'); box.append(dateRow(body), searchRow(body));
+    if (filters) box.append(filterRow(body, canExport));
+    return box;
   }
 
   function dateRow(body) {
@@ -160,17 +171,20 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     const regs = flatRegisters();
     const locSel = el('select'); locSel.id = 'invoices-location';
     locSel.append(new Option('Kõik müügikohad', ''));
-    for (const p of st.places) locSel.append(new Option(p.name, String(p.id)));
+    const places = st.places.map((p) => new Option(p.name, String(p.id)));
+    const group = (label, options) => { const g = el('optgroup'); g.label = label; g.append(...options); return g; };
+    locSel.append(...(st.buildings.length
+      ? [group('Hoone kõik kohad koos', st.buildings.map((b) => new Option(b.name, `b${b.id}`))), group('Müügikohad', places)] : places));
     locSel.value = st.location;
     locSel.addEventListener('change', () => {
       st.location = locSel.value;
       const r = regs.find((x) => String(x.id) === st.register);
-      if (r && st.location && String(r.place.id) !== st.location) st.register = '';
+      if (r && !inChosen(r.place)) st.register = '';
       st.expanded = null; st.limit = 200; render(body);
     });
     const regSel = el('select'); regSel.id = 'invoices-register';
     regSel.append(new Option('Kõik kassad', ''));
-    for (const r of regs.filter((r) => !st.location || String(r.place.id) === st.location)) {
+    for (const r of regs.filter((r) => inChosen(r.place))) {
       regSel.append(new Option(`${r.place.code} · ${r.name}${r.active ? '' : ' (väljas)'}`, String(r.id)));
     }
     regSel.value = st.register;
@@ -187,19 +201,15 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     statusSel.addEventListener('change', () => { st.status = statusSel.value; st.expanded = null; st.limit = 200; render(body); });
     const csv = button('Laadi CSV', 'secondary-btn', 'invoices-csv', async () => {
       try {
-        const { data } = await call(`/api/v1/admin/sales?${query({ format: 'csv' })}`);
-        const blob = new Blob([data], { type: 'text/csv;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url; a.download = st.receipt ? 'arved-otsing.csv' : `arved-${st.from}-${st.to}.csv`;
-        document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
-        announce('CSV laaditud. See ei kinnita raamatupidamise vastuvõttu.');
+        const name = st.receipt ? 'arved-otsing.csv' : `arved-${st.from}-${st.to}.csv`;
+        saveCsv(await call(`/api/v1/admin/sales?${query({ format: 'csv' })}`), name, announce,
+          'CSV laaditud. See ei kinnita raamatupidamise vastuvõttu.');
       } catch (e) {
         announce(e.status === 413 ? 'CSV jaoks on liiga palju arveid. Kitsenda perioodi või filtreid.' : errText(e));
       }
     });
     const row = el('div', 'day-nav');
-    row.append(field('Müügikoht', locSel), field('Kassa', regSel), field('Makseviis', methodSel),
+    row.append(field(st.buildings.length ? 'Hoone või müügikoht' : 'Müügikoht', locSel), field('Kassa', regSel), field('Makseviis', methodSel),
       field('Olek', statusSel));
     if (canExport) row.append(csv);
     if (st.location || st.register || st.method || st.status || st.receipt ||
@@ -275,6 +285,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
         `tähtaeg ${day(inv.due_date)}`));
     }
     const open = st.expanded === x.id;
+    if (open) li.append(button('Prindi arve', 'secondary-btn', `invoice-print-${x.receipt_no}`, () => printPart(li, number)));
     li.append(button(open ? 'Peida detailid' : 'Ava arve', 'secondary-btn', `invoice-open-${x.receipt_no}`, () => {
       st.expanded = open ? null : x.id;
       const list = li.parentElement;
@@ -453,7 +464,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
         'tšekile (nt K1-000123); ilma prefiksita kehtib üldnumber. Muudatus logitakse ja jõustub järgmisel müügil; ' +
         'numbreid ei kasutata uuesti.'));
     const regs = flatRegisters();
-    if (!regs.length) { wrap.append(stateBox('ok', 'Kassasid pole veel lisatud.')); return wrap; }
+    if (!regs.length) { wrap.append(stateBox('none', 'Kassasid pole veel lisatud.')); return wrap; }
     const list = el('ul', 'recon-list'); list.id = 'series-list';
     for (const r of regs) list.append(seriesRow(r, body));
     wrap.append(list);
@@ -499,7 +510,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
           } else if (e instanceof Error && e.status === 422) {
             msg.replaceChildren(stateBox('error', 'Kontrolli välju: prefiks A–Z/0–9 (kuni 8) ja number alates 1.'));
           } else if (e instanceof Error && e.status === 403) {
-            msg.replaceChildren(stateBox('error', 'Seda seeriat saab muuta ainult selle koha juht või omanik.'));
+            msg.replaceChildren(stateBox('error', 'Seda seeriat saab muuta ainult selle koha juhataja või omanik.'));
           } else { msg.replaceChildren(stateBox('error', errText(e))); }
         }
       });
@@ -533,5 +544,10 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
   /** Look for one number from every day, as if it was typed into this view's own search. */
   function find(body, number) { st.receipt = number.replace(/^#/, ''); st.expanded = null; st.limit = 200; return render(body, true); }
 
-  return { render, find };
+  /** Another view asks for these days (and one till): the filters left here before give way. */
+  function look({ from, to = from, register = '' }) {
+    Object.assign(st, { from, to, register: String(register), receipt: '', location: '', method: '', status: '', expanded: null, limit: 200 });
+  }
+
+  return { render, find, look };
 }

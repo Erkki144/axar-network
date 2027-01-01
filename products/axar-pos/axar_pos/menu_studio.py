@@ -31,10 +31,15 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
 
+# A colour of the till (static/shared/menu-tones.mjs). Left out: a button follows its group, a group the one above it.
+Tone = Literal['sand', 'rose', 'sky', 'mint', 'lilac', 'plain']
+
+
 class GroupIn(Strict):
     key: Key
     parent_key: Key | None = None
     label: Label
+    tone: Tone | None = None
 
 
 class PlacementIn(Strict):
@@ -42,6 +47,7 @@ class PlacementIn(Strict):
     group_key: Key
     product_id: Id
     label: Label
+    tone: Tone | None = None
 
 
 class LayoutIn(Strict):
@@ -62,6 +68,9 @@ def canonical(layout: LayoutIn) -> str:
     # Preserve list order: it is the user's intended display order. Keys
     # survive label edits. Comparison ignores JSON object key order only.
     raw = layout.model_dump()
+    for row in raw['groups'] + raw['placements']:
+        if row['tone'] is None:                          # a layout without colours keeps the hash it always had
+            del row['tone']
     known = {}
     sibling_names = set()
     for g in raw['groups']:
@@ -94,15 +103,22 @@ def _ids(raw: str) -> set[int]:
     return {p['product_id'] for p in json.loads(raw)['placements']}
 
 
-def _products(s: Session, tenant_id: str, raw: str) -> None:
-    ids = _ids(raw)
+def _products(s: Session, tenant_id: str, raw: str, before: str | None = None) -> None:
+    """Only what is put into the menu now must be sellable: a product taken out of use later must not stop the
+    work on the rest of the draft. Publishing asks it of every button."""
+    ids = _ids(raw) - (_ids(before) if before else set())
     if not ids:
         return
     products = list(s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.id.in_(ids))))
     if {p.id for p in products} != ids:
         raise NotFound('Toodet ei leitud.')
-    if any(not p.active or p.hidden_at_till for p in products):
-        raise catalog.InvalidCatalog('Menüüsse saab lisada ainult aktiivse kassas nähtava toote.')
+    bad = sorted(p.name for p in products if not p.active or p.hidden_at_till or p.kind == 'extra')
+    if bad:
+        raise catalog.InvalidCatalog(f'Menüüsse saab lisada ainult aktiivse kassas nähtava toote. Ei sobi: {_few(bad)}.')
+
+
+def _few(names: list[str]) -> str:
+    return ', '.join(names[:5]) + (f' ja veel {len(names) - 5}' if len(names) > 5 else '')
 
 
 def _draft(s: Session, tenant_id: str, location_id: int) -> MenuDraft | None:
@@ -143,8 +159,8 @@ def save(s: Session, tenant_id: str, location_id: int, body: SaveIn, actor: str,
     ensure_location(s, tenant_id, location_id)
     raw = canonical(body.layout)
     catalog._turn(s, tenant_id, f'menu:{location_id}')  # same per-outlet lock in publish; SQLite BEGIN IMMEDIATE
-    _products(s, tenant_id, raw)
     d = _draft(s, tenant_id, location_id)
+    _products(s, tenant_id, raw, d.layout if d else None)
     current = d.version if d else 0
     basis = (d.source_publication_id if d else None) if source_id is _KEEP_SOURCE else source_id
     if d and d.layout == raw and d.source_publication_id == basis and body.expected_version in (current, current - 1):
@@ -175,8 +191,10 @@ def publish(s: Session, tenant_id: str, location_id: int, revision: int, actor: 
     if not _ids(d.layout):
         raise catalog.InvalidCatalog('Tühja menüüd ei avaldata. Lisa vähemalt üks toode.')
     sellable = {p['id'] for p in catalog.till_catalog(s, tenant_id, location_id, now)}
-    if _ids(d.layout) - sellable:
-        raise catalog.InvalidCatalog('Mõnel menüütootel puudub selles müügikohas kinnitatud hind.')
+    unpriced = _ids(d.layout) - sellable
+    if unpriced:
+        names = sorted(s.scalars(select(Product.name).where(Product.tenant_id == tenant_id, Product.id.in_(unpriced))))
+        raise catalog.InvalidCatalog(f'Mõnel menüütootel puudub selles müügikohas kinnitatud hind: {_few(names)}.')
     p = MenuPublication(tenant_id=tenant_id, location_id=location_id, revision=revision, layout=d.layout,
                         layout_hash=hashlib.sha256(d.layout.encode()).hexdigest(), published_by=actor, published_at=now)
     s.add(p)
@@ -235,13 +253,14 @@ def _merge_rows(kind: str, base: list[dict], local: list[dict], incoming: list[d
             value = ours
         elif old is not None and ours is not None and theirs is not None:
             value = {}
-            for field in old:
-                if ours[field] == old[field]:
-                    value[field] = theirs[field]
-                elif theirs[field] == old[field] or ours[field] == theirs[field]:
-                    value[field] = ours[field]
+            for field in sorted(old.keys() | ours.keys() | theirs.keys()):          # the colour may be left out
+                was, mine, new = old.get(field), ours.get(field), theirs.get(field)
+                if mine == was:
+                    value[field] = new
+                elif new == was or mine == new:
+                    value[field] = mine
                 else:
-                    conflict(key, field, old[field], ours[field], theirs[field])
+                    conflict(key, field, was, mine, new)
         else:
             conflict(key, 'row', old, ours, theirs)
             value = None
@@ -429,7 +448,7 @@ def office_state(s: Session, tenant_id: str, location_id: int, now: datetime,
             'draft': _draft_out(draft), 'basis': link,
             'device_acks': device_acks(s, tenant_id, location_id),
             'published': _publication_out(_publication(s, tenant_id, location_id)),
-            'products': catalog.till_catalog(s, tenant_id, location_id, now)}
+            'products': [x for x in catalog.till_catalog(s, tenant_id, location_id, now) if not x['extra']]}
 
 
 def till_state(s: Session, tenant_id: str, location_id: int, now: datetime) -> dict:
@@ -442,6 +461,8 @@ def till_state(s: Session, tenant_id: str, location_id: int, now: datetime) -> d
     # Include eligible variants for placed base choosers (choices use same IDs).
     available = catalog.till_catalog(s, tenant_id, location_id, now)
     products = [x for x in available if x['id'] in ids or x['variant_of_id'] in ids]
+    with_it = {i for x in products for i in x['extras']} - {x['id'] for x in products}
+    products += [{**x, 'extra': True} for x in available if x['id'] in with_it]       # no button of their own
     return {'published': _publication_out(p), 'products': products,
             'unavailable_product_ids': sorted(ids - {x['id'] for x in products})}
 

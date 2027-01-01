@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from playwright.sync_api import expect
 from conftest import HEADERS
+from held import has_come
 from test_inventory_ui import page  # noqa:F401
 
 MGR = {**HEADERS, "X-Role": "manager"}
@@ -36,27 +37,46 @@ def test_catering_menu_builder_recalculates_ingredients_and_margin(page):
 
     page.goto(page.srv.base+"/office/")
     page.click("#office-tab-catering")
-    page.fill("#catering-guests","20")
+    page.click("#catering-draft-new")
+    expect(page.locator("#catering-title")).to_be_focused()
     page.select_option("#catering-warehouse",str(wh))
+    page.fill("#catering-day",today)
     page.fill("#catering-search","Päevasupp")
     page.locator(f'#catering-matches [data-product-id="{prod["id"]}"]').click()
-    row=page.locator(".catering-line")
-    row.locator("input").nth(1).fill("12,40")
+    expect(page.locator("#catering-calc")).to_contain_text("Kirjuta külaliste arv")
+    page.fill("#catering-guests","20")
+    row=page.locator(f'.catering-line[data-product="{prod["id"]}"]')
+    row.get_by_label("Hind KM-ga").fill("12,40")
+    page.click("#catering-costs summary")
     page.click("#catering-zero-costs")
     page.fill("#catering-cost-labour","15")
-    page.click("#catering-calculate")
+    # Nobody presses "calculate": the figures follow what is typed.
     out=page.locator("#catering-result")
     expect(out).to_contain_text("Vaja 4 kg")
     expect(out).to_contain_text("200,00 €")
     expect(out).to_contain_text("165,00 €")
+    expect(row.locator(".catering-sum")).to_have_text("248,00 €20 portsjonit")
+    # An answer about 20 guests that comes after the one about 60 changes nothing.
+    held=[]
+    def slow(route):
+        if route.request.post_data_json["guests"]==40: held.append((route,route.fetch()))
+        else: route.continue_()
+    page.route("**/catering/preview",slow)
+    page.fill("#catering-guests","40")
+    page.wait_for_function("()=>document.querySelector('#catering-calc').textContent==='Arvutan…'")
+    has_come(page,held)
     page.fill("#catering-guests","60")
-    expect(out).to_contain_text("uuendatud ülevaadet")
-    page.click("#catering-calculate")
+    expect(out).to_contain_text("Vaja 12 kg")
+    assert len(held)==1
+    held[0][0].fulfill(response=held[0][1])
+    page.wait_for_timeout(200)
+    page.unroute("**/catering/preview",slow)
     expect(out).to_contain_text("Vaja 12 kg")
     expect(out).to_contain_text("Puudu 2 kg")
     expect(out).to_contain_text("525,00 €")
     page.set_viewport_size({"width":390,"height":844})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+    expect(page.locator("#catering-mini")).to_contain_text("12,40 € inimene · tulemus 525,00 €")
     with httpx.Client(base_url=page.srv.base,headers=MGR) as c:
         assert c.get(P+"/stock").json()==before
 

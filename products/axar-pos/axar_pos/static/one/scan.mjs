@@ -15,8 +15,8 @@ const SHORTEST_CODE = 3;
 const NOT_TEXT = ['button', 'checkbox', 'radio', 'submit', 'reset'];
 const typesText = (n) => n instanceof HTMLTextAreaElement || n instanceof HTMLSelectElement || n?.isContentEditable
   || (n instanceof HTMLInputElement && !NOT_TEXT.includes(n.type));
-const isSum = (n) => n instanceof HTMLInputElement && n.inputMode === 'decimal';
-const sums = () => [...document.querySelectorAll('input[inputmode="decimal"]')].map((input) => ({ input, value: input.value }));
+const isSum = (n) => n instanceof HTMLInputElement && (n.inputMode === 'decimal' || n.dataset.keys === 'decimal');
+const sums = () => [...document.querySelectorAll('input[inputmode="decimal"], input[data-keys="decimal"]')].map((input) => ({ input, value: input.value }));
 
 /** Puts the sums back. The scanned one goes first: a window may work out its other sums from it. */
 function putBack(before, scanned) {

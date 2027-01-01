@@ -1,7 +1,10 @@
+import { officeLabel } from './office-navigation.mjs';
 // AXAR Intelligence R2: a company owner can read actual AXAR data even when
 // the optional hosted planner is disabled. Browser code has no provider key.
 import { formatEuro } from '../one/format.mjs';
+import { when } from '../one/dates.mjs';
 import {transferAdvice} from './office-transfer-advice.mjs';
+import { createKeptForms } from './fill.mjs';
 import { sourceReview } from './office-receiving-source.mjs';
 
 const BASE = '/api/v1/admin/ai';
@@ -10,8 +13,8 @@ const LABELS = {
   stock: 'Laoseis', staffing: 'Tööjõud', order_advice: 'Tellimisvajadus',
 };
 const SOURCES = {
-  sales: 'Müügiaruanne', site_result: 'Töö ja kulud · päevatulemus',
-  stock: 'Ladu · laoseis', staffing: 'Töö ja kulud · töötajad',
+  sales: 'Müügiaruanne', site_result: 'Tööaeg ja töötasu · päevatulemus',
+  stock: 'Ladu · laoseis', staffing: 'Tööaeg ja töötasu · töötajad',
   order_advice: 'Ladu · tellimisvajadus',
 };
 const missing = 'Andmed puuduvad';
@@ -23,16 +26,25 @@ const hours = n => Number.isInteger(n)
 const count = n => Number.isInteger(n) ? String(n) : missing;
 const est = s => ({confirmed:'Kinnitatud',estimated:'Hinnang',missing:'Andmed puuduvad'}[s]||'Kontrolli andmeid');
 
-export function createIntelligenceOffice({call,el,stateBox,button,field,errText}) {
+export function createIntelligenceOffice({call,el,stateBox,button,field,errText,signedIn=()=>true}) {
   let generation = 0;
+  let wording='';                                             // a question half written
+  const forms=createKeptForms(el);let paper=null;             // a paper that is being received waits while its user looks elsewhere
+  const newPaper=()=>{const p=sourceReview({call,el,stateBox,button,field,errText,signedIn});paper=p;return forms.watch('paper',p,()=>p.typed());};
+  function paperPanel(body){
+    if(paper?.stored)forms.drop('paper');                    // stored and seen: the next one begins empty
+    const p=forms.form('paper',()=>paper?.unseen?paper:newPaper(),()=>{paper.gone=true;void render(body);});
+    if(p===paper)void p.back();
+    return p;
+  }
   async function render(body,initialTool=null) {
     const ownGeneration=++generation;
     body.replaceChildren();
     const h=el('div','inv-head');
-    h.append(el('div','section-label','AXAR Intelligence'),el('span','ai-status','Kontrollin ühendust…'));
+    h.append(el('div','section-label',officeLabel('intelligence')),el('span','ai-status','Kontrollin ühendust…'));
     body.append(h,el('p','muted','Küsi ettevõtte andmeid. Raha, kogused ja tööaeg arvutab AXAR, mitte AI.'));
     const statusBox=el('div','ai-provider-status');statusBox.id='ai-provider-status';
-    const question=el('textarea','ai-question');question.id='ai-question';question.rows=2;question.maxLength=1000;
+    const question=el('textarea','ai-question');question.id='ai-question';question.rows=2;question.maxLength=1000;question.value=wording;question.addEventListener('input',()=>{wording=question.value;});
     question.placeholder='Näiteks: milline müügikoht teenis täna kõige rohkem?';
     const ask=button('Küsi AXARilt','primary-btn','ai-ask',()=>runQuestion());
     question.disabled=true;ask.disabled=true;
@@ -61,7 +73,7 @@ export function createIntelligenceOffice({call,el,stateBox,button,field,errText}
     const details=el('details','ai-detail');details.id='ai-filters-toggle';
     details.append(el('summary',null,'Täpsusta päringut · kuupäev, koht, ladu'),filters);
     const transfers=transferAdvice({call,el,stateBox,button,field,errText});
-    body.append(statusBox,toolbar,el('h3',null,'Kiired andmevaated'),actions,details,note,output,transfers,sourceReview({call,el,stateBox,button,field,errText}));
+    body.append(statusBox,toolbar,el('h3',null,'Kiired andmevaated'),actions,details,note,output,transfers,paperPanel(body));
     let seq=0,enabled=false;
     const current=(request)=>ownGeneration===generation && body.isConnected && request===seq;
     const clear=(message)=>output.replaceChildren(stateBox('warning',message));
@@ -114,7 +126,7 @@ export function createIntelligenceOffice({call,el,stateBox,button,field,errText}
     function show(result){
       const data=result.data||{},rows=data.rows||[];
       output.replaceChildren(el('h3',null,LABELS[result.tool]||'AXARi andmed'));
-      output.append(el('p','muted','Allikas: '+(SOURCES[result.tool]||'AXAR')+' · '+new Date(result.as_of).toLocaleString('et-EE')+' · ainult lugemine'));
+      output.append(el('p','muted','Allikas: '+(SOURCES[result.tool]||'AXAR')+' · '+when(result.as_of)+' · ainult lugemine'));
       if(data.settlement)output.append(el('p','muted','Juhtimisarvestus, mitte lõplik palgaarvestus ega kinnitatud raamatupidamine.'));
       if(data.truncated)output.append(stateBox('warning','Näidatakse esimesi '+rows.length+' / '+data.total_rows+' rida. Täpsusta filtrit.'));
       if(result.tool==='staffing'&&!data.live_available)output.append(stateBox('warning','Reaalaja kohalolek on nähtav ainult tänase päeva kohta.'));
@@ -143,7 +155,7 @@ export function createIntelligenceOffice({call,el,stateBox,button,field,errText}
             ['Käibemaks',euro(r.net_vat_cents)],['Müügid',count(r.sale_count)],['Tagastused',count(r.refund_count)]];
         }else if(result.tool==='site_result'){
           title=r.name;fields=[['Netomüük',euro(r.net_revenue_cents)],['Kaubakulu',euro(r.cogs_cents)],['Tööjõukulu',euro(r.labour_cents)],
-            ['Rent',euro(r.rent_cents)],['Muud kulud',euro(r.other_cents)],['Laokadu',euro(r.stock_loss_cents)],
+            ['Rent',euro(r.rent_cents)],['Muud kulud',euro(r.other_cents)],...(r.event_goods_cents?[['Sündmuste kaup',euro(r.event_goods_cents)]]:[]),['Laokadu',euro(r.stock_loss_cents)],
             ['Päevatulemus',euro(r.operating_result_cents)],['Tööjõu alus',est(r.labour_status)],['Juhtimiskinnitus',r.ready_to_confirm?'Valmis ülevaatuseks':'Veel kontrollida']];
         }else if(result.tool==='stock'){
           title=r.name+' · '+r.sku;fields=[['Ladu',warehouseName(r.warehouse_id)],
@@ -183,5 +195,5 @@ export function createIntelligenceOffice({call,el,stateBox,button,field,errText}
       if(ownGeneration===generation&&body.isConnected)statusBox.append(stateBox('error',errText(e)));
     }
   }
-  return {render};
+  return {render,unfinished:forms.any};
 }

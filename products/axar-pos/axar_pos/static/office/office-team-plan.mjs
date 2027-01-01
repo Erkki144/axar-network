@@ -1,13 +1,12 @@
 // Scoped manager planner. The server verifies existing role, current policy,
 // eligible worker and every date/overlap. This view never requests pay data.
+import { inBox } from '../one/dates.mjs';
 export function teamPlanner({call,el,stateBox,button,field,errText},data,afterSave) {
   const panel=el('section','inv-form people-form-grid');panel.id='team-plan-editor';panel.hidden=true;
   const content=el('div'),msg=el('div');panel.append(content,msg);
   let generation=0,busy=false,last='',key=null;
   const locations=data.locations.filter(l=>data.location_permissions?.[l.id]?.plan_draft);
-  const fmt=new Intl.DateTimeFormat('sv-SE',{timeZone:data.timezone,year:'numeric',month:'2-digit',
-    day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
-  const wall=x=>x?fmt.format(new Date(x)).replace(' ','T'):'';
+  const wall=x=>inBox(x,true);
   const norm=x=>x?.length===16?x+':00':x;
   function instant(value,original=null){
     value=norm(value);if(original&&value===wall(original))return original;

@@ -28,8 +28,16 @@
       "enum": [
         "supplier_document",
         "supplier_return",
+        "supplier_credit",
         "production",
-        "sale"
+        "sale",
+        "refund",
+        "transfer_out",
+        "transfer_in",
+        "write_off",
+        "stock_count",
+        "stock_opening",
+        "event_goods"
       ]
     },
     "ref_id": {

@@ -234,7 +234,8 @@ def confirm(s,who,settings,body):
             i=leg["item"]["id"];w=leg["source"]["id"];d=leg["destination"]["id"];q=leg["quantity"]["qty_micro"]
             ref=f"{batch_id}:{leg['leg_no']}"
             value=inventory.stage_transfer(s,from_warehouse_id=w,to_warehouse_id=d,
-                   lines=[inventory.TransferLine(i,q)],key=ref,now=now,bals=bals)
+                   lines=[inventory.TransferLine(i,q)],key=ref,now=now,bals=bals,
+                   bdate=services.business_date_for(now,settings))
             if value!=leg["value_cents"]:raise services.Conflict("transfer amount changed")
             inventory._stock_changed(s,tenant,w,[i],"transfer_out",ref,now)
             inventory._stock_changed(s,tenant,d,[i],"transfer_in",ref,now)

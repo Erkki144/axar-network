@@ -12,20 +12,23 @@
 // four-eyes price approval could never be done in the browser.
 
 import { createAccessEditor } from './office-people-access.mjs';
+import { saveBar } from './save-bar.mjs';
 import { createDrafts, enterSteps, wrongField } from './fill.mjs';
 
-const ROLE_ET = { cashier: 'kassapidaja', waiter: 'teenindaja', kitchen: 'köök', manager: 'juht', owner: 'omanik' };
+const ROLE_ET = { cashier: 'kassapidaja', waiter: 'teenindaja', kitchen: 'köök', manager: 'juhataja', owner: 'omanik' };
 const TILL_ROLES = ['cashier', 'waiter', 'kitchen', 'manager'];
 const OFFICE_ROLES = new Set(['manager', 'owner']);
 
-export function createStaffOffice({ call, el, stateBox, announce, button, field, errText, canPolicy }) {
+export function createStaffOffice({ call, el, stateBox, announce, button, field, errText, canPolicy, asOwner }) {
+  /** Being a manager is given and taken only by the owner (F213); the server refuses it to others. */
+  const offered = () => (asOwner() ? TILL_ROLES : TILL_ROLES.filter((r) => r !== 'manager'));
   const st = { staff: [], registers: [], places: [], open: null, openAccess: null, shownPin: null, shownTotp: null, confirmOff: null, change: null, openPolicy:null, search:'' };
   const drafts = createDrafts(el);
   /** The reason beside the button; the field it is about is marked and gets the cursor. */
   const refuse = (msg, text, input) => { msg.replaceChildren(stateBox('error', text)); if (input) wrongField(input); };
 
-  const locName = (id) => (id == null ? 'kõik asukohad'
-    : st.places.find((p) => p.id === id)?.name || `asukoht ${id}`);
+  const locName = (id) => (id == null ? 'kõik kohad'
+    : st.places.find((p) => p.id === id)?.name || `koht ${id}`);
 
   /** Registers at the locations where this person holds a role. */
   function eligible(s) {
@@ -41,7 +44,11 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     st.staff = staff; st.registers = registers; st.places = locs.locations;
   }
 
+  /** Drawn anew after every change; the page stays where the person was (an open form may be far down the list). */
   async function render(body) {
+    const at = window.scrollY; await draw(body); if (at) window.scrollTo(0, at);
+  }
+  async function draw(body) {
     body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
     try { await load(); } catch (e) { body.replaceChildren(stateBox('error', errText(e))); return; }
     body.replaceChildren();
@@ -73,6 +80,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const pin = el('strong', 'pin-once'); pin.id = 'staff-pin-value'; pin.textContent = st.shownPin.pin;
     box.append(el('span', null, `Uus PIN töötajale ${st.shownPin.name}: `), pin,
       el('p', 'muted', 'Anna see töötajale isiklikult. Seda ei näidata enam kunagi ega salvestata loetaval kujul.'),
+      ...(st.shownPin.replaced ? [el('p', 'muted', 'Vana PIN ei kehti ja sellega avatud kassad lukustuvad. Ühenduseta kassa lukustub, kui ühendus taastub.')] : []),
       ...(st.shownPin.access ? [el('p', 'muted', 'Vana kontori ligipääs enam ei kehti. Vajaduse korral annab omanik uue.')] : []),
       button('Peida', 'secondary-btn', 'staff-pin-hide', () => { st.shownPin = null; box.remove(); }));
     return box;
@@ -120,7 +128,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     enterSteps([login, pw, pw2], save);
     box.append(el('p', 'muted', s.has_back_office_login
       ? 'Uus parool ja uus võti: vana võti ja avatud kontorisessioonid lõpevad kohe.'
-      : 'Ainult omanik saab anda. Juht logib kontorisse oma kasutajanime, parooli ja autentimisrakenduse koodiga.'),
+      : 'Ainult omanik saab anda. Juhataja logib kontorisse oma kasutajanime, parooli ja autentimisrakenduse koodiga.'),
       field('Kasutajanimi', login), field('Parool (vähemalt 12 märki)', pw), field('Parool uuesti', pw2), save);
     return box;
   }
@@ -130,12 +138,11 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     wrap.append(el('summary', null, 'Lisa töötaja'));
     const name = el('input'); name.id = 'staff-new-name'; name.maxLength = 100;
     const role = el('select'); role.id = 'staff-new-role';
-    for (const r of TILL_ROLES) { const o = el('option', null, ROLE_ET[r]); o.value = r; role.append(o); }
+    for (const r of offered()) { const o = el('option', null, ROLE_ET[r]); o.value = r; role.append(o); }
     const loc = el('select'); loc.id = 'staff-new-location';
     for (const p of st.places) { const o = el('option', null, p.name); o.value = String(p.id); loc.append(o); }
-    // #60: a manager for every location (approves base prices, sees the whole company). The server
-    // allows it only to an owner or another all-locations manager.
-    const all = el('option', null, 'Kõik asukohad'); all.value = 'all'; loc.append(all);
+    // #60: somebody for every location; the server allows it only to an owner or an all-locations manager.
+    const all = el('option', null, 'Kõik kohad'); all.value = 'all'; loc.append(all);
     for (const [k, x] of Object.entries({ name, role, loc })) drafts.hold(x, `new/${k}`);
     wrap.open = drafts.has('new/');
     const msg = el('div'); msg.setAttribute('role', 'status');
@@ -163,7 +170,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       } catch (e) { refuse(msg, errText(e), /with this name already/.test(e.message) ? name : null); }
     });
     enterSteps([name], save);
-    wrap.append(field('Nimi', name), field('Roll', role), field('Asukoht', loc), el('p', 'muted', 'Uus PIN on 4-kohaline.'), save, drafts.mark('new/'), msg);
+    wrap.append(field('Nimi', name), field('Roll', role), field('Koht', loc), el('p', 'muted', 'Uus PIN on 4-kohaline.'), save, drafts.mark('new/'), msg);
     return wrap;
   }
 
@@ -195,16 +202,19 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       const line = el('div', 'staff-role'); line.dataset.role = String(r.key);
       const role = el('select'); role.className = 'staff-change-role';
       // The owner's role is shown when the person has it; it is not offered to others here, as when adding.
-      for (const k of r.role === 'owner' ? ['owner', ...TILL_ROLES] : TILL_ROLES) { const o = el('option', null, ROLE_ET[k]); o.value = k; role.append(o); }
+      const fixed = r.role === 'manager' && !asOwner();
+      for (const k of fixed ? ['manager'] : r.role === 'owner' ? ['owner', ...TILL_ROLES] : offered()) { const o = el('option', null, ROLE_ET[k]); o.value = k; role.append(o); }
       role.value = r.role;
       const loc = el('select'); loc.className = 'staff-change-place';
       for (const p of st.places) { const o = el('option', null, p.name); o.value = String(p.id); loc.append(o); }
-      const all = el('option', null, 'Kõik asukohad'); all.value = 'all'; loc.append(all);
+      const all = el('option', null, 'Kõik kohad'); all.value = 'all'; loc.append(all);
       loc.value = r.loc === null ? 'all' : String(r.loc);
       drafts.hold(role, `${formOf(s)}${r.key}/role`); drafts.hold(loc, `${formOf(s)}${r.key}/loc`);
       read.push(() => ({ role: role.value, location_id: loc.value === 'all' ? null : Number(loc.value) }));
-      line.append(field('Roll', role), field('Asukoht', loc));
-      if (st.change.rows.length > 1) {
+      role.disabled = fixed; loc.disabled = fixed;
+      line.append(field('Roll', role), field('Koht', loc));
+      if (fixed) line.append(el('p', 'muted', 'Juhataja rolli ja kohta muudab ainult omanik.'));
+      else if (st.change.rows.length > 1) {
         line.append(button('Eemalda roll', 'secondary-btn staff-role-remove', null, () => {
           st.change.rows = st.change.rows.filter((x) => x !== r); render(body);
         }));
@@ -212,7 +222,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       box.append(line);
     }
     const more = button('Lisa roll', 'secondary-btn', 'staff-role-add', () => {
-      st.change.rows.push({ key: st.change.next++, role: 'cashier', loc: st.places[0]?.id ?? null }); render(body);
+      st.change.rows.push({ key: st.change.next++, role: 'cashier', loc: st.places[0]?.id ?? null }); return render(body);
     });
     const save = button('Salvesta muudatused', 'primary-btn', 'staff-change-save', async () => {
       if (!name.value.trim()) { refuse(msg, 'Sisesta nimi.', name); return; }
@@ -226,9 +236,9 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     });
     enterSteps([name], save);
     const back = button('Loobu', 'secondary-btn', 'staff-change-cancel', () => { closeChange(s); render(body); });
-    const acts = el('div', 'q-actions'); acts.append(save, more, back, drafts.mark(formOf(s)));
+    const acts = saveBar(save, more, back, drafts.mark(formOf(s)));
     box.append(el('p', 'muted', 'PIN jääb samaks. Uues kohas saab ta kõik sealsed kassad; täpsemalt saab valida nupu „Kassad“ alt. '
-      + 'Kui juhi roll kaob, lõpeb ka kontori ligipääs.'), acts);
+      + (asOwner() ? 'Kui annad juhataja rolli, tee talle ka uus PIN: vana võib teada see, kes selle andis. Kui juhataja roll kaob, lõpeb ka kontori ligipääs.' : '')), acts);
     return box;
   }
 
@@ -257,7 +267,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
           await render(body);
         } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
       });
-      const acts = el('div', 'q-actions'); acts.append(back);
+      const acts = el('div', 'q-actions'); acts.append(s.may_set_pin === false ? el('p', 'muted staff-pin-whose', 'Juhataja saab tagasi tööle tuua ainult omanik.') : back);
       if(canPolicy?.())acts.append(button('Õiguste ajalugu','secondary-btn',null,()=>{st.openPolicy=st.openPolicy===s.id?null:s.id;render(body);}));
       li.append(acts);
       if(st.openPolicy===s.id&&canPolicy?.())li.append(createAccessEditor({call,el,stateBox,button,field,errText},s));
@@ -267,7 +277,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const gen = button(s.has_pin ? 'Genereeri uus PIN' : 'Genereeri PIN', 'secondary-btn staff-gen-pin', null, async () => {
       try {
         const { data } = await call(`/api/v1/admin/staff/${s.id}/pin/generate`, { method: 'POST' });
-        st.shownPin = { name: s.display_name, pin: data.pin };
+        st.shownPin = { name: s.display_name, pin: data.pin, replaced: s.has_pin };
         await render(body);
       } catch (e) { msg.replaceChildren(stateBox('error', errText(e))); }
     });
@@ -284,18 +294,20 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       })
       : button('Deaktiveeri', 'secondary-btn staff-deactivate', null, () => { st.confirmOff = s.id; render(body); });
     const changing = st.change?.id === s.id;
-    const alter = button('Muuda', 'secondary-btn staff-change-open', null, () => {
+    const alter = button('Muuda', 'secondary-btn staff-change-open', null, async () => {
       if (changing) closeChange(s); else openChange(s);
-      render(body);
+      await render(body);
+      body.querySelector('.staff-change')?.scrollIntoView({ block: 'center' });       // it opens under its row, perhaps below the window
     });
-    const actions = el('div', 'q-actions'); actions.append(alter, gen, edit);
+    const actions = el('div', 'q-actions'); actions.append(alter, ...(s.may_set_pin === false ? [] : [gen]), edit);
     if(canPolicy?.())actions.append(button('Õigused','secondary-btn staff-people-rights',null,()=>{st.openPolicy=st.openPolicy===s.id?null:s.id;render(body);}));
     if (s.roles.some((r) => OFFICE_ROLES.has(r.role))) {
       actions.append(button(s.has_back_office_login ? 'Uus kontori parool' : 'Anna kontori ligipääs',
         'secondary-btn staff-office-access', null, () => { st.openAccess = st.openAccess === s.id ? null : s.id; render(body); }));
     }
-    actions.append(off);
+    if (s.may_set_pin !== false) actions.append(off);
     li.append(actions);
+    if (s.may_set_pin === false) li.append(el('p', 'muted staff-pin-whose', s.roles.some((r) => r.role === 'owner') ? 'Omaniku andmeid muudab ainult omanik.' : 'Juhataja PIN-i muudab ainult omanik või juhataja ise, töölt lahkunuks märgib ta omanik.'));
     if (changing) li.append(changeEditor(s, body, msg));
     if (st.open === s.id) li.append(grantsEditor(s, body, msg));
     if (st.openAccess === s.id) li.append(accessEditor(s, body, msg));
@@ -308,7 +320,7 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
     const box = el('fieldset', 'staff-grants'); box.id = 'staff-grants';
     box.append(el('legend', null, `Kassad, kus ${s.display_name} tohib töötada`));
     const regs = eligible(s);
-    if (!regs.length) { box.append(el('p', 'muted', 'Tal pole rolli üheski kassaga asukohas.')); return box; }
+    if (!regs.length) { box.append(el('p', 'muted', 'Tal pole rolli üheski kassaga kohas.')); return box; }
     const boxes = [];
     for (const r of regs) {
       const cb = el('input'); cb.type = 'checkbox'; cb.value = String(r.id); cb.dataset.register = r.code;

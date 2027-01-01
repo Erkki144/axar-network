@@ -158,13 +158,14 @@ def test_a_live_backup_is_consistent_while_the_till_keeps_selling(a, app, settin
     and the dump read one exported snapshot, so the restore verifies identical."""
     a.open_drawer()
     assert a.sell([("KOHV", 1)], 250).status_code == 201
-    real_run = backup.subprocess.run
+    real_popen = backup.subprocess.Popen
     sold_during_dump = []
 
-    def run(cmd, *args, **kw):
-        if os.path.basename(cmd[0]) == "pg_dump" and "--file" in cmd:
-            sold_during_dump.append(a.sell([("KOHV", 1)], 250).status_code)    # committed meanwhile
-        return real_run(cmd, *args, **kw)
+    class Popen(real_popen):
+        def __init__(self, cmd, *args, **kw):
+            if os.path.basename(cmd[0]) == "pg_dump" and "--format=custom" in cmd:
+                sold_during_dump.append(a.sell([("KOHV", 1)], 250).status_code)    # committed meanwhile
+            super().__init__(cmd, *args, **kw)
 
     real_fingerprint = backup._fingerprint
 
@@ -172,11 +173,11 @@ def test_a_live_backup_is_consistent_while_the_till_keeps_selling(a, app, settin
         sold_during_dump.append(a.sell([("KOHV", 1)], 250).status_code)
         return real_fingerprint(c)
 
-    monkeypatch.setattr(backup.subprocess, "run", run)
+    monkeypatch.setattr(backup.subprocess, "Popen", Popen)
     monkeypatch.setattr(backup, "_fingerprint", fingerprint)
     dump_path = tmp_path / "live.dump"
     manifest = backup.dump(settings.admin_database_url, dump_path)
-    monkeypatch.setattr(backup.subprocess, "run", real_run)
+    monkeypatch.setattr(backup.subprocess, "Popen", real_popen)
     monkeypatch.setattr(backup, "_fingerprint", real_fingerprint)
     assert sold_during_dump == [201, 201]
     assert manifest["tables"]["sales"]["rows"] == 1                 # the snapshot, not the later sale

@@ -27,6 +27,28 @@ asukoha ladu)
 
 ## Inventuur
 
+**Iga kaup võrreldakse selle hetke laoseisuga, mil ta loeti (F155, 28.12).** Loendamise ajal võib müüa. Enne võrreldi
+kõike inventuuri alguse seisuga: 24 pudelist müüdi 2, riiulist loeti õiged 22 ja programm kandis veel 2 maha.
+
+- Ilma `as_of` väärtuseta alustatud inventuuris (`as_you_go`) saab rida oma loendushetke `counted_at`. Sama arvu
+  korduv saatmine hetke ei muuda. `counted_ago_s` ütleb, kui kaua rida ühendust ootas.
+- Antud `as_of` tähendab, et kõik loeti sel hetkel ja kantakse paberilt sisse. Nii käituvad ka enne 0087 alustatud mustandid.
+- Kui sama kauba on teine, juba kinnitatud inventuur hiljem üle lugenud, tuleb 409 `count_order` koos kauba nimega.
+- Allpool tähendab „loendushetk“ või `as_of` esimesel juhul rea enda hetke.
+
+**Loetud kogus jääb kehtima, ka siis, kui varasem sündmus jõuab kohale hiljem (F156, 28.12).** Kinnitatud inventuur ütleb:
+„hetkel T oli riiulis X“. Mis toimus enne T, on X-i sees juba arvesse võetud. Enne seda reeglit läks 22 loetud pudelist 20,
+kui kassa saatis kaks varem müüdud pudelit alles pärast kinnitamist.
+
+- Hiljem saabunud varasem liikumine kantakse oma õige ajaga ja kõige varasem hilisem inventuur võtab selle vastupidise
+  kandega vastu (`ref_type = stock_count_late`, hetk = loendushetk). Loetud kogus ei muutu, müügi omahind jääb müügile.
+- `GET /inventory/counts/{id}` näitab seda real (`late_qty_micro`, `late_value_cents`) ja kokkuvõttes (`late_cents`).
+- Liikumine, mahakandmine ja tootmine võtavad `happened_at` ehk millal see tegelikult toimus: ajavööndiga, mitte tulevikus,
+  kõige rohkem 92 päeva tagasi. Tühi tähendab „praegu“. Kontoris on väli peidus nupu „Juhtus varem?“ taga.
+- Arve või saateleht, mille kaup loeti selle kuupäeval või hiljem, küsib kinnitamisel (409 `counted_since`): kas kaup oli
+  loendamise ajal juba riiulis? Vastus läheb kaasa `happened_at` väljal. Kaubad annab `GET …/documents/{id}/counted-since`.
+- Kontoris kirjutatud kellaaeg on alati Eesti aeg, mis tahes vööndis arvuti ka on.
+
 | Samm | Päring | Reegel |
 |---|---|---|
 | Alusta | `POST /inventory/counts {warehouse_id, as_of?, note?}` | `as_of` (vaikimisi praegu) ei tohi olla tulevikus ega varasem kui selle lao viimane kinnitatud inventuur (409 `count_order`) |
@@ -60,7 +82,8 @@ Kinnitamisel tehakse järgmist:
 
 „Ladu“ alla tulevad vahekaardid **Mahakandmine** ja **Inventuur**. Inventuur avaneb vaikimisi pimedana.
 Linnukese eemaldamisel näeb arvestuslikku kogust ja vahet. Kogus 0 küsib eraldi kinnitust („jah, 0“).
-Kinnitamine ja tühistamine küsivad kinnitust dialoogis.
+Iga loetud rea juures on loendamise kellaaeg. Enne kinnitamist näitab leht suurimad vahed ja lugemata kaubad.
+„Loetud varem paberile?“ avab kuupäeva ja kellaaja välja ning kogu inventuur kehtib selle hetke kohta.
 
 **Müügid, mis on alles laoseisu jõudmas.** `GET /inventory/counts/{id}` annab mustandil välja
 `pending_stock_events`: mitu müüki või tagastust enne `as_of` hetke ei ole veel laos kirjas. Kuni see ei
@@ -87,3 +110,17 @@ tuleb senine teade ja nupp töötab uuesti.
 - `tests/test_stocktake_auth.py`: päris seansid. Kassapidaja ei tohi, teise asukoha juht ei tohi.
 - `tests_e2e/test_stocktake_ui.py`: moodul „ladu“.
 - `tests_e2e/test_stocktake_pending_ui.py`: laotöötleja käivitub ainult testi käsul, nii et ootamine on korratav.
+
+## Loendamine kirjutades või rääkides (T9, 30.12)
+
+Pooleli inventuuris „Kirjuta või räägi“: „limonaad kolm kasti viis, jahu 9,5 kg, sool null“. Programm näitab kirjutamise ajal,
+mida ta mõistis, ja üks vajutus kannab selged read samasse loendusse. Edasi kehtib kõik nagu trükitud kogusel: salvestamine,
+ühenduse katkemine, ülevaatus ja kinnitamine.
+
+- **Ei ole tehisaru ega teenus.** Reeglid on lehel endal (`count-text.mjs`). Rääkimiseks on telefoni klaviatuuri mikrofon; seda, kuhu
+  klaviatuur heli saadab, määrab telefoni seadistus, mitte AXAR. AXAR ise heli ei salvesta ega saada.
+- **Mõistab:** arvud numbrite ja sõnadega („kakskümmend viis“, „üheksa koma viis“, „kolm ja pool“), ühikud, kauba pakendid, käändes nimed,
+  järjekord „3 kasti limonaadi“, kauba triipkood, arv kauba nimes („Mineraalvesi 0,5 l 24“).
+- **Ootab inimest:** mitu sobivat kaupa või pakendit, nimi ainult osalt sama, kogus puudub, vale ühik, pool tükki, kaks arvu järjest, null.
+- **Juba loetud kaup:** inimene valib, kas kirjutada asemele või liita. Sama kaup kahel riiulil samas tekstis liidetakse.
+- Fotolt lugemist ei ole: see vajab tasulist tehisaru ja omaniku otsust.

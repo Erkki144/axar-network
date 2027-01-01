@@ -16,7 +16,7 @@ def test_every_refusal_the_product_form_translates_is_one_the_server_says():
     assert len(said) >= 8
     source = (ROOT / "catalog.py").read_text(encoding="utf-8")
     words = [re.sub(r"\{[^}]*\}", "7", "".join(re.findall(r'"([^"]*)"', m)))
-             for m in re.findall(r"raise (?:Conflict|InvalidCatalog)\((.+?)\)\n", source, re.S)]
+             for m in re.findall(r"raise (?:Conflict|Forbidden|InvalidCatalog|NotFound)\((.+?)\)\n", source, re.S)]
     lost = [r for r in said if not any(re.search(r, w) for w in words)]
     assert not lost, f"catalog.py no longer says: {lost}"
 
@@ -26,7 +26,7 @@ def test_a_redraw_never_starts_the_forms_over():
     assert "newForm ??= newProductBox();" in FORM and FORM.count("newProductBox()") == 2
     calls = re.findall(r"openProduct\(body, [\w.]+(.*?)\);", FORM)
     redraws = [c for c in calls if "keep: true" in c]
-    assert len(redraws) == 3, "render() (for the whole company and for one place) and a new variant only redraw the card"
+    assert len(redraws) == 6, "render() (for the whole company and for one place), another group, a new variant and an extra added or removed only redraw the card"
 
 
 def _refusals(name):
@@ -37,7 +37,7 @@ def _refusals(name):
         if not (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call) and node.exc.args):
             continue
         a = node.exc.args[0]
-        if node.exc.func.id == "ValueError":
+        if getattr(node.exc.func, "id", None) == "ValueError":
             continue
         parts = a.values if isinstance(a, ast.JoinedStr) else [a]
         out.append((node.lineno, "".join(p.value if isinstance(p, ast.Constant) else "7" for p in parts)))
@@ -54,7 +54,7 @@ def test_every_refusal_of_the_stock_is_said_in_estonian():
     words = (ROOT / "static/office/stock-words.mjs").read_text(encoding="utf-8")
     said = re.findall(r"^  \[/(.+?)/, \(", words, re.M)
     assert len(said) > 60
-    server = _refusals("inventory.py") + _refusals("item_groups.py") + _refusals("stock_order.py") + _refusals("recipe_use.py") + _refusals("allergens.py") + _refusals("supplier_credits.py")
+    server = _refusals("inventory.py") + _refusals("item_groups.py") + _refusals("stock_order.py") + _refusals("recipe_use.py") + _refusals("allergens.py") + _refusals("supplier_credits.py") + _refusals("opening_stock.py") + _refusals("dishes.py")
     english = [(n, w) for n, w in server if not w.startswith(WORKER + ESTONIAN) and not any(re.search(r, w) for r in said)]
     assert not english, english
     lost = [r for r in said if r != "^Viga 422$" and not any(re.search(r, w) for _, w in server)]
@@ -67,7 +67,10 @@ def test_a_stock_form_never_shows_the_raw_refusal_and_never_loses_its_key():
     assert not raw, raw
     # F94: a refused form set its key to null and every later press sent the word "null" ("Viga 422").
     assert not re.search(r"refused\(e\)\) \w+Key = null", form)
-    assert len(re.findall(r"if \(refused\(e\)\) \w+Key = newKey\(\)", form)) == 3
+    assert len(re.findall(r"if \(refused\(e\)\) \w+Key = newKey\(\)", form)) == 2
+    # Both ways to book made batches share one function: only a refusal, or the answer itself, ends the key.
+    book = form[form.index('function bookBatches('):form.index('function produceForm(')]
+    assert book.count('key.drop()') == 2 and 'if (refused(e)) key.drop()' in book and 'newKey' not in book
 
 
 def _said_in(name, functions):
@@ -83,7 +86,8 @@ def _said_in(name, functions):
                 continue
             kind = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
             if kind not in ("Conflict", "NotFound", "Forbidden", "InvalidGrant", "InvalidCredentials", "Locked", "WeakSecret",
-                            "BadMapCell", "InvalidRoute", "TableBusy", "BankLineChanged", "InvalidPayment", "IdempotencyConflict"):
+                            "BadMapCell", "InvalidRoute", "TableBusy", "BankLineChanged", "InvalidPayment", "IdempotencyConflict",
+                            "InvalidInventory", "VariantRequired"):
                 continue
             arms = [node.args[0].body, node.args[0].orelse] if isinstance(node.args[0], ast.IfExp) else [node.args[0]]
             for a in arms:
@@ -94,15 +98,24 @@ def _said_in(name, functions):
 
 
 SETUP = {
+    "buildings.py": ["rename", "places_of"],
     "auth.py": ["password_login", "create_enrollment_code", "revoke_device", "require_admin", "_check_roles", "check_password",
-                "create_staff_ready", "_managed_staff", "generate_pin", "set_register_grants", "set_back_office_credentials",
+                "create_staff_ready", "_managed_staff", "_require_pin_right", "generate_pin", "set_register_grants", "set_back_office_credentials",
                 "change_staff", "_lock_managed",
                 "deactivate_staff", "return_staff"],
-    "api.py": ["admin_location_create", "admin_location_update", "admin_register_create", "admin_register_update", "_admin_kitchen",
+    "api.py": ["admin_location_create", "admin_location_update", "admin_location_building", "admin_building_rename",
+               "admin_register_create", "admin_register_update", "_admin_kitchen",
                "admin_kitchen_create", "admin_kitchen_update", "_cell_conflict", "_table_race", "admin_table_create",
                "admin_table_update", "admin_kitchen_timers", "admin_kitchen_routes", "pos_settings_put"],
     "orders.py": ["set_table_active"],
     "payments.py": ["decide_bank_line", "bank_line"],
+    "catering_drafts.py": ["_scope", "draft", "_verified_payload", "_replay", "save", "detail"],
+    "catering_preview.py": ["_browser_int", "preview"],
+    "catering_menus.py": ["save"],
+    "event_costs.py": ["_text", "_replay", "add", "event_of", "void"],
+    "event_goods.py": ["_replay", "_next", "take", "entry_of", "bring_back"],
+    "catering_offer.py": ["offer"],
+    "catering_offers.py": ["_seen", "_payload", "_sums", "_sheet", "_replay", "save", "mark"],
 }
 
 
@@ -120,7 +133,7 @@ def test_every_refusal_of_the_set_up_and_of_the_sign_in_is_said_in_estonian():
 def test_nothing_of_one_person_is_left_in_the_office_for_the_next():
     """F97: a PIN, an authenticator key and an enrolment code live in the office module. It starts anew for another person."""
     app = (ROOT / "static/office/app.mjs").read_text(encoding="utf-8")
-    assert "function forgetPerson() { inventoryUi.forget(); officeUi = newOffice(); }" in app
+    assert "function forgetPerson() { forgetLists(); inventoryUi.forget(); officeUi = newOffice(); }" in app
     assert app.count("forgetPerson();") == 2
 
 

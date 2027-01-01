@@ -87,6 +87,19 @@ class TenantCounter(Base):
     value: Mapped[int] = mapped_column(Integer)
 
 
+class Building(Base):
+    """Several places of a company under one roof (#32), see ``buildings.py``."""
+
+    __tablename__ = "buildings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    name_key: Mapped[str] = mapped_column(String(240))  # the name without letter case: one building, one name
+
+    __table_args__ = (UniqueConstraint("tenant_id", "name_key", name="uq_building_name"),)
+
+
 class Location(Base):
     __tablename__ = "locations"
 
@@ -99,6 +112,7 @@ class Location(Base):
     # Owner 08.12: kitchen screen timer – yellow / red after this many minutes (office sets).
     kds_warn_min: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
     kds_late_min: Mapped[int] = mapped_column(Integer, default=15, server_default="15")
+    building_id: Mapped[int | None] = mapped_column(ForeignKey("buildings.id"), nullable=True)
 
     __table_args__ = (UniqueConstraint("tenant_id", "code"),
                       Index("uq_location_tenant_id", "tenant_id", "id", unique=True))
@@ -178,7 +192,128 @@ class Product(Base):
     variant_of_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True, index=True)
     variant_label: Mapped[str | None] = mapped_column(String(60), nullable=True)
 
+    # The most it may be put down, in per cent (owner 30.12); 0 = no discounts, NULL = as its group says (discounts.py).
+    discount_max_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
     __table_args__ = (UniqueConstraint("tenant_id", "sku"),)
+
+
+class Discount(Base):
+    """A discount OFFICE has set up and a till chooses by its name (``discounts.py``). Never deleted, only taken out of use."""
+
+    __tablename__ = "discounts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    name: Mapped[str] = mapped_column(String(40))
+    pct: Mapped[int] = mapped_column(Integer)
+    up_to: Mapped[bool] = mapped_column(default=False, server_default=text("false"))          # the seller chooses, at most pct
+    reason_code: Mapped[str] = mapped_column(String(20))
+    needs_manager: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("locations.id"), nullable=True)   # NULL = every place
+    everything: Mapped[bool] = mapped_column(default=True, server_default=text("true"))       # else only what DiscountScope names
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+
+    __table_args__ = (CheckConstraint("pct BETWEEN 1 AND 100", name="ck_discount_pct"),)
+
+
+class Combo(Base):
+    """Several products sold together at one price (``combos.py``). What it is stands in its versions. Never deleted."""
+
+    __tablename__ = "combos"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("locations.id"), nullable=True)   # NULL = every place
+    active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+
+
+class ComboVersion(Base):
+    """What a combo is called, costs and holds. Never edited once decided: draft -> approved | rejected | withdrawn."""
+
+    __tablename__ = "combo_versions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    combo_id: Mapped[int] = mapped_column(ForeignKey("combos.id"), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    price_cents: Mapped[int] = mapped_column(BigInteger)
+    parts: Mapped[str] = mapped_column(Text)                 # [{"name": "Jook", "products": [3, 8]}]: one of each part's products
+    days: Mapped[int] = mapped_column(Integer)               # bit 0 = Monday
+    turn: Mapped[int | None] = mapped_column(Integer, nullable=True)     # the approved ones of a combo, 1, 2, 3: the last one holds
+    status: Mapped[str] = mapped_column(String(12))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    decided_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+    __table_args__ = (CheckConstraint("price_cents > 0", name="ck_combo_version_price"),
+                      CheckConstraint("days BETWEEN 1 AND 127", name="ck_combo_version_days"),
+                      UniqueConstraint("combo_id", "turn", name="uq_combo_version_turn"))
+
+
+class TimePrice(Base):
+    """An approved price of a product between two times of some days (``time_prices.py``). Never edited once decided: draft
+    -> approved | rejected | withdrawn. An approved one holds until ``ended_at``."""
+
+    __tablename__ = "time_prices"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("locations.id"), nullable=True)   # NULL = every place
+    price_cents: Mapped[int] = mapped_column(BigInteger)
+    days: Mapped[int] = mapped_column(Integer)               # the days it starts on, bit 0 = Monday
+    from_minute: Mapped[int] = mapped_column(Integer)        # 660 = 11.00, held
+    to_minute: Mapped[int] = mapped_column(Integer)          # 840 = 14.00, not held any more; not after the start = the next day
+    first_day: Mapped[date | None] = mapped_column(nullable=True)
+    last_day: Mapped[date | None] = mapped_column(nullable=True)
+    timezone: Mapped[str] = mapped_column(String(64))        # whose clock: the centre and every till read the same one
+    replaces_id: Mapped[str | None] = mapped_column(String(36), nullable=True)     # ends when this one is approved
+    status: Mapped[str] = mapped_column(String(12))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    decided_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    ended_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+    __table_args__ = (CheckConstraint("price_cents > 0", name="ck_time_price_cents"),
+                      CheckConstraint("days BETWEEN 1 AND 127", name="ck_time_price_days"),
+                      CheckConstraint("from_minute BETWEEN 0 AND 1439 AND to_minute BETWEEN 0 AND 1440 AND from_minute <> to_minute",
+                                      name="ck_time_price_window"))
+
+
+class DiscountScope(Base):
+    """A product, or a group with its subgroups, that a named discount is for."""
+
+    __tablename__ = "discount_scopes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    discount_id: Mapped[int] = mapped_column(ForeignKey("discounts.id"), index=True)
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("product_groups.id"), nullable=True)
+
+    __table_args__ = (UniqueConstraint("discount_id", "product_id", name="uq_discount_scope_product"),
+                      UniqueConstraint("discount_id", "group_id", name="uq_discount_scope_group"),
+                      CheckConstraint("(product_id IS NULL) <> (group_id IS NULL)", name="ck_discount_scope_one"))
+
+
+class ProductExtra(Base):
+    """An extra offered with a product, or with every product of a group and its subgroups (``extras.py``)."""
+
+    __tablename__ = "product_extras"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    extra_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("product_groups.id"), nullable=True)
+
+    __table_args__ = (UniqueConstraint("tenant_id", "extra_id", "product_id", name="uq_product_extra_product"),
+                      UniqueConstraint("tenant_id", "extra_id", "group_id", name="uq_product_extra_group"),
+                      CheckConstraint("(product_id IS NULL) <> (group_id IS NULL)", name="ck_product_extra_one_place"))
 
 
 class ProductAvailability(Base):
@@ -211,6 +346,9 @@ class ProductGroup(Base):
     active: Mapped[bool] = mapped_column(default=True)
     default_tax: Mapped[str | None] = mapped_column(String(32), nullable=True)
     default_station: Mapped[str | None] = mapped_column(String(16), nullable=True)     # kitchen | bar | none
+    # Not a default but how the group is served now: 1 = at once, 2-4 = waits for its course; NULL = ask the group above.
+    course: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    discount_max_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)      # as on a product; NULL = as the group above
 
 
 class MenuDraft(Base):
@@ -344,6 +482,8 @@ class PriceVersion(Base):
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
     price_list_id: Mapped[int | None] = mapped_column(ForeignKey("price_lists.id"), nullable=True)
     price_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # VAT-inclusive
+    # On a list only, with no price: the base price again. Without it a list price could never be taken away.
+    follows_base: Mapped[bool] = mapped_column(default=False)
     valid_from: Mapped[datetime]
     status: Mapped[str] = mapped_column(String(12), default="draft")
     reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
@@ -463,6 +603,8 @@ class Sale(Base):
     # False on older sales and when the plan could not be resolved at sale time (no recipe yet …):
     # then the consumer resolves as before and blocks visibly until the setup is fixed.
     consumption_planned: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    # Owner 29.12: the customer takes it along. Only a counter sale says so; price and VAT are the same.
+    away: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
 
     lines: Mapped[list["SaleLine"]] = relationship(
         back_populates="sale", order_by="SaleLine.line_no", lazy="selectin"
@@ -496,6 +638,7 @@ class SaleLine(Base):
     discount_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
     discount_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)
     discount_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    discount_name: Mapped[str | None] = mapped_column(String(40), nullable=True)      # OFFICE's named discount, as it was called
     gross_cents: Mapped[int] = mapped_column(BigInteger)
     tax_category: Mapped[str] = mapped_column(String(32))
     vat_rate_bp: Mapped[int] = mapped_column(Integer)
@@ -504,6 +647,12 @@ class SaleLine(Base):
 
     reporting_group_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     reporting_group_source: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    extra_of: Mapped[int | None] = mapped_column(Integer, nullable=True)      # the line_no of the dish it was sold with
+    # A part of a combo (combos.py): which one on this bill, its approved words, and what each unit gives up of its price.
+    combo_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    combo_version_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    combo_name: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    combo_off_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     sale: Mapped[Sale] = relationship(back_populates="lines")
 
@@ -819,9 +968,18 @@ class Order(Base):
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
     sale_id: Mapped[str | None] = mapped_column(ForeignKey("sales.id"), nullable=True, unique=True)
-    merged_into: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True)
+    merged_into: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True, index=True)
     # Owner 08.12 (käigud): the highest course already called to the kitchen.
     fired_course: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    away: Mapped[bool] = mapped_column(default=False, server_default=text("false"))     # see Sale.away
+    # Owner 29.12 (arve jagamine): a guest's own bill at a table points at the table's bill. NULL = the table's
+    # bill itself. While any bill of a table is unpaid, exactly one of them is the table's (``orders.hand_over``).
+    part_of: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True, index=True)
+    # The bill it was split from at the same table. It stays when that bill is paid first (``part_of`` does not), so
+    # what one company spent can be added up. NULL = the first bill of its company.
+    visit_of: Mapped[str | None] = mapped_column(ForeignKey("orders.id"), nullable=True, index=True)
+    # Owner 30.12: how many sit at the table, on the table's own bill; NULL = nobody counted. No sum depends on it.
+    guests: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     lines: Mapped[list["OrderLine"]] = relationship(
         back_populates="order", order_by="OrderLine.id", lazy="selectin"
@@ -829,10 +987,10 @@ class Order(Base):
     table: Mapped[DiningTable] = relationship(lazy="selectin")
 
     __table_args__ = (
-        # One open (or partially paid) bill per table, enforced by the database.
+        # One open (or partially paid) bill per table beside its parts, enforced by the database.
         Index("uq_one_open_order_per_table", "table_id", unique=True,
-              sqlite_where=text("status IN ('open', 'partially_paid')"),
-              postgresql_where=text("status IN ('open', 'partially_paid')")),
+              sqlite_where=text("status IN ('open', 'partially_paid') AND part_of IS NULL"),
+              postgresql_where=text("status IN ('open', 'partially_paid') AND part_of IS NULL")),
     )
 
 
@@ -860,8 +1018,15 @@ class OrderLine(Base):
     discount_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)
     discount_text: Mapped[str | None] = mapped_column(String(140), nullable=True)
     discount_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    discount_name: Mapped[str | None] = mapped_column(String(40), nullable=True)
     discount_approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     course: Mapped[int | None] = mapped_column(Integer, nullable=True)   # 1–4; NULL = at once
+    extras: Mapped[str | None] = mapped_column(Text, nullable=True)      # what it is ordered with, on each unit (extras.dump)
+    # A part of a combo (combos.py): which one on this bill, its approved words, and what each unit gives up of its price.
+    combo_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    combo_version_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    combo_name: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    combo_off_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     order: Mapped[Order] = relationship(back_populates="lines")
 
@@ -885,6 +1050,7 @@ class KitchenTicket(Base):
     ticket_no: Mapped[int] = mapped_column(Integer)
     table_name: Mapped[str] = mapped_column(String(100))
     status: Mapped[str] = mapped_column(String(16), default="new")  # new|in_progress|ready|served
+    away: Mapped[bool] = mapped_column(default=False, server_default=text("false"))     # see Sale.away
     idempotency_key: Mapped[str] = mapped_column(String(128))
     created_at: Mapped[datetime]
     ready_at: Mapped[datetime | None] = mapped_column(nullable=True)
@@ -908,11 +1074,15 @@ class KitchenTicketLine(Base):
     quantity: Mapped[int] = mapped_column(Integer)
     station: Mapped[str | None] = mapped_column(String(16), nullable=True)   # kitchen | bar
     note: Mapped[str | None] = mapped_column(String(140), nullable=True)     # "ilma sibulata"
+    extras: Mapped[str | None] = mapped_column(Text, nullable=True)          # "+ Peekon, + 2 × Juust" on each unit
+    combo_name: Mapped[str | None] = mapped_column(String(60), nullable=True)
     # Owner 08.12: the office decides which kitchen (and its printer) makes each line;
     # NULL = not routed (every screen of the place shows it, as before).
     kitchen_id: Mapped[int | None] = mapped_column(ForeignKey("kitchens.id"), nullable=True)
     ready_at: Mapped[datetime | None] = mapped_column(nullable=True)   # this kitchen's part is done
     started_at: Mapped[datetime | None] = mapped_column(nullable=True)  # "töös": the kitchen started it
+    # One item made while the rest still cooks. Not ``ready_at``: the waiter is called when the kitchen's part is whole.
+    crossed_at: Mapped[datetime | None] = mapped_column(nullable=True)
     course: Mapped[int | None] = mapped_column(Integer, nullable=True)      # "K2" on the kitchen screen
 
 
@@ -1683,7 +1853,8 @@ class StockMovement(Base):
     """Append-only. kind: receipt | supplier_return | sale_consumption |
     production_consumption | production_output | invoice_adjustment |
     cogs_adjustment (qty 0, value moved to COGS) | refund_restock | transfer_out |
-    transfer_in | write_off | count_gain | count_loss (#60 S1: expense, not COGS)."""
+    transfer_in | write_off | count_gain | count_loss (#60 S1: expense, not COGS) |
+    event_use (goods of a catering event, and what came back; neither a sale nor a loss)."""
 
     __tablename__ = "stock_movements"
 
@@ -1846,6 +2017,50 @@ class RecipeLine(Base):
     loss_bp: Mapped[int | None] = mapped_column(Integer, nullable=True)     # the share of it that is thrown away
 
 
+class DishCard(Base):
+    """How a dish (or a batch product) is made (``dishes.py``). What goes into it is its recipe."""
+
+    __tablename__ = "dish_cards"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id"), nullable=True)
+    output_item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id"), nullable=True)
+    version: Mapped[int] = mapped_column(Integer)
+    minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    steps: Mapped[str] = mapped_column(Text)                   # one line is one step
+    updated_by: Mapped[str] = mapped_column(String(64))
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+    __table_args__ = (UniqueConstraint("tenant_id", "id", name="uq_dish_card_scope"),
+                      UniqueConstraint("tenant_id", "product_id", name="uq_dish_card_product"),
+                      UniqueConstraint("tenant_id", "output_item_id", name="uq_dish_card_item"),
+                      CheckConstraint("(product_id IS NULL) <> (output_item_id IS NULL)", name="ck_dish_card_one_dish"))
+
+
+class DishPicture(Base):
+    """A picture of a dish. The picture itself never changes; only its place among the others does."""
+
+    __tablename__ = "dish_pictures"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    card_id: Mapped[int] = mapped_column(Integer)
+    position: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    thumb: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+    __table_args__ = (ForeignKeyConstraint(["tenant_id", "card_id"], ["dish_cards.tenant_id", "dish_cards.id"], name="fk_dish_picture_card"),
+                      UniqueConstraint("tenant_id", "card_id", "sha256", name="uq_dish_picture_once"),
+                      CheckConstraint("length(content) BETWEEN 1 AND 1500000 AND length(thumb) BETWEEN 1 AND 100000",
+                                      name="ck_dish_picture_size"))
+
+
 class ProductionBatch(Base):
     __tablename__ = "production_batches"
 
@@ -1886,7 +2101,8 @@ class StockWriteOff(Base):
 
 
 class StockCount(Base):
-    """Stocktake (inventuur) of one warehouse at the moment ``as_of``: draft -> posted | cancelled."""
+    """Stocktake (inventuur) of one warehouse: draft -> posted | cancelled. ``as_you_go``: every item is compared
+    with the book at the moment it was counted (``StockCountLine.counted_at``); otherwise all at ``as_of``."""
 
     __tablename__ = "stock_counts"
 
@@ -1895,6 +2111,7 @@ class StockCount(Base):
     warehouse_id: Mapped[int] = mapped_column(ForeignKey("warehouses.id"))
     status: Mapped[str] = mapped_column(String(10))
     as_of: Mapped[datetime]
+    as_you_go: Mapped[bool] = mapped_column(default=False, server_default=false())
     note: Mapped[str | None] = mapped_column(String(300), nullable=True)
     gain_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     loss_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
@@ -1908,7 +2125,7 @@ class StockCount(Base):
 
 class StockCountLine(Base):
     """One item of a count. ``counted_qty_micro`` None = not counted (changes nothing). The book
-    quantity at ``as_of``, the adjustment and its value are kept when the count is posted."""
+    quantity at the moment it was counted, the adjustment and its value are kept when the count is posted."""
 
     __tablename__ = "stock_count_lines"
 
@@ -1917,6 +2134,7 @@ class StockCountLine(Base):
     count_id: Mapped[str] = mapped_column(ForeignKey("stock_counts.id"), index=True)
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
     counted_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    counted_at: Mapped[datetime | None] = mapped_column(nullable=True)
     confirm_zero: Mapped[bool] = mapped_column(default=False, server_default=false())
     book_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     adjustment_qty_micro: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
@@ -2025,6 +2243,8 @@ class Device(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
     failed_pin_attempts: Mapped[int] = mapped_column(Integer, default=0)
     pin_locked_until: Mapped[datetime | None] = mapped_column(nullable=True)
+    # A till with its own database: when it last said that its products and prices are the centre's.
+    goods_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
 
     __table_args__ = (
@@ -2346,6 +2566,58 @@ class PeopleWorkRevision(Base):
         CheckConstraint("ends_at IS NULL OR ends_at > starts_at", name="ck_people_work_duration"),
         CheckConstraint("(kind <> 'plan' AND status <> 'approved') OR ends_at IS NOT NULL",
                         name="ck_people_work_closed"),
+    )
+
+
+class PeopleWorkShareRevision(Base):
+    """What one shift was for, as somebody said it (#415 W1). The shift stays the only source of time and pay."""
+    __tablename__ = "people_work_share_revisions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    series_id: Mapped[str] = mapped_column(String(36))
+    revision: Mapped[int] = mapped_column(Integer)
+    staff_id: Mapped[str] = mapped_column(String(36))
+    work_revision_id: Mapped[str] = mapped_column(String(36))          # the working time that was looked at
+    note: Mapped[str] = mapped_column(String(300))
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "staff_id", "work_revision_id"],
+                             ["people_work_revisions.tenant_id", "people_work_revisions.staff_id", "people_work_revisions.id"]),
+        UniqueConstraint("tenant_id", "id", name="uq_people_work_share_id"),
+        UniqueConstraint("tenant_id", "series_id", "revision", name="uq_people_work_share_revision"),
+        UniqueConstraint("tenant_id", "request_key", name="uq_people_work_share_request"),
+        CheckConstraint("revision >= 1", name="ck_people_work_share_revision"),
+    )
+
+
+class PeopleWorkShare(Base):
+    """Seconds of the shift for one event or one place. The database itself refuses another company's event."""
+    __tablename__ = "people_work_shares"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    revision_id: Mapped[str] = mapped_column(String(36))
+    position: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(16))
+    draft_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    location_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    activity: Mapped[str] = mapped_column(String(16))
+    seconds: Mapped[int] = mapped_column(Integer)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "revision_id"], ["people_work_share_revisions.tenant_id", "people_work_share_revisions.id"]),
+        ForeignKeyConstraint(["tenant_id", "draft_id"], ["catering_drafts.tenant_id", "catering_drafts.id"]),
+        ForeignKeyConstraint(["tenant_id", "location_id"], ["locations.tenant_id", "locations.id"]),
+        UniqueConstraint("tenant_id", "revision_id", "position", name="uq_people_work_share_line"),
+        CheckConstraint("seconds > 0", name="ck_people_work_share_seconds"),
+        CheckConstraint("(kind = 'event' AND draft_id IS NOT NULL AND location_id IS NULL) OR "
+                        "(kind IN ('sales_place','production','transport','administration') AND draft_id IS NULL AND location_id IS NOT NULL)",
+                        name="ck_people_work_share_carrier"),
     )
 
 
@@ -2923,7 +3195,139 @@ class CateringDraftRevision(Base):
     )
 
 
-APPEND_ONLY = (CateringDraft, CateringDraftRevision, SafeDeviationEvent, SafePublication, SafeObservation, SafeDocument, SafeFormRevision, PeopleAccessTemplateRevision, PeopleAccessRevision, StockOpeningIntent, StockOpeningDecision, PeopleContractRevision, PeopleContractAcknowledgment, PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
+class CateringCostEntry(Base):
+    """What an event really cost beside work and goods, with its source. Taking back is a row of its own."""
+    __tablename__ = "catering_cost_entries"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    draft_id: Mapped[str] = mapped_column(String(36))
+    kind: Mapped[str] = mapped_column(String(16))
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    cost_date: Mapped[date] = mapped_column(Date)
+    source: Mapped[str] = mapped_column(String(200))
+    reverses_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "draft_id"], ["catering_drafts.tenant_id", "catering_drafts.id"]),
+        ForeignKeyConstraint(["tenant_id", "draft_id", "kind", "reverses_id"],
+                             ["catering_cost_entries.tenant_id", "catering_cost_entries.draft_id", "catering_cost_entries.kind", "catering_cost_entries.id"]),
+        UniqueConstraint("tenant_id", "draft_id", "kind", "id", name="uq_catering_cost_entry"),
+        UniqueConstraint("tenant_id", "reverses_id", name="uq_catering_cost_reversal"),
+        UniqueConstraint("tenant_id", "request_key", name="uq_catering_cost_request"),
+        CheckConstraint("kind IN ('transport','rental','packaging','other','overhead')", name="ck_catering_cost_kind"),
+        CheckConstraint("(reverses_id IS NULL AND amount_cents >= 0) OR (reverses_id IS NOT NULL AND amount_cents <= 0)", name="ck_catering_cost_amount"),
+        Index("ix_catering_cost_entries_event", "tenant_id", "draft_id"),
+    )
+
+
+class CateringGoodsEntry(Base):
+    """Goods an event took from the stock, or (``returns_id``) what of them came back. Its lines are the ``event_use`` movements."""
+    __tablename__ = "catering_goods_entries"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    draft_id: Mapped[str] = mapped_column(String(36))
+    warehouse_id: Mapped[int] = mapped_column(Integer)
+    returns_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    value_cents: Mapped[int] = mapped_column(BigInteger)                 # cost to the event; what came back is negative
+    unpriced_items: Mapped[str] = mapped_column(Text)                    # JSON list: goods whose price nobody knew then
+    happened_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    business_date: Mapped[date] = mapped_column(Date)
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "draft_id"], ["catering_drafts.tenant_id", "catering_drafts.id"]),
+        ForeignKeyConstraint(["tenant_id", "warehouse_id"], ["warehouses.tenant_id", "warehouses.id"]),
+        ForeignKeyConstraint(["tenant_id", "draft_id", "warehouse_id", "returns_id"],
+                             ["catering_goods_entries.tenant_id", "catering_goods_entries.draft_id", "catering_goods_entries.warehouse_id", "catering_goods_entries.id"]),
+        UniqueConstraint("tenant_id", "draft_id", "warehouse_id", "id", name="uq_catering_goods_entry"),
+        UniqueConstraint("tenant_id", "request_key", name="uq_catering_goods_request"),
+        CheckConstraint("(returns_id IS NULL AND value_cents >= 0) OR (returns_id IS NOT NULL AND value_cents <= 0)", name="ck_catering_goods_value"),
+        Index("ix_catering_goods_entries_event", "tenant_id", "draft_id"),
+    )
+
+
+class CateringMenuRevision(Base):
+    """One version of a named catering menu; the newest one is in use. No price list, stock or money."""
+    __tablename__ = "catering_menu_revisions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    menu_id: Mapped[str] = mapped_column(String(36))
+    revision: Mapped[int] = mapped_column(Integer)
+    location_id: Mapped[int | None] = mapped_column(Integer, nullable=True)      # none: the whole company's
+    name: Mapped[str] = mapped_column(String(120))
+    active: Mapped[bool]
+    lines_json: Mapped[str] = mapped_column(Text)
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "location_id"], ["locations.tenant_id", "locations.id"]),
+        UniqueConstraint("tenant_id", "menu_id", "revision", name="uq_catering_menu_revision"),
+        UniqueConstraint("tenant_id", "request_key", name="uq_catering_menu_request"),
+        CheckConstraint("revision >= 1", name="ck_catering_menu_revision"),
+    )
+
+
+class CateringOfferRevision(Base):
+    """One version of an offer, kept as the client got it. Not a sale, an invoice or a reservation."""
+    __tablename__ = "catering_offer_revisions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    offer_id: Mapped[str] = mapped_column(String(36))
+    revision: Mapped[int] = mapped_column(Integer)
+    number: Mapped[str] = mapped_column(String(20))
+    location_id: Mapped[int] = mapped_column(Integer)
+    valid_until: Mapped[date] = mapped_column(Date)
+    change_reason: Mapped[str] = mapped_column(String(200))
+    payload_json: Mapped[str] = mapped_column(Text)
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "location_id"], ["locations.tenant_id", "locations.id"]),
+        UniqueConstraint("tenant_id", "offer_id", "revision", name="uq_catering_offer_revision"),
+        UniqueConstraint("tenant_id", "number", "revision", name="uq_catering_offer_number"),
+        UniqueConstraint("tenant_id", "request_key", name="uq_catering_offer_request"),
+        CheckConstraint("revision >= 1", name="ck_catering_offer_revision"),
+    )
+
+
+class CateringOfferMark(Base):
+    """What a person says became of one version: sent, accepted or declined, by whom and when."""
+    __tablename__ = "catering_offer_marks"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    offer_id: Mapped[str] = mapped_column(String(36))
+    seq: Mapped[int] = mapped_column(Integer)
+    revision: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(16))
+    on_date: Mapped[date] = mapped_column(Date)
+    draft_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    person: Mapped[str] = mapped_column(String(200))
+    note: Mapped[str] = mapped_column(String(200))
+    request_key: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "offer_id", "revision"],
+                             ["catering_offer_revisions.tenant_id", "catering_offer_revisions.offer_id", "catering_offer_revisions.revision"]),
+        UniqueConstraint("tenant_id", "offer_id", "seq", name="uq_catering_offer_mark"),
+        UniqueConstraint("tenant_id", "request_key", name="uq_catering_offer_mark_request"),
+        CheckConstraint("kind IN ('sent', 'accepted', 'declined')", name="ck_catering_offer_mark_kind"),
+        CheckConstraint("(kind = 'accepted') = (draft_id IS NOT NULL)", name="ck_catering_offer_mark_choice"),
+    )
+
+
+APPEND_ONLY = (CateringGoodsEntry, CateringCostEntry, PeopleWorkShareRevision, PeopleWorkShare, CateringOfferRevision, CateringOfferMark, CateringMenuRevision, CateringDraft, CateringDraftRevision, SafeDeviationEvent, SafePublication, SafeObservation, SafeDocument, SafeFormRevision, PeopleAccessTemplateRevision, PeopleAccessRevision, StockOpeningIntent, StockOpeningDecision, PeopleContractRevision, PeopleContractAcknowledgment, PeoplePunchReview, PeoplePunchObservation, StockTransferBatch, ReceivingSource, PeoplePositionAlias, PeoplePositionLink, PeopleZeroWorkReview, PeopleSharedCostRevision, PeopleSharedCostWeight, PeopleScheduleAck, PeoplePayTerm, PeopleWorkRevision, PeopleDayCostRevision, PeopleRecurringCost, PeopleResultClose, Sale, SaleLine, Refund, RefundLine, OutboxEvent, KitchenTicketLine, AuthEvent, StockMovement,
                DrawerCashMovement,
                BankTransaction, BankLineDecision, DeviceJournalEntry, DayClosure, OrderLineMove, KitchenLineMove, KitchenLineDelivery, SaleConsumptionPlan, ProductStockSetting, SalesWarehouseSetting,
                PriceVariance, LateCostShare, PermissionSnapshot, MenuPublication, MenuDeviceAck, SaleGroupReceiptProof, SaleGroupProof)

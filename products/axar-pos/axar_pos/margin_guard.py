@@ -207,14 +207,16 @@ def needed_price(cost: int, rate: int, bp: int) -> int:
     return gross
 
 
-def page(s: Session, tenant_id: str, *, now: datetime, day: date, places: set[int] | None) -> dict:
+def page(s: Session, tenant_id: str, *, now: datetime, day: date, places: set[int] | None, only: int | None = None) -> dict:
+    """``only``: just this product and its variants, for the product card."""
     said = limits(s, tenant_id)
     groups = catalog.groups_by_id(s, tenant_id)
     lists = {x.id: x.name for x in s.scalars(select(PriceList).where(PriceList.tenant_id == tenant_id))}
     outlets = [x for x in s.scalars(select(Location).where(Location.tenant_id == tenant_id).order_by(Location.name, Location.id))
                if places is None or x.id in places]
     prices = {i: catalog.current_prices(s, tenant_id, now, i) for i in {None, *(x.price_list_id for x in outlets)}}
-    products = [p for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.active.is_(True), Product.kind == "standard")
+    products = [p for p in s.scalars(select(Product).where(Product.tenant_id == tenant_id, Product.active.is_(True), Product.kind == "standard",
+                                                              *([] if only is None else [(Product.id == only) | (Product.variant_of_id == only)]))
                                      .order_by(Product.name, Product.id)) if not p.hidden_at_till]
     goods = _Goods(s, tenant_id, day, places)
     ahead = _prices_ahead(s, tenant_id, now)
@@ -245,6 +247,9 @@ def page(s: Session, tenant_id: str, *, now: datetime, day: date, places: set[in
         rate, limit = rates[p.tax_category], _limit_of(p, said, groups)
         for where, at in sorted(sold.items(), key=lambda kv: (kv[0] is not None, lists.get(kv[0]) or "")):
             rows.append(_row(p, where, at, lines, made, prices[where][p.id], rate, limit, goods, lists, ahead, len(outlets)))
+    shown_in = {p.id: _path(groups[p.group_id], groups) if p.group_id in groups else catalog.shown_group({}, p) for p in products}
+    for r in rows:
+        r["group"] = shown_in[r["product_id"]]
     rows.sort(key=lambda r: (not r["over"], r["cost_bp"] is None, -(max(r["cost_bp"] or 0, r["next_bp"] or 0)), r["name"].lower(), r["price_list"] or ""))
     return {"limit_bp": said.get("all"),
             "groups": [{"id": g.id, "name": _path(g, groups), "limit_bp": said.get(_key(g.id, None))}

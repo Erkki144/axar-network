@@ -122,6 +122,25 @@ def test_a_split_bill_puts_only_its_cash_in_the_drawer(shop, till, kati):
     assert failed_checks(shop) == []
 
 
+@pytest.mark.parametrize("parts, cash_due", [
+    ((("cash", 237), ("card", 263)), 237),                             # a part in cash is any amount (owner 30.12)
+    ((("cash", 101), ("cash", 102), ("cash", 297)), 500),              # all in cash: what one payment would be
+    ((("card", 100), ("cash", 399), ("cash", 1)), 400),
+    ((("cash", 499), ("cash", 1)), 500)])
+def test_cash_to_the_cent_reaches_the_centre_as_it_was_taken(shop, till, kati, parts, cash_due):
+    open_drawer(kati, reg(till), 1_000)
+    till.up = False
+    order = start_bill(kati, till)                                     # 5,00
+    for method, amount in parts:
+        tender(kati, till, order, method, amount, 500)
+    till.up = True
+    deliver(till)
+    assert waiting(shop) == []
+    [s] = central(shop, Sale)
+    assert (s.total_cents, s.cash_due_cents) == (500, cash_due)
+    assert failed_checks(shop) == []
+
+
 def test_sending_it_again_records_nothing_twice(shop, till, kati):
     open_drawer(kati, reg(till), 1_000)
     by_card(kati, till)

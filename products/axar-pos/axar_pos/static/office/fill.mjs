@@ -110,3 +110,32 @@ export function createDrafts(el) {
     },
   };
 }
+
+/** Forms whose choices are more than fields (parts, days, ticks): the unsaved form itself waits, by its record, while
+ * the person looks elsewhere, and comes back as it was. Belongs to one office: another person gets a new, empty one. */
+export function createKeptForms(el) {
+  const all = new Map();
+  const quiet = (node) => node.querySelector(':scope > .inv-kept')?.remove();
+  return {
+    any: () => all.size > 0,
+    drop: (key) => all.delete(key),
+    /** ``state()``: everything the form holds, as one text. What is put back to how it was is not unsaved. */
+    watch(key, node, state) {
+      const first = state();
+      const note = () => { if (state() !== first) all.set(key, node); else if (all.get(key) === node) { all.delete(key); quiet(node); } };
+      for (const kind of ['input', 'change', 'click']) node.addEventListener(kind, note);
+      return node;
+    },
+    /** The form that waits for this record, or a new one from ``make()``. ``again``: draws the view after "Alusta uuesti". */
+    form(key, make, again) {
+      const node = all.get(key); if (!node) return make();
+      if (!node.isConnected && !node.querySelector(':scope > .inv-kept')) {        // not while it only stays on the same page
+        const bar = el('div', 'inv-kept'); bar.setAttribute('role', 'status');
+        const b = el('button', 'secondary-btn', 'Alusta uuesti'); b.type = 'button';
+        b.addEventListener('click', (ev) => { ev.stopPropagation(); all.delete(key); again(); });
+        bar.append(el('span', null, 'Sinu pooleli töö on alles. See ei ole veel salvestatud.'), b); node.prepend(bar);
+      }
+      return node;
+    },
+  };
+}

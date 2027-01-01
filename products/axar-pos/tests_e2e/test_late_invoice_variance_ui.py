@@ -51,7 +51,7 @@ def test_open_variance_of_a_late_invoice_is_shown_not_booked_as_cogs(page):  # n
     assert (recon["ok"], recon["cogs_cents"], recon["price_variance_open_cents"]) == (True, 0, 200)
 
     p.reload()
-    p.click("#area-inventory")
+    p.click('[data-tab="invoices"]')
     p.locator('[data-tab="stock"]').click()
     row = p.locator("tr[data-item='KARTUL']")
     expect(row).to_contain_text("8 kg")
@@ -98,7 +98,7 @@ def test_open_variance_of_a_late_invoice_is_shown_not_booked_as_cogs(page):  # n
     expect(proof).to_contain_text("avatud hinnavahe 2,00 €")
     expect(proof).to_contain_text("1 hinnavahe(t) vajab lahendamist.")
     expect(proof).to_contain_text("mitte raamatupidamise vastuvõtukinnitus")
-    p.click("#area-office")
+    p.click("#office-tab-today")
     p.click("#office-tab-recon")
     p.click("#recon-run")
     overall = p.locator('[data-check="R10.stock_ledger"]')
@@ -237,7 +237,7 @@ def test_invoice_before_the_refund_the_office_sees_the_difference_back_in_stock(
     expect(back).to_contain_text("10,00 €")
     expect(p.locator("tr[data-kind='refund_restock']")).to_contain_text("10,00 €")
 
-    p.click("#area-office")
+    p.click("#office-tab-today")
     p.click("#office-tab-invoices")
     row = p.locator(f'#invoice-log > li[data-sale="{sale["id"]}"]')
     row.get_by_role("button", name="Ava arve").click()

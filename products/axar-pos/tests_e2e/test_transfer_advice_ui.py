@@ -78,7 +78,7 @@ def test_order_advice_opens_actual_transfer_review_then_recalculates(browser,aut
     expect(page.locator('#today-figures')).to_be_visible();page.locator('[data-waits=rebalance]').click()
     expect(page.locator('#ai-rebalance')).to_contain_text('5 kg')
     # The ordinary procurement screen also leads directly to the same advice.
-    page.click('#area-inventory');page.click('[data-tab=stock]')
+    page.click('[data-tab="invoices"]');page.click('[data-tab=stock]')
     page.click('#ord-open');page.click('#ord-rebalance')
     expect(page.locator('#ai-rebalance')).to_contain_text('5 kg')
     page.click('#ai-prepare-rebalance');expect(page.locator('#transfer-review')).to_contain_text('10 kg → 5 kg')

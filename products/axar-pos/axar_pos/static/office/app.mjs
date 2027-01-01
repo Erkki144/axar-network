@@ -5,11 +5,19 @@
 //
 // Session token: memory only. A reload or closing the tab ends the office
 // session; nothing is shared with a till running in another tab.
+import { setUpPrint } from './print.mjs';
 import { said } from './office-words.mjs';
 import { INVENTORY_TABS, createInventory, newKey } from './inventory.mjs';
+import { createAddress } from './address.mjs';
+import { createMenu } from './menu.mjs';
+import { officeGroup } from './office-navigation.mjs';
 import { createSearch } from './office-search.mjs';
-import { createOffice } from './office.mjs';
+import { createLive } from './office-live.mjs';
+import { createOffice, forgetTab } from './office.mjs';
 import { press } from './once.mjs';
+import { createOwnPin } from './own-pin.mjs';
+import { forgetLists } from './lists.mjs';
+import { sayDays, setZone } from '../one/dates.mjs';
 
 const TIMEOUT_MS = 15000;
 const LS_TENANT = 'axar.office.tenant';                       // not secret: which company to sign in to
@@ -17,12 +25,28 @@ const DEMO_IDENTITY = { 'X-Tenant-ID': 'demo', 'X-Cashier-ID': 'kontor', 'X-Role
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const announce = (s) => { $('announcer').textContent = s; };
-const stateBox = (cls, text) => { const d = el('div', `pay-state ${cls}`, text); d.setAttribute('role', cls === 'error' ? 'alert' : 'status'); return d; };
+// What was done is said to everyone: read aloud, and shown for a moment at the edge of the window.
+let saidTimer = 0;
+const announce = (s) => { const box = $('announcer'); box.textContent = s; box.classList.toggle('shown', Boolean(s)); clearTimeout(saidTimer); saidTimer = setTimeout(() => box.classList.remove('shown'), 6000); };
+let pressed = -Infinity;
+for (const kind of ['click', 'keydown']) document.addEventListener(kind, () => { pressed = performance.now(); }, true);
+/** The answer to a press must be seen: when it stands outside the window, the window moves to it, no further than needed. */
+const bringInSight = (box) => requestAnimationFrame(() => {
+  if (!box.isConnected || performance.now() - pressed > 10_000) return;
+  const r = box.getBoundingClientRect(); if (r.height && (r.top < 0 || r.bottom > innerHeight - 72)) box.scrollIntoView({ block: 'center' });
+});
+// A form that is opened at the lower edge comes up as a whole, with its button, as far as it fits.
+document.addEventListener('toggle', (e) => {
+  const box = e.target; if (!(box instanceof HTMLDetailsElement) || !box.open || performance.now() - pressed > 1000) return;
+  const r = box.getBoundingClientRect(); if (r.bottom > innerHeight && r.height < innerHeight - 90) box.scrollIntoView({ block: 'end' });
+}, true);
+const stateBox = (cls, text) => { const d = el('div', `pay-state ${cls}`, text); d.setAttribute('role', cls === 'error' ? 'alert' : 'status'); if (cls === 'error') bringInSight(d); return d; };
 
 class ApiError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
 }
+
+sayDays(document.body);
 
 const S = { mode: null, token: null, me: null, area: 'office', live: null, cursor: null };
 
@@ -50,7 +74,7 @@ async function api(path, { method = 'GET', body, headers = {}, binary = false } 
     return new ApiError(0, 'network', saves ? `${text} Vajuta uuesti: topelt midagi ei salvestata.` : text);
   };
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => ctl.abort(), body?.content_b64 ? 60_000 : TIMEOUT_MS);      // a picture over a phone's connection
   let res;
   try {
     res = await fetch(path, { method, cache: 'no-store', signal: ctl.signal,
@@ -63,6 +87,7 @@ async function api(path, { method = 'GET', body, headers = {}, binary = false } 
   let data;
   try { data = res.ok && binary ? await res.blob() : isJson ? await res.json() : await res.text(); }
   catch { if (res.ok) throw lost('Serveri vastus katkes.'); data = null; }
+  if (saves && res.ok) live.saved();
   if (saves && res.status < 500) unsure.delete(what);
   else if (saves && !unsure.has(what)) unsure.set(what, { key, at: Date.now() });      // 502, 504: nobody knows whether it was saved
   if (!res.ok) {
@@ -71,28 +96,45 @@ async function api(path, { method = 'GET', body, headers = {}, binary = false } 
     // may answer any save in any view (form_once.py), so it is said here
     throw new ApiError(res.status, data?.error, /^this was already saved/.test(msg) ? 'See on juba salvestatud. Ava vaade uuesti, siis näed seda.' : msg);
   }
-  return { data, status: res.status };
+  return { data, status: res.status, headers: res.headers };
 }
 
 // --------------------------------------------------------------- screens
 
+/** A view that loaded slowly may answer when the person is already elsewhere: only the area on screen says where they are. */
+function saidAt(area, tab, id, label, instead) {
+  if (area !== S.area) return;
+  address.at(area, tab, id, label, instead); menu.at(area === 'inventory' ? `inventory:${tab}` : tab, label);
+}
 const inventoryUi = createInventory({ api, el, stateBox, announce, ApiError, wholeCompany: () => S.me?.whole_company !== false,
   canRebalance: () => S.me?.demo === true || S.me?.roles?.includes('owner'),
-  openRebalance: () => toOffice('intelligence',{aiTool:'order_advice'}) });
+  openRebalance: () => toOffice('intelligence',{aiTool:'order_advice'}),
+  openProduct: (id) => toOffice('catalog', { product: id }), openCard: (id) => toInventory('stock', { card: id }),
+  at: (tab, id, label) => saidAt('inventory', tab, id, label) });
 const newOffice = () => createOffice({ api, stockPanel: (...a) => inventoryUi.offerPanel(...a), el, stateBox, announce, ApiError,
-  openStock: () => { toInventory('stock'); },
+  openStock: (look) => { toInventory('stock', look); },
+  openPurchases: () => toInventory('invoices'),
+  recipePanel: (...a) => inventoryUi.recipePanel(...a),
+  at: (tab, id, label, instead) => saidAt('office', tab, id, label, instead),
+  rendered: () => live.clear(),
   authMode: () => 'office-app',                                 // login is this app's job
   tenantId: () => S.me?.tenant_id, me: () => S.me });
 let officeUi = newOffice();
+const live = createLive({ button: $('office-news'), root: $('office-root'), ui: () => officeUi, onScreen: () => S.me && S.area === 'office' });
 /** Nothing of one person is left for the next: no unsaved work, no PIN, key or code that was shown once (F97). */
-function forgetPerson() { inventoryUi.forget(); officeUi = newOffice(); }
+function forgetPerson() { forgetLists(); inventoryUi.forget(); officeUi = newOffice(); }
 
+/** Back, Forward, a reload or a saved link: the view and the record its address names. */
+const address = createAddress({ ready: () => Boolean(S.me), open: ({ area, tab, id }) => {
+  if (area === 'inventory') toInventory(INVENTORY_TABS.some(([k]) => k === tab) ? tab : 'stock', { exact: true, ...(typeof id === 'number' ? { card: id } : id ? { order: id } : {}) });
+  else toOffice(tab, tab === 'catalog' ? { product: typeof id === 'number' ? id : null } : tab === 'catering' ? { event: id } : {});
+} });
 const toOffice = (tab, at) => { officeUi.choose(tab, at); showArea('office'); };
 const toInventory = (tab, look) => { inventoryUi.show(tab, look); showArea('inventory'); };
 const searchUi = createSearch({ box: $('office-search-box'), input: $('office-search'), panel: $('office-search-hits'), api, el,
   errText: (e) => said(e) || e.message,
   views: () => [...officeUi.views().map((v) => ({ ...v, go: () => toOffice(v.tab || v.key, v.at) })),
-    ...INVENTORY_TABS.map(([k, label]) => ({ key: `inventory:${k}`, label, group: 'Ladu', go: () => toInventory(k) }))],
+    ...INVENTORY_TABS.map(([k, label]) => ({ key: `inventory:${k}`, label, group: officeGroup(`inventory:${k}`), go: () => toInventory(k) }))],
   open: {
     product: (p) => toOffice('catalog', { product: p.id }),
     item: (i) => toInventory('items', { sel: i.active ? 'all' : 'off', q: i.sku }),
@@ -102,9 +144,19 @@ const searchUi = createSearch({ box: $('office-search-box'), input: $('office-se
     receipt: (q) => toOffice('invoices', { receipt: q }),
   } });
 
+const menu = createMenu({ box: $('office-menu'), opener: $('office-menu-open'), el,
+  has: (key) => key.startsWith('inventory:') || officeUi.can(key),
+  unfinished: (key) => (key.startsWith('inventory:') ? inventoryUi.unfinished(key.slice(10)) : officeUi.unfinished(key)),
+  go: (key) => (key.startsWith('inventory:') ? toInventory(key.slice(10)) : toOffice(key, { list: true })) });
+
+setUpPrint({ button: $('office-print'), root: $('office-root'), me: () => S.me });
+
+const showWho = createOwnPin({ call: api, el, stateBox, errText: (e) => said(e) || e.message });
+
 function renderLogin(message) {
+  document.getElementById('own-pin')?.close();
   $('office-search-box').hidden = true; searchUi.clear();
-  $('office-nav').hidden = true; $('office-logout').hidden = true; $('office-who').hidden = true;
+  menu.show(false); $('office-print').hidden = true; $('office-logout').hidden = true; $('office-who').hidden = true;
   const root = $('office-root');
   const form = el('form', 'office-login'); form.id = 'office-login-form';
   form.append(el('h1', null, 'Kontori sisselogimine'),
@@ -139,18 +191,17 @@ async function signedIn() {
   S.me = data;
   // Signed out by time: the same person finds the unsaved work again. Anybody else finds nothing of it.
   const person = `${data.tenant_id}/${data.staff_id}`;
-  if (S.person !== person) forgetPerson();
+  if (S.person !== person) { if (S.person) { address.clear(); forgetTab(); } forgetPerson(); S.cursor = null; }        // another company counts its changes from another number
   S.person = person;
-  $('office-search-box').hidden = false; $('office-nav').hidden = false; $('office-logout').hidden = false;
-  const who = $('office-who'); who.hidden = false; who.textContent = `${data.display_name || data.staff_id || ''} · ${data.tenant_name || data.tenant_id || ''}`;
-  announce('Kontori sisselogimine õnnestus');
-  showArea(S.area);
+  $('office-search-box').hidden = false; menu.show(true); $('office-print').hidden = false; $('office-logout').hidden = false;
+  $('office-who').hidden = false; showWho($('office-who'), data, S.mode === 'server');
+  $('announcer').textContent = 'Kontori sisselogimine õnnestus';                 // read aloud; who can see sees the office
+  if (!address.go()) showArea(S.area);
   startLive();
 }
 
 function showArea(area) {
-  S.area = area;
-  document.querySelectorAll('[data-area]').forEach((b) => b.classList.toggle('active', b.dataset.area === area));
+  S.area = area; live.clear();
   const root = $('office-root'); root.replaceChildren();
   if (area === 'inventory') inventoryUi.render(root); else officeUi.render(root);
 }
@@ -163,7 +214,7 @@ function signedOut(message) {
 async function logout(message) {
   const token = S.token;
   if (token) await api('/api/v1/auth/logout', { method: 'POST' }).catch(() => {});
-  S.person = null; forgetPerson();
+  S.person = null; forgetTab(); forgetPerson(); address.clear();
   signedOut(message || 'Oled välja logitud.');
 }
 
@@ -171,7 +222,7 @@ async function logout(message) {
 // The office listens only to invalidations (ids, never data) and re-reads the
 // stock view through the permission-checked API.
 
-function stopLive() { if (S.live) S.live.abort(); S.live = null; }
+function stopLive() { live.stop(); if (S.live) S.live.abort(); S.live = null; }
 
 async function startLive() {
   stopLive();
@@ -187,13 +238,15 @@ async function startLive() {
       let i;
       while ((i = buf.indexOf('\n\n')) >= 0) {
         const frame = buf.slice(0, i); buf = buf.slice(i + 2);
-        let type = '', id = null;
+        let type = '', id = null, mine = false;
         for (const line of frame.split('\n')) {
           if (line.startsWith('event:')) type = line.slice(6).trim();
           else if (line.startsWith('id:')) id = line.slice(3).trim();
+          else if (id && line.startsWith('data:')) { try { mine = JSON.parse(line.slice(5)).mine === true; } catch { /* then it is news */ } }
           else if (type === 'hello' && line.startsWith('data:')) { try { S.cursor ??= JSON.parse(line.slice(5)).seq; } catch { /* ignore */ } }
         }
         if (id) S.cursor = Number(id);
+        if (type) live.heard(type, mine);
         // hello = the channel is open now: re-read what is on screen, as the till does. What was booked after
         // the screen was read but before this came to neither of them (F91).
         if ((type === 'hello' || type.startsWith('stock.')) && S.area === 'inventory') inventoryUi.refresh();
@@ -205,11 +258,10 @@ async function startLive() {
 
 // ------------------------------------------------------------------ start
 
-document.querySelectorAll('[data-area]').forEach((b) => b.addEventListener('click', () => showArea(b.dataset.area)));
 $('office-logout').addEventListener('click', () => logout());
 
 (async function start() {
-  try { S.mode = (await api('/api/v1/auth/config')).data.mode; }
+  try { const { data } = await api('/api/v1/auth/config'); setZone(data.timezone); S.mode = data.mode; }
   catch (e) { $('office-root').replaceChildren(stateBox('error', `Serveriga ei saanud ühendust: ${e.message}`)); return; }
   if (S.mode === 'demo') { await signedIn(); return; }
   renderLogin();

@@ -6,14 +6,14 @@ import json
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 from test_auth import open_drawer, settings, shop, world  # noqa: F401 - fixtures
 from test_drawer_sync import deliver, waiting
 from test_edge_login import KATI
 from test_edge_setup import central, code_for, make_till, till  # noqa: F401 - fixtures
 from test_receipt_number_kept import at_centre, sell
 
-from axar_pos import authority, catalog, edge_catalog, edge_sync
+from axar_pos import authority, catalog, edge_catalog, edge_setup, edge_sync
 from axar_pos.models import (Device, Location, OutboxEvent, PosSettings, PriceList, PriceVersion, Product,
                              ProductBarcode, ProductGroup, Register, Sale, TaxRate)
 
@@ -496,3 +496,45 @@ def test_menu_ack_parallel_and_scope(shop, till, kati, news):
         for sql in ("UPDATE menu_device_acks SET received_at=now()", "DELETE FROM menu_device_acks"):
             with app_conn(w.app, "t-a") as c, pytest.raises(ProgrammingError, match="permission denied"):
                 c.execute(text(sql))
+
+
+def test_a_till_without_the_centre_knows_the_courses_and_an_older_one_is_not_upset(shop, till, kati, news):
+    def say(course):
+        with office(shop) as s:
+            p = coffee(s)
+            g = s.get(ProductGroup, p.group_id) if p.group_id else None
+            g = catalog.save_group(s, "t-a", now=shop["w"].clock(), name="Kohvid", course=course, group_id=g.id if g else None)
+            p.group_id = g.id
+        assert news.round() > 0 and news.round() == 0
+        return menu(kati, shop["reg"])["KOHV"]["course"]
+    assert (say(2), say(3), say(None)) == (2, 3, None)
+    with till.app.state.session_factory.begin() as s:
+        gid = s.scalar(select(ProductGroup.id).where(ProductGroup.name == "Kohvid"))
+        s.get(ProductGroup, gid).course = 2
+        assert edge_setup.put_courses(s, "t-a", {"groups": []}) == 0                     # an older centre does not speak of courses
+        assert s.get(ProductGroup, gid).course == 2
+
+
+def test_a_till_without_the_centre_knows_the_discounts_and_what_takes_them(shop, till, kati, news):
+    from axar_pos import discounts
+    from axar_pos.models import Discount
+
+    def seen():
+        return ([(d["name"], d["pct"], d["product_ids"]) for d in kati.get("/api/v1/discounts").json()],
+                menu(kati, shop["reg"])["KOHV"]["discount_max_pct"])
+    with office(shop) as s:
+        pid = coffee(s).id
+        one = discounts.save(s, "t-a", now=shop["w"].clock(), name="Tudeng", pct=10)["id"]
+        two = discounts.save(s, "t-a", now=shop["w"].clock(), name="Kohvitund", pct=30, everything=False, product_ids=(pid,))["id"]
+        coffee(s).discount_max_pct = 40
+    assert news.round() > 0 and news.round() == 0
+    assert seen() == ([("Kohvitund", 30, [pid]), ("Tudeng", 10, None)], 40)
+    with office(shop) as s:
+        discounts.save(s, "t-a", now=shop["w"].clock(), discount_id=one, name="Tudeng", pct=10, active=False)
+        discounts.save(s, "t-a", now=shop["w"].clock(), discount_id=two, name="Kohvitund", pct=25)
+        coffee(s).discount_max_pct = None
+    assert news.round() > 0 and news.round() == 0
+    assert seen() == ([("Kohvitund", 25, None)], 100)
+    with till.app.state.session_factory.begin() as s:
+        assert discounts.take_from_centre(s, "t-a", {"groups": []}) == 0               # an older centre does not speak of them
+        assert s.scalar(select(func.count(Discount.id)).where(Discount.active)) == 1

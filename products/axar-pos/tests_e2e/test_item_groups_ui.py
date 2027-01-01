@@ -35,7 +35,7 @@ def test_item_register_groups_and_moving(page):
     expect(p.locator(".grp-pane .section-label")).to_have_text("Kuivained › Jahu")
     p.fill("#item-new-name", "Nisujahu"); p.click("#item-new-add")
     expect(p.locator(".grp-node.active")).to_have_text("Jahu (1)")
-    expect(p.locator(".grp-items tbody tr").first).to_contain_text("Kuivained › Jahu")
+    expect(p.locator(".grp-items tr[data-name^=nisujahu]")).to_have_attribute("data-group", "Kuivained › Jahu")
 
     # 2) a duplicate sibling name
     p.locator(".grp-node", has_text="Kuivained").click()
@@ -47,25 +47,23 @@ def test_item_register_groups_and_moving(page):
     p.locator('.grp-node[data-group="none"]').click()
     expect(p.locator(".grp-pane .section-label")).to_have_text("Rühmata kaubad")
     row = p.locator("tr[data-item='KARTUL']")
-    expect(row).to_contain_text("rühmata")
+    expect(row).to_have_attribute("data-group", "Rühmata")
     row.locator(".item-pick").check()
     p.select_option("#move-to", label="Kuivained › Jahu")
-    p.click("#move-preview")
     expect(p.locator("#move-plan")).to_contain_text("Kartul: rühmata → Kuivained › Jahu")
     expect(p.locator("#move-plan")).to_contain_text("Laoseis, väärtus ja kood jäävad samaks")
     p.locator('.grp-node[data-group="all"]').click()                        # leaving the plan: nothing moved
     expect(p.locator(".grp-pane .section-label")).to_have_text("Kõik kaubad")
-    expect(p.locator("tr[data-item='KARTUL'] .grp-path")).to_have_text("rühmata")
+    expect(p.locator("tr[data-item='KARTUL']")).to_have_attribute("data-group", "Rühmata")
     p.locator('.grp-node[data-group="none"]').click()
     expect(p.locator(".grp-pane .section-label")).to_have_text("Rühmata kaubad")
     p.locator("tr[data-item='KARTUL'] .item-pick").check()
     p.select_option("#move-to", label="Kuivained › Jahu")
-    p.click("#move-preview")
     p.click("#move-confirm")
     expect(p.locator("tr[data-item='KARTUL']")).to_have_count(0)            # no longer ungrouped
     p.locator('.grp-node[data-group="all"]').click()
     expect(p.locator(".grp-pane .section-label")).to_have_text("Kõik kaubad")
-    expect(p.locator("tr[data-item='KARTUL'] .grp-path")).to_have_text("Kuivained › Jahu")
+    expect(p.locator("tr[data-item='KARTUL']")).to_have_attribute("data-group", "Kuivained › Jahu")
     p.fill("#item-q", "nisu")
     expect(p.locator("tr[data-item='KARTUL']")).to_be_hidden()
     assert httpx.get(f"{p.srv.base}/api/v1/inventory/stock", headers=h).json() == stock_before

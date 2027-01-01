@@ -74,7 +74,7 @@ def test_add_a_warehouse_and_sell_from_it(page):  # noqa: F811
     rows.filter(has_text="Baarilett").locator(".wh-make-default").click()
     expect(p.locator("#inv-body")).to_contain_text("müük võtab nüüd laost Baarilett")
     p.reload()                                                        # stored, not just shown
-    p.click("#area-inventory")
+    p.click('[data-tab="invoices"]')
     p.locator('[data-tab="warehouses"]').click()
     expect(rows.filter(has_text="Baarilett")).to_contain_text("müük võtab siit")
     expect(p.locator("table.inv-warehouses td", has_text=re.compile("^müük võtab siit$"))).to_have_count(1)

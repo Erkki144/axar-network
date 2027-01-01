@@ -107,8 +107,8 @@ def test_the_buttons_of_goods_fit_on_a_phone(page):  # noqa: F811
     row = p.locator(".grp-items tbody tr")
     expect(row).to_have_count(1)
     boxes = [b.bounding_box() for b in row.get_by_role("button").all()]
-    assert len(boxes) == 2 and all(b["x"] >= 0 and b["x"] + b["width"] <= 390 and b["height"] >= 44 for b in boxes), boxes
-    a, b = boxes
-    assert a["x"] + a["width"] <= b["x"] or a["y"] + a["height"] <= b["y"], boxes      # not on top of each other
+    assert len(boxes) == 3 and all(b["x"] >= 0 and b["x"] + b["width"] <= 390 and b["height"] >= 44 for b in boxes), boxes
+    for a, b in zip(boxes, boxes[1:]):                       # the name, "Muuda", the other
+        assert a["x"] + a["width"] <= b["x"] or a["y"] + a["height"] <= b["y"], boxes      # not on top of each other
     row.get_by_role("button", name="Muuda: Jahu").click()
     expect(p.locator("#item-edit-name")).to_have_value("Jahu")

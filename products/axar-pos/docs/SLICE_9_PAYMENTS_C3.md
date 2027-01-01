@@ -16,7 +16,7 @@ VAT and revenue are recognized at the sale (receipt), not when the transfer arri
 ## Money rules
 
 - Integer cents everywhere. Invariant after every step (tested): `paid + pending_transfer + in_flight_card + remaining == total`, `remaining >= 0`.
-- **Cash rounding (5 c) only on the cash part that settles the final remainder.** A partial cash tender must be a multiple of 5 c; card and transfer are never rounded. Change comes only from cash tendered (a card tender above the remainder is `422 overpayment`).
+- **Cash rounding (5 c) only on the cash part that settles the final remainder.** A partial cash tender is any amount to the cent (owner 30.12.2026); the rounding is of the bill's cash as a whole, so parts of 5,37 and 3,28 make 8,65 and nothing more. Card and transfer are never rounded. Change comes only from cash tendered (a card tender above the remainder is `422 overpayment`).
 - The device sends `expected_total_cents` (what it showed). A changed bill → `409 bill_changed`; a closed bill → `409 bill_closed`.
 - Each tender has an `Idempotency-Key` bound to a request hash: same key + same body → the original payment (`200`, `Idempotent-Replayed: true`); same key + other body → `409 idempotency_key_reused`. The key is re-checked **after** taking the bill lock, so a parallel duplicate replays instead of being judged an overpayment.
 - Lock order: **bill → drawer → counters** for split tenders *and* for the legacy one-shot `pay-cash` (which now locks the order row first), so the two paths cannot deadlock.

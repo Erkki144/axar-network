@@ -124,6 +124,7 @@ TABLE_COVERAGE: dict[str, str] = {
     "supplier_document_lines": "R10.stock_ledger", "supplier_returns": "R10.stock_ledger",
     # #60 S1: document value = its own movements (inventory.reconcile)
     "stock_write_offs": "R10.stock_ledger", "stock_counts": "R10.stock_ledger", "stock_count_lines": "R10.stock_ledger",
+    "catering_goods_entries": "R10.stock_ledger",      # event_goods.mismatches: its cost = its own movements
     "price_variances": "R10.stock_ledger", "late_cost_shares": "R10.stock_ledger",
     # orders and kitchen
     "orders": "R11.orders_kitchen", "order_lines": "R11.orders_kitchen",
@@ -136,6 +137,20 @@ TABLE_COVERAGE: dict[str, str] = {
     "price_versions": "R14.sale_prices", "products": "R14.sale_prices",
 }
 NOT_A_LEDGER: dict[str, str] = {
+    "dish_cards": "How a dish is made; what it takes from stock is its recipe",
+    "dish_pictures": "Pictures of a dish",
+    "discounts": "The company's named discounts; what was given stands on the bill and sale lines by itself",
+    "discount_scopes": "Which products and groups a named discount is for",
+    "time_prices": "A product's price between two times; what was sold is proved against it (R14.sale_prices)",
+    "combos": "Which combos there are and where; a sold one stands on its sale lines (R14.sale_prices)",
+    "combo_versions": "What a combo is called, costs and holds; what was sold is proved against it (R14.sale_prices)",
+    "product_extras": "Which extras are offered with which products; a sold extra is a sale line of its own",
+    "catering_menu_revisions": "Named menus: products and quantities, no money or stock",
+    "catering_offer_revisions": "An offer as printed; not a sale, invoice, reservation or stock move",
+    "catering_offer_marks": "What a person says became of an offer; no money or stock",
+    "catering_cost_entries": "What an event cost, as a person wrote it with its source; nothing is bought, paid or posted",
+    "people_work_share_revisions": "What a shift was for; the time and its cost stand on the working time",
+    "people_work_shares": "Seconds of a shift for an event or a place; no pay or posting",
     "catering_drafts": "Internal event identity, not confirmed work or money",
     "catering_draft_revisions": "Immutable internal menu estimate; no financial or stock posting",
     "safe_deviation_events": "Append-only corrective and independent review evidence, no automatic release or ledger posting",
@@ -163,6 +178,7 @@ NOT_A_LEDGER: dict[str, str] = {
     "item_groups": "stock classification tree (PRODUCT CORE G1): master data, no money or stock; archived not deleted, audited",
     "receiving_checks": "receiving review (PRODUCT CORE S2): what arrived per invoice line; append-only, audited; stock moves only when the invoice posts",
     "supplier_item_names": "learned lookup (PRODUCT CORE S1): which item a supplier's wording means; no money or stock, audited",
+    "buildings": "names of houses (#32); which place stands in which is audited, no money or stock",
     "suppliers": "reference data", "product_groups": "sales reporting classification; no direct money or stock",
     "menu_drafts": "editable display configuration only; no price, stock or money; changes audited",
     "menu_device_acks": "append-only device report of applied configuration; not stock, money, display or current connectivity evidence",

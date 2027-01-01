@@ -4,6 +4,7 @@ from test_auth import world,settings,shop  # noqa:F401
 from test_office_places import manager_office
 from test_people_punch_store import key,ok
 from test_people_portal import plan
+from conftest import migration_head
 
 A="/api/v1/admin/people"
 B=A+"/team-board"
@@ -62,7 +63,7 @@ def test_owner_configures_scoped_manager_view_draft_publish_and_revokes(world,sh
         with pytest.raises(RuntimeError,match="PEOPLE access decision"):
             _migrate(database_urls[1],"0093",down=True)
         with w.app.state.admin_engine.connect() as c:
-            assert c.scalar(text("select version_num from alembic_version"))=="0100"
+            assert c.scalar(text("select version_num from alembic_version"))==migration_head()
             assert c.scalar(text("select count(*) from people_access_revisions"))==3
 
 def test_person_role_change_invalidates_old_delegated_rights(world,shop):

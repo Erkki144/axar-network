@@ -22,6 +22,10 @@ def by_name(srv):
     return {x["name"]: x for x in second(srv, "GET", "/api/v1/catalog/products")}
 
 
+def node(p, name):
+    return p.locator("#cat-tree .grp-node", has_text=re.compile(rf"^{name}( \(|$)"))
+
+
 def add_group(p, name, parent=None, tax=None, station=None):
     if not p.locator("#group-name").is_visible():
         p.click("#group-new summary")
@@ -33,7 +37,7 @@ def add_group(p, name, parent=None, tax=None, station=None):
     if station:
         p.select_option("#group-station", station)
     p.press("#group-name", "Enter")
-    expect(p.locator(f'.group-list li[data-group="{name}"]')).to_be_visible()
+    expect(node(p, name)).to_be_visible()
     expect(p.locator("#group-name")).to_be_focused()
 
 
@@ -42,7 +46,8 @@ def test_a_row_of_drinks_is_added_with_the_keyboard_and_a_scanner(shop):  # noqa
     catalog(p)
     add_group(p, "Pudelid", tax="reduced", station="none")
     add_group(p, "Kuumad", parent="Pudelid", station="bar")
-    expect(p.locator('.group-list li[data-group="Kuumad"]')).to_contain_text(re.compile(r"Vähendatud määr \(\d+ %\) · Baar"))
+    node(p, "Kuumad").click()
+    expect(p.locator("#group-gives")).to_contain_text(re.compile(r"Vähendatud määr \(\d+ %\) · Baar"))
 
     p.select_option("#new-group", label="Pudelid")
     expect(p.locator("#new-tax")).to_have_value("reduced")
@@ -115,6 +120,8 @@ def test_an_error_leads_to_its_field_and_nothing_is_lost(shop):  # noqa: F811
     assert names.count("Seljanka") == 1
     assert [g["name"] for g in second(srv, "GET", "/api/v1/catalog/groups")].count("Supid") == 1
 
+    p.click("#card-to-new")                                             # from the open card to the next one
+    expect(p.locator("#new-name")).to_be_focused()
     p.fill("#new-name", "Seljanka")                                    # the same again
     p.fill("#new-price", "6,50")
     p.press("#new-price", "Enter")
@@ -153,13 +160,15 @@ def test_a_group_is_changed_on_a_phone(shop):  # noqa: F811
     catalog(p)
     add_group(p, "Joogid", tax="reduced")
     add_group(p, "Veinid", parent="Joogid")
-    p.locator('.group-list li[data-group="Joogid"] .cat-open').click()
+    node(p, "Joogid").click()
+    p.click("#group-edit")
     expect(p.locator("#gedit-name")).to_be_focused()
     assert "Veinid" not in p.locator("#gedit-parent").inner_text()     # never under its own branch
     p.select_option("#gedit-tax", "standard")
     p.press("#gedit-name", "Enter")
     expect(p.locator("#gedit-form")).to_have_count(0)
-    p.locator('.group-list li[data-group="Veinid"] .cat-open').click()
+    node(p, "Veinid").click()
+    p.click("#group-edit")
     expect(p.locator("#gedit-tax option:checked")).to_have_text("Nagu ülemrühmal: Tavamäär (24 %)")
     p.fill("#gedit-name", "Punased veinid")
     p.click("#gedit-submit")
@@ -176,7 +185,7 @@ def test_a_product_at_the_end_of_a_long_list_opens_in_sight(shop):  # noqa: F811
     p.locator(".cat-open", has_text="Zz 39").click()
     expect(p.locator("#card-name")).to_have_value("Zz 39")
     expect(p.locator("#card-name")).to_be_in_viewport()
-    p.click("#cat-to-new")
+    p.click("#card-to-new")
     expect(p.locator("#new-name")).to_be_in_viewport()
     expect(p.locator("#new-name")).to_be_focused()
 
@@ -218,10 +227,10 @@ def test_product_group_archive_keeps_active_children_visible(shop):
     catalog(p)
     add_group(p, "Joogid")
     add_group(p, "Kuumad", parent="Joogid")
-    parent = p.locator('.group-list li[data-group="Joogid"]')
-    parent.locator(".cat-open").click()
+    node(p, "Joogid").click()
+    p.click("#group-edit")
     p.uncheck("#gedit-active")
     p.click("#gedit-submit")
     expect(p.locator("#gedit-msg")).to_contain_text("Rühmas on kasutusel alamrühmi")
-    expect(p.locator('.group-list li[data-group="Kuumad"]')).to_be_visible()
+    expect(node(p, "Kuumad")).to_be_visible()
     expect(p.locator('#new-group option', has_text="Joogid › Kuumad")).to_have_count(1)

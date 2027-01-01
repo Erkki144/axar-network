@@ -36,7 +36,7 @@ def test_enrolled_till_stock_moves_at_the_sale_and_a_later_count_is_not_charged_
     with app.state.session_factory() as s:                                 # eight are really on the shelf
         bind_tenant(s, "t-a")
         c = inventory.create_count(s, "t-a", warehouse_id=wh, as_of=None, note=None, actor="mart", now=till.clock())
-        inventory.set_count_lines(s, "t-a", c.id, [(item, 8 * KG, False)])
+        inventory.set_count_lines(s, "t-a", c.id, [(item, 8 * KG, False)], now=till.clock())
         cid = c.id
     till.clock.at += timedelta(hours=1)
     till.up = True

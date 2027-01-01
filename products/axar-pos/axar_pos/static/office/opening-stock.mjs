@@ -1,14 +1,10 @@
 // Opening balances use the existing inventory workflow and explicit human confirmation.
 import { formatEuro, parseEuroInput } from '../one/format.mjs';
+import { inBox as wall, when } from '../one/dates.mjs';
 
 const BASE='/api/v1/inventory/opening-stock';
 const UNIT={kg:'kg',l:'l',pcs:'tk'};
 const STATES={draft:'Mustand',posted:'Kinnitatud',cancelled:'Tühistatud',superseded:'Asendatud'};
-const wall=iso=>{
-  const parts=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Tallinn',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(iso));
-  const get=k=>parts.find(p=>p.type===k).value;
-  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`;
-};
 function instant(value){
   const naive=Date.parse(value+':00Z');
   if(!Number.isFinite(naive))throw Error('Kontrolli algseisu kuupäeva ja kellaaega.');
@@ -29,7 +25,7 @@ export async function renderOpeningStock(body,ctx){
   async function review(doc){
     if(!box.isConnected)return;
     title();box.append(el('div','section-label',`${whName(doc.warehouse_id)} · ${STATES[doc.status]}`),
-      el('p',null,`Algseis ${wall(doc.as_of).replace('T',' ')} · ${doc.source}`));
+      el('p',null,`Algseis ${when(doc.as_of)} · ${doc.source}`));
     const list=el('div','inv-form');list.id='opening-review';
     for(const x of doc.lines)list.append(el('p',null,`${x.name} (${x.sku}) · ${formatQty(x.qty_micro,x.uom)} · ${formatEuro(x.value_cents)}`));
     box.append(list,el('strong',null,`Kokku ${formatEuro(doc.total_cents)}`));

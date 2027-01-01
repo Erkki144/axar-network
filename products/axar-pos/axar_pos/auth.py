@@ -36,7 +36,7 @@ from datetime import datetime, timedelta
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session
 
@@ -86,6 +86,7 @@ PASSWORD_MIN = 12
 LOCK_AFTER = 5                      # failures before backoff starts
 LOCK_BASE = timedelta(seconds=30)   # 30 s, 60 s, 120 s ... capped
 LOCK_MAX = timedelta(hours=1)
+PIN_BUDGET, PIN_WINDOW = 20, timedelta(hours=24)   # wrong PINs per till that a correct one in between forgives
 APPROVAL_TTL = timedelta(seconds=60)
 ENROLL_TTL = timedelta(minutes=15)
 TOUCH_EVERY = timedelta(seconds=30)  # last_seen write throttle
@@ -282,8 +283,33 @@ class RateLimiter:
 
 
 def _backoff(failures: int) -> timedelta:
-    over = failures - LOCK_AFTER
+    over = min(failures - LOCK_AFTER, 16)      # far past LOCK_MAX already; more would overflow (F194)
     return min(LOCK_BASE * (2 ** over), LOCK_MAX)
+
+
+def _recent_wrong_pins(s: Session, device: Device, now: datetime) -> int:
+    """PINs this till checked and refused within ``PIN_WINDOW``, read from the append-only audit: no login clears it."""
+    return s.scalar(select(func.count()).select_from(AuthEvent).where(
+        AuthEvent.tenant_id == device.tenant_id, AuthEvent.device_id == device.id, AuthEvent.outcome == "fail",
+        AuthEvent.at > now - PIN_WINDOW, or_(AuthEvent.event == "login.pin", AuthEvent.event.like("approval.%")),
+        func.coalesce(AuthEvent.detail, "").not_like("%refused: pin_only"))) or 0      # no PIN was checked there
+
+
+def pin_budget_spent(s: Session, device: Device, now: datetime) -> bool:
+    return _recent_wrong_pins(s, device, now) > PIN_BUDGET
+
+
+def _count_wrong_pin(s: Session, device: Device, now: datetime) -> None:
+    """One more wrong PIN on this till (its row is locked by the caller, who writes the audit row afterwards).
+
+    Two waits, the longer one holds: the row of failures since the last correct PIN, and everything wrong within
+    ``PIN_WINDOW``. The second is there because the person guessing a manager's PIN usually has a PIN of their
+    own, and with it ended the first one whenever they liked (F193)."""
+    device.failed_pin_attempts += 1
+    over = _recent_wrong_pins(s, device, now) + 1 - PIN_BUDGET
+    for failures in (device.failed_pin_attempts, LOCK_AFTER - 1 + over):
+        if failures >= LOCK_AFTER:
+            device.pin_locked_until = max(device.pin_locked_until or now, now + _backoff(failures))
 
 
 # ---------------------------------------------------------------- identity
@@ -645,9 +671,7 @@ def _verify_pin_for(s: Session, *, device: Device, staff_id: str, pin: str, now:
         device.failed_pin_attempts, device.pin_locked_until = 0, None
         return staff
     # Count failures against the device always and the staff member if known.
-    device.failed_pin_attempts += 1
-    if device.failed_pin_attempts >= LOCK_AFTER:
-        device.pin_locked_until = now + _backoff(device.failed_pin_attempts)
+    _count_wrong_pin(s, device, now)
     if staff is not None:
         staff.failed_pin_attempts += 1
         if staff.failed_pin_attempts >= LOCK_AFTER:
@@ -696,9 +720,7 @@ def _identify_by_pin(s: Session, *, device: Device, pin: str, pepper: bytes | No
         staff.failed_pin_attempts, staff.pin_locked_until = 0, None
         device.failed_pin_attempts, device.pin_locked_until = 0, None
         return staff
-    device.failed_pin_attempts += 1
-    if device.failed_pin_attempts >= LOCK_AFTER:
-        device.pin_locked_until = now + _backoff(device.failed_pin_attempts)
+    _count_wrong_pin(s, device, now)
     reason = "not_granted" if usable else ("staff_locked" if ok and staff is not None else "no_match")
     audit(s, now, event, "fail", tenant_id=device.tenant_id, device_id=device.id, ip=ip,
           staff_id=staff.id if ok and staff is not None else None, detail=f"mode=pin_only reason={reason}")
@@ -866,7 +888,10 @@ def require_admin(who: Principal, location_id: int | None = None) -> None:
         raise Forbidden("managers may administer only their own locations")
 
 
-def _check_roles(s: Session, who: Principal, roles: list[tuple[str, int | None]]) -> None:
+def _check_roles(s: Session, who: Principal, roles: list[tuple[str, int | None]],
+                 have: set[tuple[str, int | None]] = frozenset()) -> None:
+    """``have`` is what the person holds already. Being a manager, and where, is given and taken only by the owner
+    (owner's decision 31.12): otherwise a manager could make a second person of their own (F213)."""
     for role, loc in roles:
         if role not in ROLES:
             raise WeakSecret(f"unknown role {role}")
@@ -876,6 +901,9 @@ def _check_roles(s: Session, who: Principal, roles: list[tuple[str, int | None]]
         if role == "owner" and "owner" not in who.roles:
             raise Forbidden("only an owner can grant the owner role")
         require_admin(who, loc)
+    if not who.demo and "owner" not in who.roles and ({x for x in roles if x[0] == "manager"}
+                                                      != {x for x in have if x[0] == "manager"}):
+        raise Forbidden("only an owner can give or take the manager role")
 
 
 def create_staff(s: Session, who: Principal, *, display_name: str, roles: list[tuple[str, int | None]],
@@ -962,20 +990,45 @@ def _managed_staff(s: Session, who: Principal, staff_id: str) -> Staff:
     return st
 
 
+def may_set_pin(who: Principal, st: Staff) -> bool:
+    """F213 (owner's decision 31.12): a manager's PIN is a second person's word for a refund or a cash-out, so only the
+    owner and that manager may change it. A cashier's, waiter's and cook's PIN is given by their manager as before."""
+    return (who.demo or "owner" in who.roles or st.id == who.staff_id
+            or not any(r.role in MANAGER_ROLES for r in st.roles))
+
+
+def _require_pin_right(who: Principal, st: Staff) -> None:
+    if not may_set_pin(who, st):
+        raise Forbidden("only an owner or the manager themself can change the PIN of a manager")
+
+
 def _assign_pin(st: Staff, pin: str, pepper: bytes | None) -> None:
     st.pin_hash, st.failed_pin_attempts, st.pin_locked_until = hash_secret(pin), 0, None
     st.pin_index = pin_index(pepper, st.tenant_id, pin) if pepper is not None else None
 
 
+def end_till_sessions(s: Session, tenant_id: str, staff_ids: set[str], now: datetime) -> None:
+    """Lock every till these people have open (office sessions rest on a password, not on the PIN)."""
+    s.execute(update(AuthSession).where(AuthSession.tenant_id == tenant_id, AuthSession.staff_id.in_(staff_ids),
+                                        AuthSession.kind == "till", AuthSession.revoked_at.is_(None))
+              .values(revoked_at=now).execution_options(synchronize_session=False))
+
+
 def set_pin(s: Session, who: Principal, staff_id: str, pin: str, now: datetime, pepper: bytes | None = None) -> None:
     """Uniqueness among the tenant's staff is the DATABASE's job
-    (uq_staff_pin_index): two parallel assignments of one PIN cannot both win."""
+    (uq_staff_pin_index): two parallel assignments of one PIN cannot both win.
+
+    Tills opened with the old PIN are locked (F197): a PIN is often replaced because somebody else knows it."""
     check_pin(pin)
     st = _managed_staff(s, who, staff_id)
+    _require_pin_right(who, st)
     _assign_pin(st, pin, pepper)
     audit(s, now, "staff.pin_set", "ok", tenant_id=who.tenant_id, staff_id=who.staff_id,
           session_id=who.session_id, detail=f"target={st.id}")
     try:
+        # First the person's row, then the sessions: a login with the old PIN holds that row until its session is saved.
+        s.flush()
+        end_till_sessions(s, st.tenant_id, {st.id}, now)
         s.commit()
     except IntegrityError as e:
         s.rollback()
@@ -1129,7 +1182,7 @@ def change_staff(s: Session, who: Principal, staff_id: str, *, display_name: str
     if staff_version(st) != version:
         raise Conflict("this staff member was changed meanwhile")
     want, have = set(roles), {(r.role, r.location_id) for r in st.roles}
-    _check_roles(s, who, sorted(want, key=lambda x: (x[0], x[1] or 0)))
+    _check_roles(s, who, sorted(want, key=lambda x: (x[0], x[1] or 0)), have)
     if not want:
         raise WeakSecret("at least one role is required")
     if want != have and st.id == who.staff_id:
@@ -1203,6 +1256,8 @@ def deactivate_staff(s: Session, who: Principal, staff_id: str, now: datetime) -
     st = _lock_managed(s, who, staff_id)
     if st.id == who.staff_id:
         raise Forbidden("you cannot deactivate yourself")
+    if "owner" not in who.roles and not who.demo and any(r.role in MANAGER_ROLES for r in st.roles):
+        raise Forbidden("only an owner can take a manager out of work")      # owner's decision 01.01
     st.active = False
     from . import people_access
     people_access.invalidate(s,st,who.staff_id,now)
@@ -1238,6 +1293,7 @@ def return_staff(s: Session, who: Principal, staff_id: str, now: datetime, peppe
         st = _lock_managed(s, who, staff_id)         # again after a rollback: the locks went with it
         if st.active:
             raise Conflict("this staff member already works here")
+        _require_pin_right(who, st)                  # coming back always means a new PIN
         st.active = True
         _assign_pin(st, pin, pepper)
         st.login = st.password_hash = st.totp_secret_enc = st.totp_last_step = None
