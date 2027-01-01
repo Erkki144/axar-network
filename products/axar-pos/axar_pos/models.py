@@ -87,6 +87,19 @@ class TenantCounter(Base):
     value: Mapped[int] = mapped_column(Integer)
 
 
+class Building(Base):
+    """Several places of a company under one roof (#32), see ``buildings.py``."""
+
+    __tablename__ = "buildings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    name_key: Mapped[str] = mapped_column(String(240))  # the name without letter case: one building, one name
+
+    __table_args__ = (UniqueConstraint("tenant_id", "name_key", name="uq_building_name"),)
+
+
 class Location(Base):
     __tablename__ = "locations"
 
@@ -99,6 +112,7 @@ class Location(Base):
     # Owner 08.12: kitchen screen timer – yellow / red after this many minutes (office sets).
     kds_warn_min: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
     kds_late_min: Mapped[int] = mapped_column(Integer, default=15, server_default="15")
+    building_id: Mapped[int | None] = mapped_column(ForeignKey("buildings.id"), nullable=True)
 
     __table_args__ = (UniqueConstraint("tenant_id", "code"),
                       Index("uq_location_tenant_id", "tenant_id", "id", unique=True))

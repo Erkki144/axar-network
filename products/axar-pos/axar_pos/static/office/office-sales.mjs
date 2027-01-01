@@ -14,13 +14,13 @@ const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'
 export function createSalesOffice({ call, el, stateBox, announce, button, field, errText, openProduct, openPerson, canOpenPerson = () => false }) {
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
   const span = (r) => (r.from === r.to ? day(r.from) : `${day(r.from)}–${day(r.to)}`);
-  const st = { from: null, to: null, place: '', split: 'product', places: null };
+  const st = { from: null, to: null, place: '', split: 'product', places: null, buildings: [] };
   let again = () => {};                            // draws this view anew with the present choices
   let asked = 0;                                   // only the answer to the last question is shown
   let drawing = false, missed = false;             // news during a load waits for its answer: it must not leave „Laadin…“ on the screen
 
   const query = (extra = {}) => new URLSearchParams({ date_from: st.from, date_to: st.to,
-    ...(st.place ? { location_id: st.place } : {}), ...extra });
+    ...(st.place.startsWith('b') ? { building_id: st.place.slice(1) } : st.place ? { location_id: st.place } : {}), ...extra });
 
   async function render(body) {
     again = () => render(body);
@@ -43,7 +43,10 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     body.replaceChildren(el('div', 'section-label', officeLabel('sales')),
       el('p', 'muted', 'Müük koos käibemaksuga, tagastused maha arvatud. Tagastus kuulub päeva, mil raha tagasi anti.'), nav, out);
     try {
-      st.places ??= (await call('/api/v1/admin/locations')).data.locations;
+      const known = (await call('/api/v1/admin/locations')).data;           // asked each time: a place may have got a building meanwhile
+      if (mine !== asked) return;
+      st.places = known.locations; st.buildings = known.buildings;
+      if (st.place.startsWith('b') && !st.buildings.some((b) => `b${b.id}` === st.place)) st.place = '';
       const { data } = await call(`/api/v1/admin/sales-report?${query()}`);
       if (mine === asked) draw(body, nav, out, data);
     } catch (e) { if (mine === asked) out.replaceChildren(stateBox('error', errText(e))); }
@@ -70,10 +73,13 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
   function draw(body, nav, out, rep) {
     if (st.places.length > 1 && !nav.querySelector('#sales-place')) {
       const place = el('select'); place.id = 'sales-place';
-      place.append(new Option('Kõik kohad', ''), ...st.places.map((p) => new Option(p.name, String(p.id))));
+      const places = st.places.map((p) => new Option(p.name, String(p.id)));
+      const set = (label, options) => { const g = el('optgroup'); g.label = label; g.append(...options); return g; };
+      place.append(new Option('Kõik kohad', ''), ...(st.buildings.length
+        ? [set('Hoone kõik kohad koos', st.buildings.map((b) => new Option(b.name, `b${b.id}`))), set('Müügikohad', places)] : places));
       place.value = st.place;
       place.addEventListener('change', () => { st.place = place.value; render(body); });
-      nav.append(field('Müügikoht', place));
+      nav.append(field(st.buildings.length ? 'Hoone või müügikoht' : 'Müügikoht', place));
     }
     const t = rep.totals;
     const quiet = silentNote(stateBox, rep.silent_tills, 'sales-silent');

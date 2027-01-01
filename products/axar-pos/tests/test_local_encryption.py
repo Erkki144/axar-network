@@ -35,6 +35,11 @@ def key(key_file):
     return local_key.read(str(key_file))
 
 
+# Code and name of a product as they stand side by side in the file. The name alone is four bytes: in 2.6 MB of encrypted
+# noise they turn up by chance once in some 1700 runs (it happened on 01.01).
+GOODS = "KOHVKohv"
+
+
 def readable(folder, *secrets):
     """Which of these a finder of the disk can read in any file of the folder."""
     raw = b"".join(p.read_bytes() for p in folder.iterdir() if p.is_file())
@@ -68,14 +73,14 @@ def test_a_till_with_a_key_works_and_its_folder_tells_nothing(shop, make_till, k
     till.start()                                                   # the machine was restarted, no connection
     sells(till, shop)
     st = till.settings.edge_state
-    secrets = [st.device_token, st.secret_key, "Kohv", "argon2id", "CREATE TABLE", st.device_id]
+    secrets = [st.device_token, st.secret_key, GOODS, "argon2id", "CREATE TABLE", st.device_id]
     assert readable(till.folder, *secrets) == []
     assert all_at_the_centre(till, shop) == [250, 250]
     # the same search does find these things in a till without a key
     assert plain.enroll(code_for(shop, reg="R2")).status_code == 201
     st = plain.settings.edge_state
-    assert readable(plain.folder, st.device_token, st.secret_key, "Kohv", "CREATE TABLE") == \
-        [st.device_token, st.secret_key, "Kohv", "CREATE TABLE"]
+    assert readable(plain.folder, st.device_token, st.secret_key, GOODS, "CREATE TABLE") == \
+        [st.device_token, st.secret_key, GOODS, "CREATE TABLE"]
 
 
 def test_an_encrypted_till_waits_its_turn_like_any_other(tmp_path, key, monkeypatch):

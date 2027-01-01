@@ -98,11 +98,13 @@ def _said_in(name, functions):
 
 
 SETUP = {
+    "buildings.py": ["rename", "places_of"],
     "auth.py": ["password_login", "create_enrollment_code", "revoke_device", "require_admin", "_check_roles", "check_password",
                 "create_staff_ready", "_managed_staff", "_require_pin_right", "generate_pin", "set_register_grants", "set_back_office_credentials",
                 "change_staff", "_lock_managed",
                 "deactivate_staff", "return_staff"],
-    "api.py": ["admin_location_create", "admin_location_update", "admin_register_create", "admin_register_update", "_admin_kitchen",
+    "api.py": ["admin_location_create", "admin_location_update", "admin_location_building", "admin_building_rename",
+               "admin_register_create", "admin_register_update", "_admin_kitchen",
                "admin_kitchen_create", "admin_kitchen_update", "_cell_conflict", "_table_race", "admin_table_create",
                "admin_table_update", "admin_kitchen_timers", "admin_kitchen_routes", "pos_settings_put"],
     "orders.py": ["set_table_active"],
