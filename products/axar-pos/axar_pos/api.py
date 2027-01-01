@@ -3563,6 +3563,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             headers={"Content-Disposition": f'attachment; filename="ostuarved-{month}.csv"'})
         return data
 
+    def chosen_places(s: Session, who, scope: set[int] | None, location_id: int | None, building_id: int | None) -> set[int] | None:
+        """The places a report is about: one place, a whole building, or both with each place once. Nothing chosen:
+        everything the person may see. An empty building is no place at all, never every place."""
+        if location_id is not None:
+            if s.scalar(select(Location.id).where(Location.id == location_id,
+                                                  Location.tenant_id == who.tenant_id)) is None:
+                raise services.NotFound("location not found")
+            if scope is not None and location_id not in scope:
+                raise services.Forbidden("managers may view only their own locations")
+        if building_id is None and location_id is None:
+            return scope
+        chosen = set() if building_id is None else buildings.places_of(s, who.tenant_id, building_id, scope)
+        return chosen | ({location_id} if location_id is not None else set())
+
     @app.get("/api/v1/admin/sales-report")
     def admin_sales_report(who: Who, s: Db, date_from: date | None = None, date_to: date | None = None,
                            location_id: int | None = None, building_id: int | None = None, by: str = "product",
@@ -3582,15 +3596,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(422, "date_to is before date_from")
         if (last - first).days >= sales_report.MAX_DAYS:
             raise HTTPException(422, f"at most {sales_report.MAX_DAYS} days at a time")
-        if location_id is not None:
-            if s.scalar(select(Location.id).where(Location.id == location_id,
-                                                  Location.tenant_id == who.tenant_id)) is None:
-                raise services.NotFound("location not found")
-            if scope is not None and location_id not in scope:
-                raise services.Forbidden("managers may view only their own locations")
-        if building_id is not None or location_id is not None:
-            chosen = set() if building_id is None else buildings.places_of(s, who.tenant_id, building_id, scope)
-            scope = chosen | ({location_id} if location_id is not None else set())
+        scope = chosen_places(s, who, scope, location_id, building_id)
         # All report splits, totals and comparison must use one committed
         # snapshot. Identity/location scope were already resolved in the
         # request transaction; the report itself is read-only. PostgreSQL's
@@ -3611,14 +3617,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/admin/sales")
     def admin_sales(who: Who, s: Db, date_from: date | None = None, date_to: date | None = None,
                     receipt: Annotated[str | None, Query(max_length=32)] = None,
-                    location_id: int | None = None, register_id: int | None = None,
+                    location_id: int | None = None, building_id: int | None = None, register_id: int | None = None,
                     payment_method: str | None = None, status: str | None = None,
                     limit: Annotated[int, Query(ge=1, le=invoice_log.PAGE_MAX)] = invoice_log.PAGE_DEFAULT,
                     offset: Annotated[int, Query(ge=0)] = 0,
                     fmt: Annotated[str | None, Query(alias="format")] = None):
         """Office invoice log: every till invoice of a period (or matching a printed number)
         with its numbers, till, cashier, payment method, VAT, status, credit notes and transfer
-        invoice. A location manager sees only their own places. Read-only."""
+        invoice. ``building_id`` takes all places of a building together, as in the sales report.
+        A location manager sees only their own places. Read-only."""
         if fmt is not None and fmt != "csv":
             raise HTTPException(422, "format must be csv")
         scope = _z_scope(who)
@@ -3632,22 +3639,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(422, "unknown payment_method")
         if status is not None and status not in invoice_log.STATUSES:
             raise HTTPException(422, "unknown status")
-        if location_id is not None:
-            if s.scalar(select(Location.id).where(Location.id == location_id,
-                                                  Location.tenant_id == who.tenant_id)) is None:
-                raise services.NotFound("location not found")
-            if scope is not None and location_id not in scope:
-                raise services.Forbidden("managers may view only their own locations")
         if register_id is not None:
             reg = services.get_register(s, who.tenant_id, register_id)
             if scope is not None and reg.location_id not in scope:
                 raise services.Forbidden("managers may view only their own locations")
+        scope = chosen_places(s, who, scope, location_id, building_id)
         # Asked before the rows are read: a till that reports in between makes the file whole, never the other way round.
         # A search for one number has no period that could be short of something.
         silent = [] if fmt != "csv" or (receipt or "").strip() else sync.silent_tills(
-            s, who.tenant_id, last, settings.clock(), settings, scope if location_id is None else {location_id}, register_id)
+            s, who.tenant_id, last, settings.clock(), settings, scope, register_id)
         data = invoice_log.invoice_log(
-            s, who.tenant_id, first, last, receipt=receipt, location_id=location_id,
+            s, who.tenant_id, first, last, receipt=receipt,
             register_id=register_id, payment_method=payment_method, status=status, scope=scope,
             limit=limit, offset=offset, names=_names(s, who.tenant_id), export=fmt == "csv")
         if fmt == "csv":
