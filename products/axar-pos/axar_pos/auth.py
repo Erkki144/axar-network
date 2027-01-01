@@ -1222,6 +1222,8 @@ def deactivate_staff(s: Session, who: Principal, staff_id: str, now: datetime) -
     st = _lock_managed(s, who, staff_id)
     if st.id == who.staff_id:
         raise Forbidden("you cannot deactivate yourself")
+    if "owner" not in who.roles and not who.demo and any(r.role in MANAGER_ROLES for r in st.roles):
+        raise Forbidden("only an owner can take a manager out of work")      # owner's decision 01.01
     st.active = False
     from . import people_access
     people_access.invalidate(s,st,who.staff_id,now)

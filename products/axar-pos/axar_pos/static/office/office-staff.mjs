@@ -304,9 +304,9 @@ export function createStaffOffice({ call, el, stateBox, announce, button, field,
       actions.append(button(s.has_back_office_login ? 'Uus kontori parool' : 'Anna kontori ligipääs',
         'secondary-btn staff-office-access', null, () => { st.openAccess = st.openAccess === s.id ? null : s.id; render(body); }));
     }
-    actions.append(off);
+    if (s.may_set_pin !== false) actions.append(off);
     li.append(actions);
-    if (s.may_set_pin === false) li.append(el('p', 'muted staff-pin-whose', s.roles.some((r) => r.role === 'owner') ? 'Omaniku andmeid muudab ainult omanik.' : 'Juhataja PIN-i muudab ainult omanik või juhataja ise.'));
+    if (s.may_set_pin === false) li.append(el('p', 'muted staff-pin-whose', s.roles.some((r) => r.role === 'owner') ? 'Omaniku andmeid muudab ainult omanik.' : 'Juhataja PIN-i muudab ainult omanik või juhataja ise, töölt lahkunuks märgib ta omanik.'));
     if (changing) li.append(changeEditor(s, body, msg));
     if (st.open === s.id) li.append(grantsEditor(s, body, msg));
     if (st.openAccess === s.id) li.append(accessEditor(s, body, msg));

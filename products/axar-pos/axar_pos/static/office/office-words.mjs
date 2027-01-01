@@ -75,6 +75,7 @@ export const SAID = [
   [/register (\S+) is not active/, (m) => `Kassa ${m[1]} on välja lülitatud. Ava vaade uuesti.`],
   [/give the staff member a role at this register's location first/, () => 'Töötajal pole selles kohas rolli.'],
   [/only an owner or the manager themself can change the PIN of a manager/, () => 'Juhataja PIN-i muudab ainult omanik või juhataja ise.'],
+  [/only an owner can take a manager out of work/, () => 'Juhataja märgib lahkunuks ainult omanik.'],
   [/only an owner can give or take the manager role/, () => 'Juhataja rolli annab ja võtab ainult omanik.'],
   [/only an owner can manage an owner/, () => 'Omaniku andmeid saab muuta ainult omanik.'],
   [/only an owner can set back-office credentials/, () => 'Kontori ligipääsu saab anda ainult omanik.'],

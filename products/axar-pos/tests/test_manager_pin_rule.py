@@ -59,13 +59,28 @@ def test_a_manager_still_gives_the_people_of_the_place_their_pins(office):
 def test_leaving_and_coming_back_is_no_way_round(office):
     """Taking a manager back makes a new PIN, so that is the owner's as well."""
     mari = office["ids"]["mari"]
-    assert office["mart"].post(f"{BASE}/{mari}/deactivate").status_code == 200
+    assert office["adm"].post(f"{BASE}/{mari}/deactivate").status_code == 200
     _refused(office["mart"].post(f"{BASE}/{mari}/return"))
     row = next(x for x in office["adm"].get(BASE).json() if x["id"] == mari)
     assert row["active"] is False                          # nothing half done
     back = office["adm"].post(f"{BASE}/{mari}/return")
     assert back.status_code == 200, back.text
     office["w"].till(office["dev"], mari, back.json()["pin"])
+
+
+@pytest.mark.parametrize("who,target", [("mart", "mari"), ("liis", "mart")])
+def test_only_the_owner_takes_a_manager_out_of_work(office, who, target):
+    """Owner's decision 01.01. What a manager is given only by the owner, a colleague does not take away."""
+    w, staff = office["w"], office["ids"][target]
+    r = office[who].post(f"{BASE}/{staff}/deactivate")
+    assert r.status_code == 403 and "only an owner can take a manager out of work" in r.text, r.text
+    w.till(office["dev"], staff, {"mari": "8462", "mart": "7351"}[target])       # works on as before
+    assert office["mart"].get("/api/v1/auth/me").status_code == 200               # and the office session too
+    assert office["adm"].post(f"{BASE}/{staff}/deactivate").status_code == 200
+
+
+def test_a_manager_still_takes_a_cashier_out_of_work(office):
+    assert office["mart"].post(f"{BASE}/{office['ids']['kati']}/deactivate").status_code == 200
 
 
 ROLE = "only an owner can give or take the manager role"

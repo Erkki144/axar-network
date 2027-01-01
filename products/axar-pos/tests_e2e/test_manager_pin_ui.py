@@ -81,11 +81,12 @@ def test_a_manager_changes_their_own_pin_and_no_colleagues(browser, till, auth_s
         page.click("#office-menu-open")
     page.click("#office-tab-staff")
     row = page.locator(f'li[data-staff="{mart}"]')
-    expect(row.locator(".staff-pin-whose")).to_have_text("Juhataja PIN-i muudab ainult omanik või juhataja ise.")
-    expect(row.locator(".staff-gen-pin")).to_have_count(0)
+    expect(row.locator(".staff-pin-whose")).to_have_text("Juhataja PIN-i muudab ainult omanik või juhataja ise, töölt lahkunuks märgib ta omanik.")
+    expect(row.locator(".staff-gen-pin, .staff-deactivate")).to_have_count(0)
     expect(page.locator("#staff-list li", has_text="Omanik").filter(has_text="omanik · kõik kohad").locator(".staff-pin-whose")).to_have_text(
         "Omaniku andmeid muudab ainult omanik.")
     expect(page.locator(f'li[data-staff="{auth_server.staff["Kati"]}"] .staff-gen-pin')).to_be_visible()
+    expect(page.locator(f'li[data-staff="{auth_server.staff["Kati"]}"] .staff-deactivate')).to_be_visible()
     assert page.locator("#staff-new-role option").all_text_contents() == ["kassapidaja", "teenindaja", "köök"]
     row.locator(".staff-change-open").click()
     expect(page.locator(".staff-change-role")).to_be_disabled()

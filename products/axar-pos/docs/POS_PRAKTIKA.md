@@ -604,7 +604,7 @@ Eeskuju: [Odoo restoran](https://www.odoo.com/documentation/20.0/applications/sa
 - Kassapidaja, teenindaja ja koka PIN-i annab juhataja nagu enne.
 - **Juhataja rolli annab ja võtab ainult omanik**, ka koha muutmisel. Muidu saaks PIN-i reeglist mööda (roll ära, uus PIN, roll tagasi) või lisada endale teise juhataja. Nime, muid rolle ja kassasid muudab juhataja oma koha inimestel nagu enne.
 - **Kui omanik teeb kassapidajast juhataja,** tuleb talle teha ka uus PIN: vana võib teada see, kes selle andis. Vorm ütleb seda.
-- Juhataja saab teise sama koha juhataja endiselt kohe deaktiveerida (näiteks kadunud telefoni puhul); tagasi toob ta omanik.
+- **Juhataja märgib töölt lahkunuks ainult omanik** (omaniku otsus 01.01). Kassapidaja, teenindaja ja koka lahkumise märgib juhataja nagu enne.
 
 ### 4.26 Telefonis üks makserida korraga (01.01)
 

@@ -473,6 +473,10 @@
         {
           "node": "tests/test_manager_pin_rule.py::test_only_the_owner_makes_and_unmakes_a_manager",
           "minimum_cases": 1
+        },
+        {
+          "node": "tests/test_manager_pin_rule.py::test_only_the_owner_takes_a_manager_out_of_work",
+          "minimum_cases": 2
         }
       ],
       "browser": [
