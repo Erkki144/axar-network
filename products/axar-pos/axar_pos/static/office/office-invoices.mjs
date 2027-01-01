@@ -32,7 +32,7 @@ const PREFIX_RE = /^[A-Z0-9]{1,8}$/;
 export function createInvoicesOffice({ call, el, stateBox, announce, button, field, errText }) {
   const st = {
     from: null, to: null, receipt: '', location: '', register: '', method: '', status: '', limit: 200,
-    places: null, series: {}, data: null, expanded: null,
+    places: null, buildings: [], series: {}, data: null, expanded: null,
     seriesEdit: null, seriesMsg: null, journal: {}, busy: false,
   };
   const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
@@ -44,11 +44,17 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     return (places || []).flatMap((p) => (p.registers || []).map((r) => ({ ...r, place: p })));
   }
 
+  /** The chosen place, or every place of the chosen building ('b' and its number). Nothing chosen: all. */
+  const inChosen = (place) => !st.location || (st.location.startsWith('b')
+    ? st.buildings.some((b) => `b${b.id}` === st.location && b.location_ids.includes(place.id))
+    : String(place.id) === st.location);
+
   function query(extra = {}) {
     const p = new URLSearchParams();
     if (st.receipt) p.set('receipt', st.receipt);
     else { p.set('date_from', st.from); p.set('date_to', st.to); }
-    if (st.location) p.set('location_id', st.location);
+    if (st.location.startsWith('b')) p.set('building_id', st.location.slice(1));
+    else if (st.location) p.set('location_id', st.location);
     if (st.register) p.set('register_id', st.register);
     if (st.method) p.set('payment_method', st.method);
     if (st.status) p.set('status', st.status);
@@ -62,15 +68,17 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     const generation = ++renderGeneration;
     const current = () => generation === renderGeneration && body.isConnected;
     st.from = st.from || localDay(); st.to = st.to || st.from;
-    const requestedQuery = query();
     let placesLoaded = false;
     body.replaceChildren(el('p', 'muted-p', 'Laadin…'));
     try {
       const { data: places } = await call('/api/v1/admin/locations?include_series=true');
       if (!current()) return;
-      st.places = places.locations;
+      st.places = places.locations; st.buildings = places.buildings;
+      if (st.location.startsWith('b') && !st.buildings.some((b) => `b${b.id}` === st.location)) st.location = '';   // the building is empty by now
+      const chosen = flatRegisters().find((x) => String(x.id) === st.register);
+      if (chosen && !inChosen(chosen.place)) st.register = '';                                                  // its place left the building
       placesLoaded = true;
-      const sales = await call(`/api/v1/admin/sales?${requestedQuery}`);
+      const sales = await call(`/api/v1/admin/sales?${query()}`);
       if (!current()) return;
       st.data = sales.data;
       const regs = flatRegisters();
@@ -163,17 +171,20 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
     const regs = flatRegisters();
     const locSel = el('select'); locSel.id = 'invoices-location';
     locSel.append(new Option('Kõik müügikohad', ''));
-    for (const p of st.places) locSel.append(new Option(p.name, String(p.id)));
+    const places = st.places.map((p) => new Option(p.name, String(p.id)));
+    const group = (label, options) => { const g = el('optgroup'); g.label = label; g.append(...options); return g; };
+    locSel.append(...(st.buildings.length
+      ? [group('Hoone kõik kohad koos', st.buildings.map((b) => new Option(b.name, `b${b.id}`))), group('Müügikohad', places)] : places));
     locSel.value = st.location;
     locSel.addEventListener('change', () => {
       st.location = locSel.value;
       const r = regs.find((x) => String(x.id) === st.register);
-      if (r && st.location && String(r.place.id) !== st.location) st.register = '';
+      if (r && !inChosen(r.place)) st.register = '';
       st.expanded = null; st.limit = 200; render(body);
     });
     const regSel = el('select'); regSel.id = 'invoices-register';
     regSel.append(new Option('Kõik kassad', ''));
-    for (const r of regs.filter((r) => !st.location || String(r.place.id) === st.location)) {
+    for (const r of regs.filter((r) => inChosen(r.place))) {
       regSel.append(new Option(`${r.place.code} · ${r.name}${r.active ? '' : ' (väljas)'}`, String(r.id)));
     }
     regSel.value = st.register;
@@ -198,7 +209,7 @@ export function createInvoicesOffice({ call, el, stateBox, announce, button, fie
       }
     });
     const row = el('div', 'day-nav');
-    row.append(field('Müügikoht', locSel), field('Kassa', regSel), field('Makseviis', methodSel),
+    row.append(field(st.buildings.length ? 'Hoone või müügikoht' : 'Müügikoht', locSel), field('Kassa', regSel), field('Makseviis', methodSel),
       field('Olek', statusSel));
     if (canExport) row.append(csv);
     if (st.location || st.register || st.method || st.status || st.receipt ||
