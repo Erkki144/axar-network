@@ -6,6 +6,8 @@ import { officeLabel } from './office-navigation.mjs';
 // weekdays earlier (a Monday against a Monday).
 import { clock, day, today as localDay, when } from '../one/dates.mjs';
 import { formatEuro } from '../one/format.mjs';
+import { saveCsv } from './csv-file.mjs';
+import { silentNote } from './silent-tills.mjs';
 
 const SPLITS = [['product', 'Toode'], ['group', 'Müügirühm'], ['hour', 'Tund'], ['person', 'Inimene'], ['place', 'Müügikoht'], ['dining', 'Kohapeal või kaasa'], ['discount', 'Soodustused'], ['vat', 'Käibemaks']];
 
@@ -74,7 +76,8 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
       nav.append(field('Müügikoht', place));
     }
     const t = rep.totals;
-    if (!t.sale_count && !t.refund_count) { out.replaceChildren(stateBox('none', `${span(rep)}: müüki pole.`), compared(rep)); return; }
+    const quiet = silentNote(stateBox, rep.silent_tills, 'sales-silent');
+    if (!t.sale_count && !t.refund_count) { out.replaceChildren(...quiet, stateBox('none', `${span(rep)}: müüki pole.`), compared(rep)); return; }
     const dl = el('dl', 'shift-figures'); dl.id = 'sales-totals';
     const fig = (key, label, text) => { const w = el('div', 'fig'); w.dataset.fig = key; w.append(el('dt', null, label), el('dd', null, text)); dl.append(w); };
     fig('net', 'Müük kokku', formatEuro(t.net_cents));
@@ -104,7 +107,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
     const now = el('div', 'sales-now'); now.append(at, button('Laadi CSV', 'secondary-btn', 'sales-csv', download));
     const some = el('p', 'muted', `Külalised on loetud ${g.counted_tables} lauas ${g.tables}-st. Müük külalise kohta on arvutatud ainult nende järgi.`);
     some.id = 'sales-guests-some';
-    out.replaceChildren(dl, ...(g.counted_tables && g.counted_tables < g.tables ? [some] : []), compared(rep), now, splits, holder);
+    out.replaceChildren(...quiet, dl, ...(g.counted_tables && g.counted_tables < g.tables ? [some] : []), compared(rep), now, splits, holder);
     show(st.split);
   }
 
@@ -200,11 +203,7 @@ export function createSalesOffice({ call, el, stateBox, announce, button, field,
   async function download() {
     const split = st.split; const name = `myyk-${split}-${st.from}-${st.to}.csv`;
     try {
-      const { data } = await call(`/api/v1/admin/sales-report?${query({ format: 'csv', by: split })}`);
-      const url = URL.createObjectURL(new Blob([data], { type: 'text/csv;charset=utf-8' }));
-      const a = el('a'); a.href = url; a.download = name;
-      document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
-      announce('CSV laaditud.');
+      saveCsv(await call(`/api/v1/admin/sales-report?${query({ format: 'csv', by: split })}`), name, announce);
     } catch (e) { announce(errText(e)); }
   }
 

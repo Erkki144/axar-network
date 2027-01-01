@@ -1141,6 +1141,14 @@ def drawer_close_hash(drawer_id: int, counted_cents: int) -> str:
     return services._sha256(services._canonical({"drawer_id": drawer_id, "counted_cents": counted_cents}))
 
 
+def _sales_csv(content, name: str, silent: list) -> Response:
+    """A file of sales. ``silent`` tills may still bring some (F211): the name says it, as the file is passed on without
+    the page it came from. The rows are the same either way."""
+    return Response(content=content, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}{"-poolik" if silent else ""}.csv"',
+                             "X-Axar-Silent-Tills": str(len(silent))})
+
+
 def _sale_out(sale: Sale) -> dict:
     return {
         "id": sale.id,
@@ -3584,12 +3592,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if s.get_bind().dialect.name == "postgresql":
             s.rollback()
             s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        silent = sync.silent_tills(s, who.tenant_id, last, settings.clock(), settings, scope)
         data = sales_report.sales_report(s, who.tenant_id, first, last, settings, scope, _names(s, who.tenant_id))
         if fmt == "csv":
-            return Response(content=sales_report.sales_report_csv(data, by), media_type="text/csv; charset=utf-8",
-                            headers={"Content-Disposition":
-                                     f'attachment; filename="myyk-{by}-{first.isoformat()}-{last.isoformat()}.csv"'})
-        return {**data, "complete": last < today}
+            return _sales_csv(sales_report.sales_report_csv(data, by), f"myyk-{by}-{first.isoformat()}-{last.isoformat()}", silent)
+        return {**data, "complete": last < today, "silent_tills": silent}
 
     # ------------------------------------------------ invoice log (office, read-only)
 
@@ -3627,6 +3634,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             reg = services.get_register(s, who.tenant_id, register_id)
             if scope is not None and reg.location_id not in scope:
                 raise services.Forbidden("managers may view only their own locations")
+        # Asked before the rows are read: a till that reports in between makes the file whole, never the other way round.
+        # A search for one number has no period that could be short of something.
+        silent = [] if fmt != "csv" or (receipt or "").strip() else sync.silent_tills(
+            s, who.tenant_id, last, settings.clock(), settings, scope if location_id is None else {location_id}, register_id)
         data = invoice_log.invoice_log(
             s, who.tenant_id, first, last, receipt=receipt, location_id=location_id,
             register_id=register_id, payment_method=payment_method, status=status, scope=scope,
@@ -3634,10 +3645,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if fmt == "csv":
             if data["has_more"]:
                 raise HTTPException(413, f"CSV piir on {invoice_log.EXPORT_MAX} arvet ja sama palju kreeditarveid. Kitsenda perioodi või filtreid.")
-            name = (f"arved-{first.isoformat()}-{last.isoformat()}.csv"
-                    if not (receipt or "").strip() else "arved-otsing.csv")
-            return Response(content=invoice_log.invoice_log_csv(data, ZoneInfo(settings.business_timezone)), media_type="text/csv; charset=utf-8",
-                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+            name = f"arved-{first.isoformat()}-{last.isoformat()}" if not (receipt or "").strip() else "arved-otsing"
+            return _sales_csv(invoice_log.invoice_log_csv(data, ZoneInfo(settings.business_timezone)), name, silent)
         return data
 
     @app.get("/api/v1/admin/day-closures/preview")
@@ -3645,7 +3654,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """What the Z would say now, and what still blocks it (open shifts)."""
         auth.require_admin(who, location_id)
         day = business_date or services.business_date_for(settings.clock(), settings)
-        out = closing.preview(s, who.tenant_id, location_id, day, settings,
+        out = closing.preview(s, who.tenant_id, location_id, day, settings, now=settings.clock(),
                               include_unassigned=who.visible_locations() is None)
         if out["closure"]:
             out["closure"]["created_by_name"] = _names(s, who.tenant_id).get(out["closure"]["created_by"],

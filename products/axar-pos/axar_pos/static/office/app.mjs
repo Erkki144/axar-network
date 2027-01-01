@@ -96,7 +96,7 @@ async function api(path, { method = 'GET', body, headers = {}, binary = false } 
     // may answer any save in any view (form_once.py), so it is said here
     throw new ApiError(res.status, data?.error, /^this was already saved/.test(msg) ? 'See on juba salvestatud. Ava vaade uuesti, siis näed seda.' : msg);
   }
-  return { data, status: res.status };
+  return { data, status: res.status, headers: res.headers };
 }
 
 // --------------------------------------------------------------- screens
