@@ -4089,7 +4089,7 @@ function renderBill(c) {
   const heading = (b.split || partly ? (partly ? 'Tasumata jääk' : S.mode === 'tables' ? 'Jaga arve' : 'Osamaksed ja makseviisid') : b.method === 'card' ? 'Kaardimakse' : 'Arve tasumine')
     + (nr ? ` · arve ${nr}` : '');
   const title = el('h2', null, heading); title.id = 'dialog-title';
-  c.append(title, el('p', 'muted', 'DEMO: kaart ja pank on simuleeritud, päris raha ei liigu.'));
+  c.append(title, el('p', 'muted', 'DEMO: päris raha ei liigu.'));
   if (!d) { c.append(b.state === 'error' ? stateBox('error', `Arvet ei saanud laadida: ${b.error}`) : stateBox('busy', 'Laadin arvet…')); return; }
 
   // The one number the cashier needs: what is still to pay.
@@ -4101,8 +4101,9 @@ function renderBill(c) {
   const paid = el('strong', null, formatEuro(d.paid_cents)); paid.id = 'bill-paid';
   const l1 = el('div'); l1.append('Arve kokku ', tot);
   const l2 = el('div'); l2.append('Tasutud ', paid);
-  side.append(l1, l2);
+  side.append(l1, l2); l1.hidden = l2.hidden = d.remaining_cents === d.total_cents;       // nothing paid yet: the same sum twice
   if (d.each_cents) { const l3 = el('div'); const each = el('strong', null, formatEuro(d.each_cents)); each.id = 'bill-each'; l3.append(`${d.guests} külalist, igaüks `, each); side.append(l3); }
+  side.hidden = l1.hidden && !d.each_cents;
   hero.append(left, side);
   const sums = el('div', 'bill-sums'); sums.id = 'bill-sums';
   sums.append(hero);
@@ -4156,9 +4157,6 @@ function renderBill(c) {
     c.append(tabs);
   }
   if (b.how === 'items') { renderPick(c, b); return; }
-  if (b.how === 'sum' && b.split && !d.payments.length) {
-    c.append(el('p', 'muted bill-steps', 'Vali makseviis ja summa. Ülejäänu maksab klient järgmise maksega.'));
-  }
   if (partly) c.append(el('p', 'muted', 'Osaliselt tasutud arve ridu enam ei muudeta.'));
 
   const locked = ['sending', 'unconfirmed', 'refreshing', 'refresh_error'].includes(b.state);
@@ -4180,39 +4178,41 @@ function renderBill(c) {
     const more = el('button', null, '+'); more.type = 'button'; more.id = 'people-more'; more.setAttribute('aria-label', 'Rohkem inimesi');
     less.disabled = locked || b.people <= Math.max(2, b.done + 1); more.disabled = locked || b.people >= Math.max(20, d.guests || 0);
     less.addEventListener('click', () => set(b.people - 1)); more.addEventListener('click', () => set(b.people + 1));
-    const who = el('span', 'muted', `Praegu maksab ${b.done + 1}. inimene`); who.id = 'people-now';
+    const who = el('span', 'muted', `${b.done + 1}. maksab`); who.id = 'people-now';
     const many = el('strong', null, `${b.people} inimest`); many.id = 'people';
     row.append(less, many, more, who);
     c.append(row);
   }
   const row = el('div', 'form-row');
-  const lab = el('label', 'section-label', `Summa, mida klient maksab ${b.method === 'cash' ? 'sularahas' : b.method === 'card' ? 'kaardiga' : 'ülekandega'} (€)`);
+  const lab = el('label', 'section-label', `Maksab ${b.method === 'cash' ? 'sularahas' : b.method === 'card' ? 'kaardiga' : 'ülekandega'}`);
   lab.htmlFor = 'bill-amount';
   const amount = el('input', 'tender-input'); amount.id = 'bill-amount'; amount.inputMode = 'decimal';
   amount.value = centsToInput(b.amount ?? d.remaining_cents); amount.disabled = locked;
   row.append(lab, amount);
   const quick = el('div', 'quick-amounts');
-  const allBtn = el('button', null, `Kogu jääk ${formatEuro(d.remaining_cents)}`); allBtn.type = 'button'; allBtn.disabled = locked;
+  const allBtn = el('button', null, 'Kogu jääk '); allBtn.append(el('span', 'sum', formatEuro(d.remaining_cents))); allBtn.type = 'button'; allBtn.disabled = locked;
   allBtn.addEventListener('click', () => setAmount(d.remaining_cents));
   quick.append(allBtn);
-  c.append(row, ...(b.how === 'even' ? [] : [quick]));
+  // Cash asks for two sums: side by side, so that both, the notes and the button are seen at once.
+  const fields = el('div', b.method === 'cash' ? 'bill-fields two' : 'bill-fields'), first = el('div');
+  first.append(row, ...(b.how === 'even' ? [] : [quick])); fields.append(first); c.append(fields);
 
   let tender = null, change = null, cust = null, sim = null, cashQuick = null;
   if (b.method === 'cash') {
     const tr = el('div', 'form-row');
-    const tl = el('label', 'section-label', 'Kliendilt saadud (€)'); tl.htmlFor = 'bill-tendered';
+    const tl = el('label', 'section-label', 'Kliendilt saadud'); tl.htmlFor = 'bill-tendered';
     tender = el('input', 'tender-input'); tender.id = 'bill-tendered'; tender.inputMode = 'decimal'; tender.disabled = locked;
     if (b.how !== 'sum' || !b.split) tender.dataset.first = '1';           // the share is known: what is typed is the client's money
     tender.value = centsToInput(b.tendered ?? billDue(b));
     tr.append(tl, tender);
     cashQuick = el('div', 'quick-amounts'); cashQuick.id = 'cash-quick';
-    const cl = el('div', 'change-big'); change = el('strong'); change.id = 'bill-change';
-    cl.append(el('span', null, 'Tagasi anda'), change);
-    c.append(tr, cashQuick, cl);
+    const back = el('div', 'pay-hero-back'); change = el('strong'); change.id = 'bill-change';
+    back.append(el('small', null, 'Tagasi'), change); left.after(back);
+    const second = el('div'); second.append(tr, cashQuick); fields.append(second);
   } else if (b.method === 'card') {
-    c.append(el('p', 'muted', 'Summa läheb makseterminali, klient maksab kaardi või telefoniga. Kassa ootab terminali vastust.'));
+    c.append(el('p', 'muted', 'Klient maksab terminalis kaardi või telefoniga.'));
     const sr = el('div', 'demo-terminal');
-    const sl = el('label', null, 'DEMO terminal vastab:'); sl.htmlFor = 'bill-simulate';
+    const sl = el('label', null, 'DEMO: vastus'); sl.htmlFor = 'bill-simulate';
     sim = el('select'); sim.id = 'bill-simulate'; sim.disabled = locked;
     for (const [v, txt] of [['approved', 'Kinnitatud'], ['declined', 'Keeldutud'], ['timeout', 'Vastus kadus (side katkes)']]) {
       const o = el('option', null, txt); o.value = v; o.selected = v === b.simulate; sim.append(o);
@@ -4224,7 +4224,7 @@ function renderBill(c) {
     const cl = el('label', 'section-label', 'Maksja (ettevõte või isik)'); cl.htmlFor = 'bill-customer';
     cust = el('input'); cust.id = 'bill-customer'; cust.autocomplete = 'off'; cust.value = b.customer; cust.disabled = locked;
     cr.append(cl, cust);
-    c.append(cr, el('p', 'muted', 'Server koostab arve viitenumbriga. Summa loetakse laekunuks alles pangaväljavõtte sobitamisel.'));
+    c.append(cr, el('p', 'muted', 'Arve saab viitenumbri. Tasutuks loetakse see, kui raha on pangas.'));
   }
   const msg = el('div', 'dialog-error'); msg.id = 'bill-error'; msg.setAttribute('role', 'alert');
   c.append(msg);
@@ -4247,8 +4247,7 @@ function renderBill(c) {
     if (b.state === 'refreshing') return 'Värskendan arvet…';
     if (b.state === 'refresh_error') return 'Värskenda enne maksmist';
     const a = b.amount != null ? formatEuro(b.method === 'cash' ? billDue(b) : b.amount) : '';
-    const last = b.amount === d.remaining_cents;
-    if (b.method === 'cash') return `Võta sularaha ${a}${last ? '' : ' · jääk jääb'}`;
+    if (b.method === 'cash') return `Võta sularaha ${a}`;
     if (b.method === 'card') return `Saada terminali ${a}`;
     return `Koosta arve ${a}`;
   }
@@ -4296,9 +4295,10 @@ function renderBill(c) {
       if (cust.value.trim().length < 2) return fail('Sisesta maksja nimi.');
     }
     msg.textContent = ''; confirm.disabled = false; confirm.textContent = confirmLabel();
-    // On the button too: in a long window the line with the change may be scrolled away.
-    const back = b.method === 'cash' ? b.tendered - billDue(b) : 0;
-    if (back > 0) confirm.append(el('small', null, `tagasi ${formatEuro(back)}`));
+    // What happens next stands on the button itself: what goes back, and what the next one still pays.
+    const back = b.method === 'cash' ? b.tendered - billDue(b) : 0, rests = d.remaining_cents - cents;
+    const after = [back > 0 && `tagasi ${formatEuro(back)}`, rests > 0 && `tasuda jääb ${formatEuro(rests)}`].filter(Boolean);
+    if (after.length) confirm.append(el('small', null, after.join(' · ')));
   }
   amount.addEventListener('input', () => {
     const x = parseEuroInput(amount.value);

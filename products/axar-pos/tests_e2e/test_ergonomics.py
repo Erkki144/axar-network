@@ -80,7 +80,7 @@ def run(browser, server, w, h, tag):
     p.click("#close-modal")
     p.click("#pay-button"); p.wait_for_timeout(300); shot("till-pay-dialog")
     p.click("#confirm-payment"); p.wait_for_selector("#receipt"); shot("till-receipt"); p.click("#next-customer")
-    add(p, "Kohv"); wait_quote(p); p.click("#split-button"); p.wait_for_selector("#bill-total"); shot("till-express-bill")
+    add(p, "Kohv"); wait_quote(p); p.click("#split-button"); p.wait_for_selector("#bill-remaining"); shot("till-express-bill")
     p.click("#method-card"); p.click("#bill-confirm"); p.wait_for_selector("#receipt"); p.click("#next-customer")
     p.click('[data-mode="tables"]'); p.wait_for_selector("#table-grid .table-card"); shot("till-tables")
     p.locator("#table-grid .table-card").first.click(); add(p, "Kohv", 2); wait_quote(p); shot("till-table-order")

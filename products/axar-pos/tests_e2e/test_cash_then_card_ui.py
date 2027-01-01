@@ -90,7 +90,7 @@ def test_any_amount_is_typed_to_the_cent(phone, server):
     expect(phone.locator("#bill-confirm")).to_have_text("Võta sularaha 2,13 €")
     phone.click("#bill-amount")
     phone.keyboard.type("1,01")                                             # another odd part
-    expect(phone.locator("#bill-confirm")).to_have_text("Võta sularaha 1,01 € · jääk jääb")
+    expect(phone.locator("#bill-confirm")).to_have_text("Võta sularaha 1,01 €tasuda jääb 1,11 €")
     phone.click("#bill-confirm")
     expect(phone.locator("#bill-remaining")).to_have_text("1,11 €")
     phone.click("#method-card")

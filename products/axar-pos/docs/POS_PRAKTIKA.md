@@ -71,7 +71,7 @@ Levinud nupud ja käitumine:
 - Makseekraani ülaosas on suurelt „JÄÄK TASUDA“. Makseviisid on ikoonidega nupud.
 - Saab valida „Kogu jääk“, jagada võrdselt või toodete kaupa (vt 4.6) või sisestada summa käsitsi.
 - Sularaha all on kiirnupud (Täpne, 10, 20, 50 €) ja suur „Tagasi anda“.
-- Kinnitusnupp ütleb, mis juhtub: „Võta sularaha 5,00 € · jääk jääb“, „Saada terminali 8,60 €“.
+- Kinnitusnupp ütleb, mis juhtub: „Võta sularaha 5,00 €“ ja selle all „tagasi 15,00 € · tasuda jääb 5,90 €“, „Saada terminali 8,60 €“.
 - Pärast osamakset valib ekraan ülejäänule teise makseviisi ise (sularaha järel kaart ja vastupidi).
   Sõnum ütleb: „Sularaha 5,00 € registreeritud. Jääk 8,60 €“.
 - Kaardi DEMO-vastus (kinnitatud / keeldus / side katkes) on väike rida, mis on mõeldud vaid
@@ -566,7 +566,6 @@ Eeskuju: [Odoo restoran](https://www.odoo.com/documentation/20.0/applications/sa
 - **Kuidas:** pakutud summa on valitud, esimene number asendab selle. Klahvid kirjutavad raamiga lahtrisse. Summa on suurelt.
 - **Kes ei näe:** telefon (seal on süsteemi numbrid) ja hiirega arvuti. Kes sisestab PIN-i ekraanil, saab klahvid ka siis, kui arvuti puuteekraanist ei teata.
 - **Skanner** ei muuda ka siin ühtegi summat.
-- **Piir:** kitsas osamakse aknas tuleb lahtrini „Kliendilt saadud“ kerida.
 
 ### 4.21 Makse aken: mis võtta ja mis tagasi anda (31.12)
 
@@ -588,3 +587,11 @@ Eeskuju: [Odoo restoran](https://www.odoo.com/documentation/20.0/applications/sa
 
 - Letimüügil kirjutab server enne soodustust, kaarti ja osamakseid arve üles. Kui aken suletakse kohe ja vajutatakse teist makseviisi, ootab kassa eelmise kirjutamise ära, näitab seda ja avab siis selle, mida viimasena küsiti.
 - Aken, mis suletakse ootamise ajal, ei avane hiljem ise. Kui summa vahepeal muutus, vaatab kassapidaja selle enne üle.
+
+### 4.24 Osamakse aken mahub ekraanile (01.01)
+
+- **Ilma kerimata:** aken oli 1145 px kõrge ja nähtaval oli 714. Nüüd mahub sularaha, kaardi ja ülekande osamakse tervikuna tahvli, sülearvuti ja telefoni ekraanile.
+- **Kaks summat kõrvuti:** kui palju klient sularahas maksab ja kui palju ta andis. Rahatähed on selle lahtri all, millesse nad kirjutavad.
+- **„Tagasi“** on „Jääk tasuda“ kõrval tumedal ribal, nagu tavalises sularaha aknas.
+- **Väike telefon (360×640) ja „Võrdselt“** mahuvad samuti kerimata. Rahatähed on ühes reas mõlema lahtri all, „Arve kokku“ ja „Tasutud“ tulevad nähtavale siis, kui midagi on juba makstud.
+- **Nupp ütleb, mis edasi saab:** „tagasi 15,00 € · tasuda jääb 5,90 €“. Enne sai sealt lugeda „jääk jääb tagasi“.
