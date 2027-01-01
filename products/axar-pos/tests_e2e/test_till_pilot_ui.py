@@ -44,6 +44,7 @@ def till(browser, server, size):
 
 def look(p, name, bad):
     expect(p.locator("#modal")).to_be_visible()
+    expect(p.locator("#modal .pay-state.busy")).to_have_count(0, timeout=15000)      # the dialog itself, not „Laadin arvet…“ before it
     p.wait_for_timeout(120)
     bad += [f"{name}: {x}" for x in p.evaluate(DIALOG)]
     bad += [f"{name}: says {x}" for x in ("server", "Server", "API", "päis") if x in p.locator("#modal").inner_text()]
