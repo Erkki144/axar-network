@@ -45,7 +45,7 @@ from . import __version__, accounting_month, allergens, auth, authority, availab
 from . import setup as first_run
 from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer, catering_offers, open_bills
 from .config import Settings
-from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo
+from .db import bind_tenant, init_db, make_engine, request_factory, seed_demo, verify_pilot_runtime_role
 from .search_text import literal_contains
 from .money import format_eur
 from .models import (Building, DiningTable, DrawerCashMovement, DrawerSession, Kitchen, Location, KitchenRoute, KitchenTicket, Product, Refund, Register,
@@ -1280,11 +1280,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         raise RuntimeError("refusing to start the pilot profile: " + "; ".join(settings.pilot_problems()))
     admin_engine = make_engine(settings.admin_database_url or settings.database_url, settings.db_pool_timeout_s,
                                settings.local_key)
+    engine = make_engine(settings.database_url, settings.db_pool_timeout_s) if settings.admin_database_url \
+        else admin_engine
+    if settings.profile == "pilot":
+        try:
+            verify_pilot_runtime_role(engine)
+        except Exception:
+            engine.dispose()
+            admin_engine.dispose()
+            raise
     admin_factory: sessionmaker[Session] = init_db(admin_engine)
     if settings.seed_demo_data:
         seed_demo(admin_factory)
-    engine = make_engine(settings.database_url, settings.db_pool_timeout_s) if settings.admin_database_url \
-        else admin_engine
     factory = request_factory(engine)
 
     if settings.demo_identity and settings.secret_key:

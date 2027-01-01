@@ -259,7 +259,8 @@
         "F148",
         "F99",
         "F157",
-        "F213"
+        "F213",
+        "F134"
       ],
       "backend": [
         {
@@ -517,6 +518,10 @@
         {
           "node": "tests/test_manager_pin_rule.py::test_only_the_owner_takes_a_manager_out_of_work",
           "minimum_cases": 2
+        },
+        {
+          "node": "tests/test_prime_pilot_guard.py::test_pilot_demo_seed_is_refused_before_any_connection",
+          "minimum_cases": 1
         }
       ],
       "browser": [

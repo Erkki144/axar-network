@@ -90,6 +90,8 @@ class Settings:
         problems = []
         if self.demo_identity:
             problems.append("demo identity (unauthenticated headers) is enabled")
+        if self.seed_demo_data:
+            problems.append("demo data seeding is enabled")
         if not self.database_url.startswith("postgresql"):
             problems.append("database is not PostgreSQL")
         if not self.admin_database_url or self.admin_database_url == self.database_url:
