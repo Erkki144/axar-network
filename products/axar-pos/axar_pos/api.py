@@ -3567,7 +3567,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def admin_sales_report(who: Who, s: Db, date_from: date | None = None, date_to: date | None = None,
                            location_id: int | None = None, building_id: int | None = None, by: str = "product",
                            fmt: Annotated[str | None, Query(alias="format")] = None):
-        """Sales of business days date_from..date_to by product, hour, person and place, with the same
+        """Sales of business days date_from..date_to by product, hour, person, place and payment, with the same
         weekdays before. ``format=csv&by=…`` gives one split as a file. ``building_id`` takes all places
         of a building together; with ``location_id`` too, each place still counts once. A location
         manager sees only their own places. Read-only."""
