@@ -33,6 +33,7 @@ from sqlalchemy import func, null, or_, select
 from sqlalchemy.orm import Session
 
 from . import discounts, events, time_prices
+from .search_text import literal_contains
 from .models import (
     Device,
     Item,
@@ -598,8 +599,7 @@ def list_products(s: Session, tenant_id: str, *, group_id: int | None = None, un
     elif ungrouped:
         q = q.where(Product.group_id.is_(None))
     if query:
-        like = f"%{query.strip().lower()}%"
-        q = q.where(func.lower(Product.name).like(like) | func.lower(Product.sku).like(like))
+        q = q.where(literal_contains(s, Product.name, query) | literal_contains(s, Product.sku, query))
     groups = group_paths(s, tenant_id)
     return [{**_product_out(p), "group": shown_group(groups, p)} for p in s.scalars(q.order_by(Product.name).limit(500))]
 

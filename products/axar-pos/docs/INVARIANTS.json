@@ -974,7 +974,8 @@
         "F152",
         "F150",
         "F99",
-        "F157"
+        "F157",
+        "F132"
       ],
       "backend": [
         {
@@ -1168,6 +1169,10 @@
         {
           "node": "tests/test_zoo_stock_proof.py::test_main_warehouse_ten_outlets_chain_moves_and_sells_locally",
           "minimum_cases": 4
+        },
+        {
+          "node": "tests/test_prime_literal_search.py::test_product_goods_and_paper_search_is_literal_and_case_insensitive",
+          "minimum_cases": 1
         }
       ],
       "browser": [
