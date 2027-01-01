@@ -41,7 +41,7 @@ class NoCacheStatic(StaticFiles):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-from . import __version__, accounting_month, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, combos, discounts, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, product_overview, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, time_prices, today as today_page
+from . import __version__, accounting_month, allergens, auth, authority, availability, browser_guard, card_refunds, catalog, catalog_import, closing, combos, discounts, dishes, drawer_sync, edge_catalog, edge_login, edge_setup, edge_sync, events, extras, form_once, group_proof, invoice_log, journal, losses, office_search, realms, inventory, item_groups, log_words, margin_guard, menu_studio, offline, orders, payments, portions, prep, price_file, price_labels, product_overview, proposals, receiving, recipe_use, reconcile, sales_report, services, stock_import, stock_order, supplier_credits, sync, time_prices, today as today_page
 from . import setup as first_run
 from . import people_admin, people_week, catering_preview, catering_drafts, catering_menus, catering_offer, catering_offers, open_bills
 from .config import Settings
@@ -5941,6 +5941,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = settings.clock()
         return margin_guard.page(s, who.tenant_id, now=now, day=services.business_date_for(now, settings),
                                  places=who.visible_locations())
+
+    @app.get("/api/v1/pricing/labels")
+    def price_label_page(who: CatalogWriter, s: Db, location_id: Annotated[int | None, Query()] = None,
+                         day: Annotated[date | None, Query()] = None):
+        """What the price labels of one place say on a day. A place manager prints for the own places. Read-only."""
+        return price_labels.page(s, who.tenant_id, location_id=location_id, day=day, now=settings.clock(),
+                                 timezone=settings.business_timezone, places=who.visible_locations())
 
     @app.put("/api/v1/pricing/cost-limits")
     def price_cost_limit(body: CostLimitIn, who: CatalogWriter, s: Db):

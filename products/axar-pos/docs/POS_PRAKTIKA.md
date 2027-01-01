@@ -610,3 +610,15 @@ Eeskuju: [Odoo restoran](https://www.odoo.com/documentation/20.0/applications/sa
 
 - Toodete vahel seisab all riba summa ja makseviisidega. Kui päris maksenupud on ekraanil, riba kaob: enne olid „Sularaha“ ja „Kaart“ korraga kaks korda ja riba kattis „Osamaksed“ ja „Arve soodustus“.
 - Riba ei kao vajutava sõrme alt: ta ootab, kuni sõrm tõuseb, ja vajutus loeb.
+
+### 4.27 Hinnasildid (01.01)
+
+- Kontoris Tooted ja retseptid → Hinnasildid. Vali müügikoht, päev ja sildi suurus (A4 lehel 21, 8 või 2 silti) ja prindi. Lehel on ainult sildid.
+- Hind tuleb samast kohast, kust kassa selle võtab, ja iga müügikoht saab oma hinna. Uued ja viimase 7 päeva jooksul muutunud hinnad on ette valitud.
+  Pärast hinna kinnitamist viib „Prindi hinnasildid“ otse siia.
+- Tulevase päeva sildi saab printida ette. Kinnitamata hinda sildil ei ole. Ajahinnaga tootel on sildil tavahind ja nimekiri ütleb seda.
+- Allergeenid tulevad retseptist. Kui mõni koostisosa on kontrollimata, on sildil „küsi teenindajalt“; silt ei väida kunagi, et toode on allergeenivaba.
+  Programm ei tea, mis ei ole toit: raamatule võta linnuke „Allergeenid sildile“ maha või prindi sellised sildid eraldi.
+- Koha juhataja prindib oma koha silte.
+- **Veel tegemata:** ühikuhind (€/kg, €/l), sest tootel ei ole netokogust kirjas, seepärast ei sobi sildid veel kaubale, millel ühikuhind on
+  kohustuslik; komplektide sildid; triipkood sildil; etiketiprinter. Päris printeriga proovimata.

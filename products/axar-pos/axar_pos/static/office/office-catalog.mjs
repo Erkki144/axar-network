@@ -53,7 +53,7 @@ const SAID = [
   [/the product group is archived/, () => 'Rühm või selle ülemrühm on arhiveeritud. Vali aktiivne rühm.'],
 ];
 
-export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateBox, announce, button, field, errText: plainErr, opened = () => {}, openStock = () => {} }) {
+export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateBox, announce, button, field, errText: plainErr, opened = () => {}, openStock = () => {}, openLabels = () => {} }) {
   const st = { q: '', product: null, groups: [], lists: [], approved: null, card: null, group: null, notice: null, sel: 'all', old: [], said: null };
   const errText = (e) => {
     for (const [re, say] of SAID) { const m = re.exec(e.message || ''); if (m) return say(m); }
@@ -157,7 +157,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
     if (!rows.length && !st.approved) { box.append(el('p', 'muted', 'Kinnitamist ootavaid hindu pole.')); return box; }
     box.append(el('div', 'section-label', `Kinnitamist ootavad hinnad (${rows.length})`),
       el('p', 'muted', 'Hinna kinnitab alati teine inimene kui see, kes selle esitas. Kinnitatud hind kehtib kassades alates kehtivuse algusest; varasemad müügid ei muutu.'));
-    if (st.approved) { box.append(stateBox(...st.approved)); st.approved = null; }
+    if (st.approved) { box.append(stateBox(...st.approved)); if (st.approved[0] === 'ok') box.append(button('Prindi hinnasildid', 'secondary-btn', 'cat-to-labels', () => openLabels())); st.approved = null; }
     if (!rows.length) { box.append(stateBox('ok', 'Kinnitamist ootavaid hindu pole.')); return box; }
     const list = el('ul', 'recon-list');
     // Several at once: only somebody else's proposals, and only one per price (else it is not clear which one stays).
@@ -214,6 +214,7 @@ export function createCatalogOffice({ wholeCompany, call, stockPanel, el, stateB
       const approve = button('Kinnita', 'primary-btn cat-approve', null, async () => {
         try {
           await call(`/api/v1/pricing/prices/${v.id}/approve`, { method: 'POST', body: { note: note.value.trim() || null } });
+          st.approved = ['ok', 'Hind on kinnitatud. Kassad saavad selle kohe või kehtivuse algusest.'];
           announce('Hind kinnitati'); await render(body);
         } catch (e) { out.replaceChildren(stateBox('error', fourEyes(e))); }
       });

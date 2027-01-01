@@ -8,6 +8,7 @@ const WORDS = {
   safe: 'haccp toiduohutus enesekontroll temperatuur dokumendid puhastus',
   today: 'avaleht ülevaade', shifts: 'z aruanne päeva lõpetamine sahtel sularaha kassavahetus', sales: 'aruanne analüüs käive csv', invoices: 'tšekk arve number müügiarve',
   'open-bills': 'maksmata laud lauad pooleli tellimused võlgu kinni', month: 'käibemaks kmd deklaratsioon ostude käibemaks kuu lõpp raamatupidamine ostuarved csv', receivables: 'pank maksed võlg kliendi arve', losses: 'tühistus maha kantud', margins: 'marginaal kallines', combos: 'päevapakkumine lõunapakkumine kombo komplekt ühe hinnaga', discounts: 'allahindlus protsent kampaania püsiklient tudeng töötaja soodukas', catalog: 'hind hinnakiri menüü käibemaks triipkood', staff: 'pin õigused inimesed personal töötajakaart',
+  labels: 'hinnasilt silt etikett vitriin riiul prindi',
   'team-board': 'graafik tööplaan töötajad kohalolek ametid vahetused',
   'people-costs': 'päevatulemus kasum tööaeg töötunnid palk palgatingimused rent kulud personal',
   intelligence: 'abiline tehisintellekt soovitused',

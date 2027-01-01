@@ -14,6 +14,7 @@ const TOUCHES = {
   catalog: /^(catalog|pricing)\./,
   margins: /^(catalog|pricing|stock)\./,
   menu: /^catalog\./,
+  labels: /^(catalog|pricing)\.|^stock\.(item|recipe)/,
   combos: /^catalog\.(combo|product)\.|^pricing\./,
   discounts: /^catalog\.(discount|group|product)\./,
   'team-board': /^people\./,
